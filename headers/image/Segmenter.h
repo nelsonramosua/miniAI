@@ -41,6 +41,16 @@ void freeCharSequence(CharSequence *seq);
 // Returns 0 on success, -1 on failure
 int charSequenceAddSpace(CharSequence *seq);
 
+// Adds a newline marker to the sequence (represented as special marker value)
+// Returns 0 on success, -1 on failure
+int charSequenceAddNewline(CharSequence *seq);
+
+// Checks if a character entry is a space
+int charSequenceIsSpace(CharSequence *seq, int idx);
+
+// Checks if a character entry is a newline
+int charSequenceIsNewline(CharSequence *seq, int idx);
+
 // Adds a character to the sequence
 // Returns 0 on success, -1 on failure
 int charSequenceAddChar(CharSequence *seq, float *charData, int charSize);

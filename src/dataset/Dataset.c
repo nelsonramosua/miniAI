@@ -34,6 +34,16 @@ Dataset* datasetCreateMemory(int inputSize, int outputSize, int gridSize,
 
 // ===== PNG DATASET =====
 
+// Helper to load a single image and preprocess it
+static float* loadAndPreprocess(const char *filename, PreprocessConfig cfg) {
+    RawImage *img = imageLoad(filename);
+    if (!img) return NULL;
+    
+    float *processed = imagePreprocess(img, cfg);
+    imageFree(img);
+    return processed;
+}
+
 Dataset* datasetCreatePNG(const char *dir, int gridSize, 
                          int outputSize, const char *name,
                          const char *saveFile, const char *charMap) {
@@ -50,14 +60,20 @@ Dataset* datasetCreatePNG(const char *dir, int gridSize,
     ds->isStatic = 0;  // PNG dataset, not static
     
     int numChars = strlen(charMap);
-    ds->png.samples = (float**)malloc(numChars * sizeof(float*));
-    if (!ds->png.samples) {
+    
+    // Initial capacity: assume up to 20 variants per class
+    int initialCapacity = numChars * 20;
+    ds->png.samples = (float**)malloc(initialCapacity * sizeof(float*));
+    ds->png.labels = (int*)malloc(initialCapacity * sizeof(int));
+    if (!ds->png.samples || !ds->png.labels) {
+        free(ds->png.samples);
+        free(ds->png.labels);
         free(ds);
         return NULL;
     }
     
     ds->png.numSamples = 0;
-    ds->png.totalSlots = numChars;
+    ds->png.capacity = initialCapacity;
     
     PreprocessConfig cfg = {
         .targetSize = gridSize,
@@ -65,44 +81,69 @@ Dataset* datasetCreatePNG(const char *dir, int gridSize,
         .invertColors = 0
     };
     
+    int classesLoaded = 0;
+    
     for (int i = 0; i < numChars; i++) {
         char filename[256];
         char c = charMap[i];
+        int variantsForClass = 0;
         
-        // Construct filename based on grid size
+        // Try base format first (single sample per class): 048_0.png or 0.png
         if (gridSize == 16) {
             snprintf(filename, sizeof(filename), "%s/%03d_%c.png", dir, (int)c, c);
         } else {
             snprintf(filename, sizeof(filename), "%s/%c.png", dir, c);
         }
         
-        // Check if file exists
         struct stat st;
-        if (stat(filename, &st) != 0) {
-            ds->png.samples[i] = NULL;
-            continue;
+        if (stat(filename, &st) == 0) {
+            // Single sample format
+            float *processed = loadAndPreprocess(filename, cfg);
+            if (processed) {
+                // Grow arrays if needed
+                if (ds->png.numSamples >= ds->png.capacity) {
+                    ds->png.capacity *= 2;
+                    ds->png.samples = realloc(ds->png.samples, ds->png.capacity * sizeof(float*));
+                    ds->png.labels = realloc(ds->png.labels, ds->png.capacity * sizeof(int));
+                }
+                ds->png.samples[ds->png.numSamples] = processed;
+                ds->png.labels[ds->png.numSamples] = i;
+                ds->png.numSamples++;
+                variantsForClass++;
+            }
         }
         
-        // Load and preprocess image
-        RawImage *img = imageLoad(filename);
-        if (!img) {
-            ds->png.samples[i] = NULL;
-            continue;
+        // Try variant format: 048_0_v1.png, 048_0_v2.png, etc.
+        if (gridSize == 16) {
+            for (int v = 1; v <= 50; v++) {  // Support up to 50 variants
+                snprintf(filename, sizeof(filename), "%s/%03d_%c_v%d.png", dir, (int)c, c, v);
+                
+                if (stat(filename, &st) != 0) {
+                    break;  // No more variants for this character
+                }
+                
+                float *processed = loadAndPreprocess(filename, cfg);
+                if (processed) {
+                    // Grow arrays if needed
+                    if (ds->png.numSamples >= ds->png.capacity) {
+                        ds->png.capacity *= 2;
+                        ds->png.samples = realloc(ds->png.samples, ds->png.capacity * sizeof(float*));
+                        ds->png.labels = realloc(ds->png.labels, ds->png.capacity * sizeof(int));
+                    }
+                    ds->png.samples[ds->png.numSamples] = processed;
+                    ds->png.labels[ds->png.numSamples] = i;
+                    ds->png.numSamples++;
+                    variantsForClass++;
+                }
+            }
         }
         
-        float *processed = imagePreprocess(img, cfg);
-        imageFree(img);
-        
-        if (!processed) {
-            ds->png.samples[i] = NULL;
-            continue;
+        if (variantsForClass > 0) {
+            classesLoaded++;
         }
-        
-        ds->png.samples[i] = processed;
-        ds->png.numSamples++;
     }
     
-    printf("Loaded %d/%d PNG samples from %s\n", ds->png.numSamples, numChars, dir);
+    printf("Loaded %d samples (%d classes) from %s\n", ds->png.numSamples, classesLoaded, dir);
     
     return ds;
 }
@@ -159,7 +200,7 @@ float* datasetGetSample(Dataset *ds, int idx) {
             return ds->memory.data + (idx * ds->inputSize);
             
         case DATASET_PNG:
-            if (idx < 0 || idx >= ds->png.totalSlots) return NULL;
+            if (idx < 0 || idx >= ds->png.numSamples) return NULL;
             return ds->png.samples[idx];
             
         case DATASET_PHRASE:
@@ -168,6 +209,28 @@ float* datasetGetSample(Dataset *ds, int idx) {
             
         default:
             return NULL;
+    }
+}
+
+int datasetGetLabel(Dataset *ds, int idx) {
+    if (!ds) return -1;
+    
+    switch(ds->type) {
+        case DATASET_MEMORY:
+            // For memory datasets, idx IS the label
+            if (idx < 0 || idx >= ds->outputSize) return -1;
+            return idx;
+            
+        case DATASET_PNG:
+            if (idx < 0 || idx >= ds->png.numSamples) return -1;
+            return ds->png.labels[idx];
+            
+        case DATASET_PHRASE:
+            // Phrase samples don't have training labels
+            return -1;
+            
+        default:
+            return -1;
     }
 }
 
@@ -189,6 +252,32 @@ int datasetGetNumSamples(Dataset *ds) {
     }
 }
 
+float* datasetGetSampleForClass(Dataset *ds, int classIdx) {
+    if (!ds || classIdx < 0 || classIdx >= ds->outputSize) return NULL;
+    
+    switch(ds->type) {
+        case DATASET_MEMORY:
+            // For memory datasets, classIdx directly maps to sample
+            return ds->memory.data + (classIdx * ds->inputSize);
+            
+        case DATASET_PNG:
+            // Find first sample with matching label
+            for (int i = 0; i < ds->png.numSamples; i++) {
+                if (ds->png.labels[i] == classIdx) {
+                    return ds->png.samples[i];
+                }
+            }
+            return NULL;  // No sample found for this class
+            
+        case DATASET_PHRASE:
+            // Not applicable for phrase datasets
+            return NULL;
+            
+        default:
+            return NULL;
+    }
+}
+
 // ===== CLEANUP =====
 
 void datasetFree(Dataset *ds) {
@@ -201,12 +290,15 @@ void datasetFree(Dataset *ds) {
             
         case DATASET_PNG:
             if (ds->png.samples) {
-                for (int i = 0; i < ds->png.totalSlots; i++) {
+                for (int i = 0; i < ds->png.numSamples; i++) {
                     if (ds->png.samples[i]) {
                         free(ds->png.samples[i]);
                     }
                 }
                 free(ds->png.samples);
+            }
+            if (ds->png.labels) {
+                free(ds->png.labels);
             }
             break;
             

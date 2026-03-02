@@ -26,13 +26,15 @@ Image Layer        -> PNG loading, preprocessing, segmentation.
 ```
 miniAI/
 ├── headers/               # Public headers, mirroring src/
-│   ├── core/              # Arena, Tensor, Model, Grad, Glue
+│   ├── core/              # Arena, Tensor, ModelInterface, Grad
+│   │   └── models/        # FeedForward.h, CNN.h
 │   ├── cli/               # ArgParse, Commands
 │   ├── dataset/           # Dataset, TestUtils
 │   ├── image/             # ImageLoader, ImagePreprocess, Segmenter
 │   └── utils/
 ├── src/                   # Implementations
 │   ├── core/
+│   │   └── models/        # FeedForward.c, CNN.c
 │   ├── cli/
 │   │   └── commands/      # Train.c, Test.c, Benchmark.c, Recognize.c
 │   ├── dataset/
@@ -83,7 +85,19 @@ Key operations: `tensorDot` (matrix multiply), `tensorAdd`, `tensorReLU`, `tenso
 
 Inner loops are parallelized with `#pragma omp parallel for`.
 
-### Model (`src/core/Model.c`)
+### Model Interface (`src/core/ModelInterface.c`)
+
+Polymorphic model interface with virtual table dispatch. Supports multiple model types (FeedForward, CNN) through a common API.
+
+```c
+typedef struct BaseModel {
+    const ModelVTable *vtable;   // Virtual function table
+    ModelType type;              // MODEL_FEEDFORWARD or MODEL_CNN
+    int inputSize, outputSize;
+} BaseModel;
+```
+
+### FeedForward Model (`src/core/models/FeedForward.c`)
 
 Array of `Layer` structs. Each layer holds weight/bias tensors and their gradient accumulators.
 
@@ -95,12 +109,25 @@ typedef struct {
 } Layer;
 ```
 
-Serialized to binary `.bin` files. Format: layer count -> dimensions -> weights -> biases.
+### CNN Model (`src/core/models/CNN.c`)
 
-### Grad + Glue (`src/core/Grad.c`, `Glue.c`)
+Convolutional neural network with conv layers, max pooling, and fully-connected layers.
 
-- **`Glue.c`** — forward pass, loss calculation (cross-entropy + softmax), weight update with L2 regularization and gradient clipping.
-- **`Grad.c`** — backpropagation: delta propagation through ReLU derivative, gradient accumulation.
+```c
+typedef struct {
+    BaseModel base;
+    ConvLayer **convLayers;   // Convolution layers
+    PoolLayer **poolLayers;   // Max pooling layers
+    FCLayer **fcLayers;       // Fully connected layers
+    int numConvLayers, numPoolLayers, numFCLayers;
+} CNNModel;
+```
+
+Serialized to binary `.bin` files with model-specific format.
+
+### Grad (`src/core/Grad.c`)
+
+- **`Grad.c`** — backpropagation helpers: delta propagation through ReLU derivative, gradient accumulation.
 
 ---
 
@@ -178,7 +205,7 @@ All compile-time defaults live in `AIHeader.h`. Runtime overrides come from `IO/
 ### New activation function
 
 1. Add to `src/core/Tensor.c` + `headers/core/Tensor.h`.
-2. Wire up in forward pass (`Glue.c`) and backward pass (`Grad.c`).
+2. Wire up in forward pass (`src/core/models/FeedForward.c` or `CNN.c`) and backward pass (`Grad.c`).
 
 ### New dataset type
 

@@ -297,7 +297,7 @@ if (a->cols != b->rows) {
 }
 
 // Free resources on error
-Model *model = modelCreate(arena, dims, count);
+BaseModel *model = createFeedForwardModel(arena, inputSize, hiddenSize, outputSize);
 if (!model) {
     fprintf(stderr, "Error: Could not create model\n");
     arenaFree(arena);  // Clean up

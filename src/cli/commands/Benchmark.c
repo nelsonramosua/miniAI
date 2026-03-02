@@ -1,6 +1,7 @@
 #include "../../../headers/cli/Commands.h"
 #include "../../../headers/dataset/Dataset.h"
 #include "../../../headers/dataset/TestUtils.h"
+#include "../../../headers/core/ModelInterface.h"
 #include "../../../AIHeader.h"
 #include "../../../IO/MemoryDatasets.h"
 #include <stdio.h>
@@ -64,10 +65,11 @@ int cmdBenchmark(CommandArgs args) {
     
     printf("Grid: %dx%d (%d inputs)\n", args.gridSize, args.gridSize, ds->inputSize);
     printf("Classes: %d\n", ds->outputSize);
+    printf("Model type: %s\n", modelTypeName(args.modelType));
     printf("Repetitions: %d\n\n", args.benchmarkReps);
     
     // Run benchmark
-    runBenchmark(ds, perm, scratch, args.benchmarkReps);
+    runBenchmark(ds, perm, scratch, args.benchmarkReps, args.modelType);
     
     // Cleanup
     datasetFree(ds);

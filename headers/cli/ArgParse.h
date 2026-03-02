@@ -1,6 +1,8 @@
 #ifndef ARGPARSE_H
 #define ARGPARSE_H
 
+#include "../core/ModelInterface.h"
+
 // Command types
 typedef enum {
     CMD_TRAIN,
@@ -19,10 +21,18 @@ typedef enum {
     DATASET_SPEC_CUSTOM
 } DatasetSpec;
 
+// Feature extraction mode
+typedef enum {
+    FEATURE_RAW,       // Raw pixel values (default)
+    FEATURE_HOG        // HOG features
+} FeatureMode;
+
 // Parsed command-line arguments
 typedef struct {
     CommandType command;
     DatasetSpec dataset;
+    ModelType modelType;       // Model type: feedforward, cnn
+    FeatureMode featureMode;   // Feature extraction: raw, hog
     
     const char *dataPath;      // Path to data (directory for PNG, file for phrase)
     const char *modelFile;     // Path to model file

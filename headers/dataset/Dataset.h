@@ -32,8 +32,9 @@ typedef struct {
         
         struct {
             float **samples;          // For DATASET_PNG (array of sample pointers)
-            int numSamples;           // Number of loaded samples
-            int totalSlots;           // Total allocated slots
+            int *labels;              // Label for each sample (class index)
+            int numSamples;           // Total number of loaded samples (all variants)
+            int capacity;             // Allocated capacity
         } png;
         
         struct {
@@ -57,7 +58,11 @@ Dataset* datasetCreatePhrase(const char *imagePath, int gridSize,
 
 // Dataset access functions
 float* datasetGetSample(Dataset *ds, int idx);
+int datasetGetLabel(Dataset *ds, int idx);
 int datasetGetNumSamples(Dataset *ds);
+
+// Get a sample for a specific class (for testing - returns first variant)
+float* datasetGetSampleForClass(Dataset *ds, int classIdx);
 
 // Dataset cleanup
 void datasetFree(Dataset *ds);

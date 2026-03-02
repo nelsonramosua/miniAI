@@ -1,7 +1,7 @@
 #include "../../../headers/cli/Commands.h"
 #include "../../../headers/dataset/Dataset.h"
-#include "../../../headers/core/Model.h"
-#include "../../../headers/core/Glue.h"
+#include "../../../headers/core/ModelInterface.h"
+#include "../../../headers/image/Segmenter.h"
 #include "../../../AIHeader.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -57,7 +57,8 @@ int cmdRecognize(CommandArgs args) {
         return 1;
     }
     
-    printf("Grid: %dx%d (%d inputs per character)\n\n", args.gridSize, args.gridSize, inputSize);
+    printf("Grid: %dx%d (%d inputs per character)\n", args.gridSize, args.gridSize, inputSize);
+    printf("Model type: %s\n\n", modelTypeName(args.modelType));
 
     // Load config file if provided, or use default config for this model
     if (args.configFile) {
@@ -83,9 +84,8 @@ int cmdRecognize(CommandArgs args) {
         }
     }
     
-    // Create and load model
-    int dims[] = {inputSize, g_trainConfig.hiddenSize, outputSize};
-    Model *model = modelCreate(perm, dims, NUM_DIMS);
+    // Create and load model using new interface
+    BaseModel *model = createModel(perm, args.modelType, inputSize, g_trainConfig.hiddenSize, outputSize);
     
     if (!model) {
         fprintf(stderr, "Error: Could not create model\n");
@@ -96,7 +96,7 @@ int cmdRecognize(CommandArgs args) {
     }
     
     printf("Loading model from %s\n", args.modelFile);
-    if (modelLoad(model, args.modelFile) != 0) {
+    if (modelLoadBase(model, args.modelFile) != 0) {
         fprintf(stderr, "Error: Could not load model\n");
         datasetFree(ds);
         arenaFree(perm);
@@ -115,6 +115,32 @@ int cmdRecognize(CommandArgs args) {
         arenaFree(scratch);
         return 1;
     }
+
+    // Debug: print first few characters if verbose
+    if (args.verbose && ds->phrase.sequence->count > 0) {
+        printf("\n--- Debug: First 5 extracted characters ---\n");
+        for (int dbgIdx = 0; dbgIdx < 5 && dbgIdx < ds->phrase.sequence->count; dbgIdx++) {
+            if (charSequenceIsSpace(ds->phrase.sequence, dbgIdx)) {
+                printf("Char %d: [SPACE]\n", dbgIdx);
+                continue;
+            }
+            if (charSequenceIsNewline(ds->phrase.sequence, dbgIdx)) {
+                printf("Char %d: [NEWLINE]\n", dbgIdx);
+                continue;
+            }
+            printf("Char %d:\n", dbgIdx);
+            float *charData = ds->phrase.sequence->chars[dbgIdx];
+            for (int y = 0; y < args.gridSize; y++) {
+                printf("  ");
+                for (int x = 0; x < args.gridSize; x++) {
+                    float v = charData[y * args.gridSize + x];
+                    printf("%c", v > 0.5f ? '#' : '.');
+                }
+                printf("\n");
+            }
+            printf("\n");
+        }
+    }
     
     printf("\n========================================\n");
     printf("         RECOGNIZED PHRASE\n");
@@ -125,8 +151,15 @@ int cmdRecognize(CommandArgs args) {
         arenaReset(scratch);
         
         // Check for space
-        if (ds->phrase.sequence->chars[i] == NULL) {
+        if (charSequenceIsSpace(ds->phrase.sequence, i)) {
             phrase[phraseLen++] = ' ';
+            confidences[i] = 0;
+            continue;
+        }
+        
+        // Check for newline
+        if (charSequenceIsNewline(ds->phrase.sequence, i)) {
+            phrase[phraseLen++] = '\n';
             confidences[i] = 0;
             continue;
         }
@@ -135,9 +168,9 @@ int cmdRecognize(CommandArgs args) {
         Tensor *input = tensorAlloc(scratch, inputSize, 1);
         memcpy(input->data, ds->phrase.sequence->chars[i], inputSize * sizeof(float));
         
-        // Predict
+        // Predict using new interface
         float conf;
-        int prediction = gluePredict(model, input, scratch, &conf);
+        int prediction = modelPredict(model, input, scratch, &conf);
         
         phrase[phraseLen++] = charMap[prediction];
         confidences[i] = conf;
@@ -153,8 +186,10 @@ int cmdRecognize(CommandArgs args) {
     printf("----|------|------------\n");
     
     for (int i = 0; i < ds->phrase.sequence->count; i++) {
-        if (ds->phrase.sequence->chars[i] == NULL) {
+        if (charSequenceIsSpace(ds->phrase.sequence, i)) {
             printf("%3d |      | (space)\n", i);
+        } else if (charSequenceIsNewline(ds->phrase.sequence, i)) {
+            printf("%3d |  \\n  | (newline)\n", i);
         } else {
             printf("%3d |  %c   |   %.2f%%\n", i, phrase[i], confidences[i] * 100);
         }

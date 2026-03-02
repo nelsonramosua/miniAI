@@ -1,8 +1,7 @@
 #include "../../../headers/cli/Commands.h"
 #include "../../../headers/dataset/Dataset.h"
 #include "../../../headers/dataset/TestUtils.h"
-#include "../../../headers/core/Model.h"
-#include "../../../headers/core/Glue.h"
+#include "../../../headers/core/ModelInterface.h"
 #include "../../../headers/utils/Utils.h"
 #include "../../../headers/image/ImageLoader.h"
 #include "../../../headers/image/ImagePreprocess.h"
@@ -77,9 +76,9 @@ static int testSingleImage(CommandArgs args) {
              datasetName, datasetType);
     loadBestConfig(configFile);
     
-    // Create model
-    int dims[] = {inputSize, g_trainConfig.hiddenSize, outputSize};
-    Model *model = modelCreate(perm, dims, NUM_DIMS);
+    // Create model using new interface
+    printf("Model type: %s\n", modelTypeName(args.modelType));
+    BaseModel *model = createModel(perm, args.modelType, inputSize, g_trainConfig.hiddenSize, outputSize);
     
     if (!model) {
         fprintf(stderr, "Error: Could not create model\n");
@@ -90,7 +89,7 @@ static int testSingleImage(CommandArgs args) {
     
     // Load model
     printf("Loading model from %s\n", args.modelFile);
-    if (modelLoad(model, args.modelFile) != 0) {
+    if (modelLoadBase(model, args.modelFile) != 0) {
         fprintf(stderr, "Error: Could not load model\n");
         arenaFree(perm);
         arenaFree(scratch);
@@ -137,14 +136,14 @@ static int testSingleImage(CommandArgs args) {
     memcpy(input->data, processed, inputSize * sizeof(float));
     
     float confidence;
-    int prediction = gluePredict(model, input, scratch, &confidence);
+    int prediction = modelPredict(model, input, scratch, &confidence);
     
     printf("=== PREDICTION ===\n");
     printf("Character: '%c'\n", charMap[prediction]);
     printf("Confidence: %.2f%%\n", confidence * 100);
     
     // Show alternative predictions
-    Tensor *output = glueForward(model, input, scratch);
+    Tensor *output = modelForward(model, input, scratch);
     Tensor *probs = tensorAlloc(scratch, outputSize, 1);
     tensorSoftmax(probs, output);
     
@@ -238,9 +237,9 @@ static int testDataset(CommandArgs args) {
              datasetName, datasetType);
     loadBestConfig(configFile);
     
-    // Create model
-    int dims[] = {ds->inputSize, g_trainConfig.hiddenSize, ds->outputSize};
-    Model *model = modelCreate(perm, dims, NUM_DIMS);
+    // Create model using new interface
+    printf("Model type: %s\n", modelTypeName(args.modelType));
+    BaseModel *model = createModel(perm, args.modelType, ds->inputSize, g_trainConfig.hiddenSize, ds->outputSize);
     
     if (!model) {
         fprintf(stderr, "Error: Could not create model\n");
@@ -250,11 +249,11 @@ static int testDataset(CommandArgs args) {
         return 1;
     }
     
-    printf("Model: %d -> %d -> %d\n", dims[0], dims[1], dims[2]);
+    printf("Input: %d, Hidden: %d, Output: %d\n", ds->inputSize, g_trainConfig.hiddenSize, ds->outputSize);
     printf("Loading model from %s\n\n", args.modelFile);
     
     // Load model
-    if (modelLoad(model, args.modelFile) != 0) {
+    if (modelLoadBase(model, args.modelFile) != 0) {
         fprintf(stderr, "Error: Could not load model\n");
         datasetFree(ds);
         arenaFree(perm);

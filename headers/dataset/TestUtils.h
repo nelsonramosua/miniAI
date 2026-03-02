@@ -1,18 +1,18 @@
 #ifndef TEST_UTILS_H
 #define TEST_UTILS_H
 
-#include "../core/Model.h"
+#include "../core/ModelInterface.h"
 #include "Dataset.h"
 #include "../core/Arena.h"
 
 // Training functions
-void trainModel(Model *model, Dataset *ds, Arena *scratch);
+void trainModel(BaseModel *model, Dataset *ds, Arena *scratch);
 
 // Testing functions
-void testPerfect(Model *model, Dataset *ds, Arena *scratch);
-void testRobustness(Model *model, Dataset *ds, Arena *scratch);
-void displayConfusionMatrix(Model *model, Dataset *ds, Arena *scratch);
-void visualDemo(Model *model, Dataset *ds, Arena *scratch);
+void testPerfect(BaseModel *model, Dataset *ds, Arena *scratch);
+void testRobustness(BaseModel *model, Dataset *ds, Arena *scratch);
+void displayConfusionMatrix(BaseModel *model, Dataset *ds, Arena *scratch);
+void visualDemo(BaseModel *model, Dataset *ds, Arena *scratch);
 
 // Benchmark functions
 typedef struct {
@@ -22,9 +22,10 @@ typedef struct {
     float stdDev;
 } BenchmarkResult;
 
-void runBenchmark(Dataset *ds, Arena *perm, Arena *scratch, int repetitions);
+void runBenchmark(Dataset *ds, Arena *perm, Arena *scratch, int repetitions, ModelType modelType);
 BenchmarkResult runSingleExperiment(int hiddenSize, float lr, Dataset *ds, 
-                                   Arena *perm, Arena *scratch, int repetitions);
+                                    Arena *perm, Arena *scratch, int repetitions,
+                                    ModelType modelType);
 
 // Configuration management
 void loadBestConfig(const char *configFile);

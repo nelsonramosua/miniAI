@@ -10,7 +10,9 @@ int testTensor(void);
 int testGrad(void);
 int testShuffle(void);
 int testModel(void);
-int testGlue(void);
+int testModelInterface(void);
+int testCNNModel(void);
+int testCNNInterface(void);
 int testImagePreprocess(void);
 
 #endif // TESTS_H

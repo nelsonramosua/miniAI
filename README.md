@@ -5,7 +5,7 @@
 ![CI/CD Pipeline](https://github.com/nelsonramosua/miniAI/workflows/CI%2FCD%20Pipeline/badge.svg)
 [![Docker Hub](https://img.shields.io/docker/pulls/nelsonramosua/miniai.svg)](https://hub.docker.com/r/nelsonramosua/miniai)
 
-**miniAI** is an educational implementation of an artificial neural network built entirely from scratch in pure C, with no external machine learning library dependencies. The project demonstrates the fundamentals of deep learning through a complete feed-forward architecture, including forward propagation, backpropagation, L2 regularization, gradient clipping, and hyperparameter optimization.
+**miniAI** is an educational implementation of neural networks built entirely from scratch in pure C, with no external machine learning library dependencies. The project demonstrates the fundamentals of deep learning through multiple model architectures (FeedForward and CNN), including forward propagation, backpropagation, L2 regularization, gradient clipping, and hyperparameter optimization.
 
 ## Table of Contents
 
@@ -32,7 +32,9 @@
 ## Key Features
 
 ### Neural Network Architecture
-- **Multi-Layer Feed-Forward Network**: Flexible architecture with configurable number of hidden layers.
+- **Polymorphic Model Interface**: Virtual table dispatch supporting multiple model types (FeedForward, CNN).
+- **Feed-Forward Network**: Flexible architecture with configurable hidden layers.
+- **Convolutional Neural Network (CNN)**: Conv layers, max pooling, and fully connected layers for image recognition.
 - **Activation Functions**: ReLU for hidden layers, Softmax for output layer.
 - **Complete Backpropagation**: Full backpropagation implementation with ReLU derivatives.
 - **L2 Regularization**: Overfitting prevention through weight penalization.
@@ -109,9 +111,11 @@ miniAI/
 │   ├── core/                  # Core neural network
 │   │   ├── Arena.h            # Memory management (arena allocator)
 │   │   ├── Tensor.h           # Matrix operations and activations
-│   │   ├── Model.h            # Neural model structure
+│   │   ├── ModelInterface.h   # Polymorphic model interface (vtable)
 │   │   ├── Grad.h             # Gradients and derivatives
-│   │   └── Glue.h             # Training and inference API
+│   │   └── models/            # Model implementations
+│   │       ├── FeedForward.h  # Feed-forward neural network
+│   │       └── CNN.h          # Convolutional neural network
 │   ├── dataset/               # Dataset management
 │   │   ├── Dataset.h          # Unified dataset abstraction
 │   │   └── TestUtils.h        # Testing utilities
@@ -137,9 +141,11 @@ miniAI/
 │   ├── core/                  # Core implementations
 │   │   ├── Arena.c            # Arena allocator
 │   │   ├── Tensor.c           # Tensor operations
-│   │   ├── Model.c            # Model save/load
+│   │   ├── ModelInterface.c   # Model factory and dispatch
 │   │   ├── Grad.c             # Gradient calculation
-│   │   └── Glue.c             # Forward/backward pass
+│   │   └── models/            # Model implementations
+│   │       ├── FeedForward.c  # Feed-forward model (forward, backprop, save/load)
+│   │       └── CNN.c          # Convolutional neural network
 │   ├── dataset/               # Dataset implementations
 │   │   ├── Dataset.c          # Dataset abstraction
 │   │   └── TestUtils.c        # Testing utilities
@@ -148,8 +154,8 @@ miniAI/
 │   │   ├── ImagePreprocess.c  # Preprocessing
 │   │   └── Segmenter.c        # Character segmentation
 │   ├── tests/                 # Unit test implementations
-│   │   ├── Tests.c            # Full test suite (Arena, Tensor, Grad, Shuffle, Model, Glue, ImagePreprocess)
-│   │   └── TestConfig.c       # g_trainConfig definition for test binary
+│   │   ├── Tests.c            # Full test suite (Arena, Tensor, Grad, Shuffle, Model, CNN, ImagePreprocess)
+│   │   └── UnitTestsConfig.c  # g_trainConfig definition for test binary
 │   └── utils/                 # Utility implementations
 │       ├── Random.c           # Random seed
 │       └── Utils.c            # Shuffle, printDigit
@@ -624,7 +630,7 @@ miniAI includes a standalone unit test binary that verifies the correctness of a
 make unit-tests
 ```
 
-The suite currently covers **7 modules** with over 120 individual assertions:
+The suite currently covers **9 modules** with over 160 individual assertions:
 
 | Suite | What is tested |
 |---|---|
@@ -632,8 +638,10 @@ The suite currently covers **7 modules** with over 120 individual assertions:
 | **Tensor** | `tensorDot` (known values, identity matrix), `tensorAdd` (commutativity), `tensorSigmoid` (symmetry, monotonicity), `tensorSoftmax` (sum=1, ordering, uniform input, numeric stability), `tensorReLU`, `tensorFillXavier` (range, mean, variance) |
 | **Grad** | `sigmoidDerivative` (value at 0, saturation, symmetry, non-negativity, peak), `tensorSigmoidPrime` (element-wise match), `tensorReLUDerivative` (threshold at 0, upstream scaling) |
 | **Shuffle** | Element integrity, no duplicates, length-0/1 edge cases, statistical non-identity |
-| **Model** | Layer shape and count, zero-initialised gradients, Xavier weights, save/load bit-identical round-trip, architecture mismatch detection, missing file detection |
-| **Glue** | Forward pass shape and finiteness, `gluePredict` valid index and confidence range, `glueComputeLoss` positive and finite, backprop direction (loss decreases), convergence to correct label, correct-label loss < wrong-label loss, numeric stability across 10 random trials |
+| **FeedForward Model** | Structure validation, vtable presence, model type checking, save/load bit-identical round-trip, architecture mismatch detection, missing file detection |
+| **FeedForward Interface** | Forward pass shape and finiteness, `modelPredict` valid index and confidence range, `modelComputeLoss` positive and finite, backprop direction (loss decreases), convergence to correct label, correct-label loss < wrong-label loss, numeric stability across 10 random trials |
+| **CNN Model** | Structure validation, vtable presence, model type checking, save/load round-trip with weight verification, missing file detection |
+| **CNN Interface** | Forward pass shape and finiteness for 8×8 inputs, predict returns valid class with confidence, loss is positive and finite, backprop reduces loss, numeric stability across 10 random trials |
 | **ImagePreprocess** | `rgbToGray` ITU-R 601 coefficients (red≈76, green≈149, blue≈29), channel ordering, monotonicity; `calculateOtsuThreshold` bimodal, uniform, two-cluster, binary inputs |
 
 The test binary compiles only core, image, and utility objects — it never links dataset, CLI, or `miniAI.o`. This guarantees no accidental contamination between the test binary and the main executable.
@@ -657,7 +665,7 @@ typedef struct {
 } Tensor;
 ```
 
-### Layer Structure
+### Layer Structure (FeedForward)
 
 ```c
 typedef struct {
@@ -670,13 +678,42 @@ typedef struct {
 } Layer;
 ```
 
-### Model Structure
+### Model Interface
+
+miniAI uses a polymorphic model interface with virtual table dispatch, allowing different model architectures (FeedForward, CNN) to share a common API:
 
 ```c
+typedef struct BaseModel {
+    const ModelVTable *vtable;   // Virtual function table
+    ModelType type;              // MODEL_FEEDFORWARD or MODEL_CNN
+    int inputSize;               // Input dimension
+    int outputSize;              // Output classes
+} BaseModel;
+
 typedef struct {
-    Layer *layers;   // Array of layers
-    int count;       // Number of layers
-} Model;
+    Tensor* (*forward)(BaseModel *self, Tensor *input, Arena *scratch);
+    void (*accumulateGradients)(BaseModel *self, float *rawData, int label, 
+                                 float noiseLevel, Arena *scratch);
+    void (*updateWeights)(BaseModel *self, float lr, int batchSize);
+    int (*predict)(BaseModel *self, Tensor *input, Arena *scratch, float *outConfidence);
+    float (*computeLoss)(BaseModel *self, Tensor *output, int label, Arena *scratch);
+    int (*save)(BaseModel *self, const char *filename);
+    int (*load)(BaseModel *self, const char *filename);
+    // ... additional methods
+} ModelVTable;
+```
+
+### Model Creation
+
+```c
+// Create a FeedForward model (input -> hidden -> output)
+BaseModel *ff = createFeedForwardModel(arena, inputSize, hiddenSize, outputSize);
+
+// Create a CNN model (for image inputs)
+BaseModel *cnn = createCNNModel(arena, inputSize, outputSize);
+
+// Generic model creation (future: switch based on config)
+BaseModel *m = createModel(arena, MODEL_FEEDFORWARD, inputSize, hiddenSize, outputSize);
 ```
 
 ### Forward Propagation
@@ -688,26 +725,12 @@ For each layer `i`:
    - Output layer: Raw z[i] passed directly to the objective function (Softmax is applied during loss calculation).
 
 ```c
-// Simplified forward pass
-Tensor* glueForward(Model *m, Tensor *input, Arena *scratch) {
-    Tensor *currentInput = input;
-    for (int i = 0; i < m->count; i++) {
-        // z = W × input + b
-        tensorDot(m->layers[i].z, m->layers[i].w, currentInput);
-        tensorAdd(m->layers[i].z, m->layers[i].z, m->layers[i].b);
-        
-        // Apply activation
-        if (i < m->count - 1) {
-            tensorReLU(m->layers[i].a, m->layers[i].z);  // Hidden
-        } else {
-            // Output (softmax applied externally)
-            for(int j = 0; j < m->layers[i].z->rows; j++) 
-                m->layers[i].a->data[j] = m->layers[i].z->data[j];
-        }
-        currentInput = m->layers[i].a;
-    }
-    return currentInput;
-}
+// Polymorphic forward pass via vtable
+Tensor *output = modelForward(model, input, scratch);
+
+// Internally dispatches to the appropriate implementation:
+// - ffForward() for FeedForward models
+// - cnnForward() for CNN models
 ```
 #### Forward Propagation Dataflow
 
@@ -876,19 +899,20 @@ arenaFree(arena);
 
 ### Model Serialization
 
-Models can be saved and loaded in binary format:
+Models can be saved and loaded in binary format using the polymorphic interface:
 
 ```c
-// Save model
-modelSave(model, "IO/models/digit_brain.bin");
+// Save model (works for FeedForward and CNN)
+modelSaveBase(model, "IO/models/digit_brain.bin");
 
-// Load model
-Model *model = modelCreate(arena, dims, NUM_DIMS);
-modelLoad(model, "IO/models/digit_brain.bin");
+// Load model (model must be pre-created with matching architecture)
+BaseModel *model = createFeedForwardModel(arena, inputSize, hiddenSize, outputSize);
+modelLoadBase(model, "IO/models/digit_brain.bin");
 ```
 
-**Binary File Format:**
+**Binary File Format (FeedForward):**
 ```
+[ModelHeader]            - Magic, type, inputSize, outputSize, reserved
 [int32] count            - Number of layers
 [int32] rows[0]          - Layer 0 dimensions
 [int32] cols[0]

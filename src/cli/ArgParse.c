@@ -16,13 +16,19 @@ void printUsage(const char *progName) {
     printf("  help       Show this help message\n");
     printf("  version    Show version information\n\n");
     
-    printf("Options:\n");
+    printf("Model Architecture Options:\n");
+    printf("  --model-type <type>  Model architecture: feedforward, cnn (default: feedforward)\n");
+    printf("  --features <mode>    Feature extraction: raw, hog (default: raw)\n\n");
+    
+    printf("Dataset Options:\n");
     printf("  --dataset <type>    Dataset type: digits, alpha (default: alpha)\n");
     printf("  --data [path]       Use PNG dataset (optional path, defaults to standard dirs)\n");
     printf("  --static            Use static in-memory dataset\n");
     printf("  --model <path>      Path to model file\n");
     printf("  --image <path>      Path to image file (optional for test, required for recognize)\n");
-    printf("  --grid <size>       Grid size: 8 or 16 (default: auto)\n");
+    printf("  --grid <size>       Grid size: 8 or 16 (default: auto)\n\n");
+    
+    printf("Training Options:\n");
     printf("  --reps <n>          Benchmark repetitions (default: 3)\n");
     printf("  --load              Load existing model instead of training\n");
     printf("  --resume            Load existing model and continue training\n");
@@ -66,6 +72,19 @@ void printUsage(const char *progName) {
     
     printf("  # Recognize phrase (always uses PNG model)\n");
     printf("  %s recognize --model models/alpha_brain_png.bin --image phrase.png\n\n", progName);
+    
+    printf("Model Types:\n");
+    printf("  feedforward   Classic Multi-Layer Perceptron (fast, simple)\n");
+    printf("  cnn           Convolutional Neural Network (better generalization)\n\n");
+    
+    printf("Feature Modes:\n");
+    printf("  raw           Use raw pixel values (default)\n");
+    printf("  hog           Use HOG (Histogram of Oriented Gradients) features\n");
+    printf("                (improves font/size invariance for feedforward)\n\n");
+    
+    printf("CNN Examples:\n");
+    printf("  %s train --model-type cnn --data\n", progName);
+    printf("  %s test --model-type cnn --model IO/models/alpha_cnn.bin --image test.png\n\n", progName);
 }
 
 void getDefaultPaths(DatasetSpec spec, int useStatic, const char **dataPath, 
@@ -112,6 +131,8 @@ CommandArgs parseArgs(int argc, char **argv) {
     CommandArgs args = {
         .command = CMD_INVALID,
         .dataset = DATASET_SPEC_ALPHA,
+        .modelType = MODEL_FEEDFORWARD,
+        .featureMode = FEATURE_RAW,
         .dataPath = NULL,
         .modelFile = NULL,
         .imageFile = NULL,
@@ -193,6 +214,22 @@ CommandArgs parseArgs(int argc, char **argv) {
             args.seed = atoi(argv[++i]); i++;
         } else if (strcmp(argv[i], "--verbose") == 0 || strcmp(argv[i], "-v") == 0) {
             args.verbose = 1; i++;
+        } else if (strcmp(argv[i], "--model-type") == 0 && i + 1 < argc) {
+            i++;
+            if (strcmp(argv[i], "cnn") == 0) {
+                args.modelType = MODEL_CNN;
+            } else if (strcmp(argv[i], "feedforward") == 0 || strcmp(argv[i], "ff") == 0) {
+                args.modelType = MODEL_FEEDFORWARD;
+            }
+            i++;
+        } else if (strcmp(argv[i], "--features") == 0 && i + 1 < argc) {
+            i++;
+            if (strcmp(argv[i], "hog") == 0) {
+                args.featureMode = FEATURE_HOG;
+            } else if (strcmp(argv[i], "raw") == 0) {
+                args.featureMode = FEATURE_RAW;
+            }
+            i++;
         } else if (strcmp(argv[i], "digits") == 0) {
             // Legacy: support "command digits" format
             args.dataset = DATASET_SPEC_DIGITS; i++;

@@ -1,7 +1,7 @@
 #include "../../../headers/cli/Commands.h"
 #include "../../../headers/dataset/Dataset.h"
 #include "../../../headers/dataset/TestUtils.h"
-#include "../../../headers/core/Model.h"
+#include "../../../headers/core/ModelInterface.h"
 #include "../../../AIHeader.h"
 #include "../../../IO/MemoryDatasets.h"
 #include <stdio.h>
@@ -85,9 +85,9 @@ int cmdTrain(CommandArgs args) {
     
     loadBestConfig(configFileToLoad);
     
-    // Create model
-    int dims[] = {ds->inputSize, g_trainConfig.hiddenSize, ds->outputSize};
-    Model *model = modelCreate(perm, dims, NUM_DIMS);
+    // Create model using new factory interface
+    printf("Model type: %s\n", modelTypeName(args.modelType));
+    BaseModel *model = createModel(perm, args.modelType, ds->inputSize, g_trainConfig.hiddenSize, ds->outputSize);
     
     if (!model) {
         fprintf(stderr, "Error: Could not create model\n");
@@ -97,14 +97,14 @@ int cmdTrain(CommandArgs args) {
         return 1;
     }
     
-    printf("Model: %d -> %d -> %d\n", dims[0], dims[1], dims[2]);
+    printf("Input: %d, Hidden: %d, Output: %d\n", ds->inputSize, g_trainConfig.hiddenSize, ds->outputSize);
     printf("Learning rate: %.4f\n", g_trainConfig.learningRate);
     printf("Regularization: %.6f\n\n", LAMBDA);
     
     // Train, resume, or load
     if (args.resumeModel) {
         printf("Resuming training from %s\n\n", args.modelFile);
-        if (modelLoad(model, args.modelFile) != 0) {
+        if (modelLoadBase(model, args.modelFile) != 0) {
             fprintf(stderr, "Error: Could not load model for resuming\n");
             datasetFree(ds);
             arenaFree(perm);
@@ -114,7 +114,7 @@ int cmdTrain(CommandArgs args) {
         trainModel(model, ds, scratch);
     } else if (args.loadModel) {
         printf("Loading existing model from %s\n\n", args.modelFile);
-        if (modelLoad(model, args.modelFile) != 0) {
+        if (modelLoadBase(model, args.modelFile) != 0) {
             fprintf(stderr, "Error: Could not load model\n");
             datasetFree(ds);
             arenaFree(perm);

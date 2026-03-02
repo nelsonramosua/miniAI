@@ -9,27 +9,35 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
-- `--seed <n>` flag for reproducible training and benchmarking. Passing the same seed produces identical weight initialisation and training order across runs, making experiment comparisons meaningful.
-- `--resume` flag for `train` command. Loads an existing model and continues training from where it left off, instead of starting from scratch.
-- `--verbose` flag now works. Prints loss every 100 passes during training (in addition to the existing decay-step prints), plus a summary of training hyperparameters at the start.
-- `version` command and `--version` / `-V` flag. Prints `miniAI 0.1.0`. Also accessible via `make version`.
-- `MINIAI_VERSION` constant in `AIHeader.h` - single source of truth for the version string, used by both the CLI and `printUsage`.
-- Unit test suite (`src/tests/Tests.c`, `src/tests/TestConfig.c`). 7 suites, 120+ assertions covering Arena, Tensor, Grad, Shuffle, Model, Glue, and ImagePreprocess. Run with `make unit-tests`.
-- `make version` shortcut.
-- Unit tests run automatically in CI (both `ci.yml` and `nightly.yml`).
+- **Polymorphic Model Interface**: New `ModelInterface.h` with virtual table dispatch supporting multiple model architectures through a common API (`modelForward`, `modelPredict`, `modelComputeLoss`, `modelAccumulateGradients`, `modelUpdateWeights`, `modelSaveBase`, `modelLoadBase`).
+- **Convolutional Neural Network (CNN)**: Full CNN implementation in `src/core/models/CNN.c` with convolution layers, ReLU activation, max pooling, and fully-connected layers. Supports automatic architecture scaling based on input size.
+- **FeedForward Model**: Refactored feed-forward network now implements the polymorphic interface in `src/core/models/FeedForward.c`.
+- **CNN Unit Tests**: Comprehensive test suite for CNN model structure, vtable validation, save/load round-trip, forward pass, prediction, loss computation, backpropagation, and numeric stability.
+- **FeedForward Interface Tests**: Expanded tests for ModelInterface functions.
+- `--seed <n>` flag for reproducible training and benchmarking.
+- `--resume` flag for `train` command to continue training from existing model.
+- `--verbose` flag prints loss every 100 passes during training.
+- `version` command and `--version` / `-V` flag.
+- `MINIAI_VERSION` constant in `AIHeader.h`.
+- Unit test suite with 9 suites and 160+ assertions covering Arena, Tensor, Grad, Shuffle, FeedForward Model, FeedForward Interface, CNN Model, CNN Interface, and ImagePreprocess. Run with `make unit-tests`.
 
-### Fixed
-- **Critical:** Double `rand()` call in benchmark stress test caused random pixels to be read from one index and written to a different index, making the benchmark noise test inconsistent with `testRobustness`. Both now flip the same pixel.
-- **Critical:** Learning rate decay in `runSingleExperiment` (benchmark) was `DECAY_STEP / outputSize` times faster than in `trainModel`. Both now decay at the same `DECAY_STEP` interval. Benchmark configs saved from previous versions may reflect this difference. That was legacy code not updated.
-- `actions/first-interaction`: altered workflow to work correctly.
-- `discussion category forms`: removed invalid `category:` top-level key from all templates (not a documented field; caused templates to not appear in the GitHub UI).
-- `Segmenter.c`: `realloc` pattern for `bounds` and `gaps` arrays now uses temporary variables to prevent memory leaks when one allocation fails.
-- `Recognize.c`: removed useless ternary `phrase[i == 0 ? 0 : i]` — always equivalent to `phrase[i]`.
-- `Makefile` `.PHONY`: removed non-existent targets; added all new targets.
+### Removed
+- **Legacy Model/Glue code**: Deleted `Model.h`, `Model.c`, `Glue.h`, `Glue.c`. All functionality now provided by the polymorphic model interface.
+- Model versioning in file format (backwards compatibility not needed).
 
 ### Changed
-- `trainModel` progress output now includes total passes (`Pass 500/3000`) for clearer feedback.
-- README updated: project structure reflects `src/tests/`, `headers/tests/`, and `headers/utils/Random.h`; Command Reference includes `--seed`, `--resume`, `--verbose`, `version`; Quick Start Examples use correct make targets; `TrainingConfig` docs show all 5 fields; new Unit Tests section with suite breakdown table.
+- Renamed `*New()` functions in TestUtils to remove redundant suffix (`trainModel`, `testPerfect`, `testRobustness`, etc.).
+- Updated all command implementations (Train, Test, Benchmark, Recognize) to use the new BaseModel interface.
+- `trainModel` progress output now includes total passes (`Pass 500/3000`).
+
+### Fixed
+- **Critical:** Double `rand()` call in benchmark stress test caused random pixels to be read from one index and written to a different index. Both now flip the same pixel.
+- **Critical:** Learning rate decay in `runSingleExperiment` (benchmark) was `DECAY_STEP / outputSize` times faster than in `trainModel`. Both now decay at the same `DECAY_STEP` interval.
+- `actions/first-interaction`: altered workflow to work correctly.
+- `discussion category forms`: removed invalid `category:` top-level key from all templates.
+- `Segmenter.c`: `realloc` pattern for `bounds` and `gaps` arrays now uses temporary variables to prevent memory leaks.
+- `Recognize.c`: removed useless ternary `phrase[i == 0 ? 0 : i]`.
+- `Makefile` `.PHONY`: removed non-existent targets; added all new targets.
 
 ---
 

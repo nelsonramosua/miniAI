@@ -29,6 +29,7 @@ SRC_ROOT = miniAI.c
 SRC_CLI = $(wildcard $(SRCDIR)/cli/*.c)
 SRC_CLI_COMMANDS = $(wildcard $(SRCDIR)/cli/commands/*.c)
 SRC_CORE = $(wildcard $(SRCDIR)/core/*.c)
+SRC_CORE_MODELS = $(wildcard $(SRCDIR)/core/models/*.c)
 SRC_DATASET = $(wildcard $(SRCDIR)/dataset/*.c)
 SRC_IMAGE = $(wildcard $(SRCDIR)/image/*.c)
 SRC_UTILS = $(wildcard $(SRCDIR)/utils/*.c)
@@ -43,12 +44,13 @@ OBJ_ROOT = $(OBJDIR)/miniAI.o
 OBJ_CLI = $(patsubst $(SRCDIR)/cli/%.c, $(OBJDIR)/cli/%.o, $(SRC_CLI))
 OBJ_CLI_COMMANDS = $(patsubst $(SRCDIR)/cli/commands/%.c, $(OBJDIR)/cli/commands/%.o, $(SRC_CLI_COMMANDS))
 OBJ_CORE = $(patsubst $(SRCDIR)/core/%.c, $(OBJDIR)/core/%.o, $(SRC_CORE))
+OBJ_CORE_MODELS = $(patsubst $(SRCDIR)/core/models/%.c, $(OBJDIR)/core/models/%.o, $(SRC_CORE_MODELS))
 OBJ_DATASET = $(patsubst $(SRCDIR)/dataset/%.c, $(OBJDIR)/dataset/%.o, $(SRC_DATASET))
 OBJ_IMAGE = $(patsubst $(SRCDIR)/image/%.c, $(OBJDIR)/image/%.o, $(SRC_IMAGE))
 OBJ_UTILS = $(patsubst $(SRCDIR)/utils/%.c, $(OBJDIR)/utils/%.o, $(SRC_UTILS))
 OBJ_DATA = $(OBJDIR)/MemoryDatasets.o
 
-OBJ_ALL = $(OBJ_ROOT) $(OBJ_CLI) $(OBJ_CLI_COMMANDS) $(OBJ_CORE) $(OBJ_DATASET) $(OBJ_IMAGE) $(OBJ_UTILS) $(OBJ_DATA)
+OBJ_ALL = $(OBJ_ROOT) $(OBJ_CLI) $(OBJ_CLI_COMMANDS) $(OBJ_CORE) $(OBJ_CORE_MODELS) $(OBJ_DATASET) $(OBJ_IMAGE) $(OBJ_UTILS) $(OBJ_DATA)
 
 # Executables
 TARGET = miniAI
@@ -63,6 +65,7 @@ $(OBJDIR):
 	mkdir -p $(OBJDIR)/cli
 	mkdir -p $(OBJDIR)/cli/commands
 	mkdir -p $(OBJDIR)/core
+	mkdir -p $(OBJDIR)/core/models
 	mkdir -p $(OBJDIR)/dataset
 	mkdir -p $(OBJDIR)/image
 	mkdir -p $(OBJDIR)/utils
@@ -82,6 +85,10 @@ $(OBJDIR)/cli/commands/%.o: $(SRCDIR)/cli/commands/%.c | $(OBJDIR)
 
 # Compile core source files
 $(OBJDIR)/core/%.o: $(SRCDIR)/core/%.c | $(OBJDIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+# Compile core model files (FeedForward, CNN, etc.)
+$(OBJDIR)/core/models/%.o: $(SRCDIR)/core/models/%.c | $(OBJDIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 # Compile dataset source files
@@ -111,9 +118,9 @@ $(TARGET): $(OBJ_ALL)
 
 # Build and run unit test binary
 # Test sources are compiled directly in a single command.
-unit-tests: $(OBJ_CORE) $(OBJ_IMAGE) $(OBJ_UTILS) | $(OBJDIR)
+unit-tests: $(OBJ_CORE) $(OBJ_CORE_MODELS) $(OBJ_IMAGE) $(OBJ_UTILS) | $(OBJDIR)
 	@echo "Compiling and linking test binary..."
-	$(CC) $(CFLAGS) $(TEST_SRCS) $(OBJ_CORE) $(OBJ_IMAGE) $(OBJ_UTILS) \
+	$(CC) $(CFLAGS) $(TEST_SRCS) $(OBJ_CORE) $(OBJ_CORE_MODELS) $(OBJ_IMAGE) $(OBJ_UTILS) \
 		-o $(TARGET_TESTS) $(LDFLAGS) $(LIBS)
 	@echo ""
 	@./$(TARGET_TESTS)

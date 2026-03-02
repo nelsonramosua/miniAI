@@ -24,9 +24,10 @@ graph TB
     end
 
     subgraph CORE["Core Layer"]
-        GL["Glue.c<br/>forward pass - loss - weight update"]
+        MI["ModelInterface.c<br/>polymorphic dispatch"]
+        FF["FeedForward.c<br/>forward - backprop - save/load"]
+        CNN["CNN.c<br/>conv - pool - fc layers"]
         GR["Grad.c<br/>ReLU derivative"]
-        MO["Model.c<br/>create - save - load .bin"]
         TE2["Tensor.c<br/>dot - add - ReLU - softmax - Xavier"]
         AR["Arena.c<br/>slab allocator"]
     end
@@ -47,10 +48,10 @@ graph TB
     CD --> TR & TE & BM & RC
     TR & TE & BM --> DS & TU
     RC --> DS
-    TR & TE & BM & RC --> MO
-    TU --> GL
-    GL --> GR & TE2 & AR
-    MO --> TE2 & AR
+    TR & TE & BM & RC --> MI
+    TU --> MI
+    MI --> FF & CNN
+    FF & CNN --> GR & TE2 & AR
     DS --> MD
     DS --> IP & IL
     RC --> SG
@@ -104,15 +105,15 @@ subgraph CORE["Core ML Engine"]
     direction TB
     hAR["Arena.h"]
     hTE["Tensor.h"]
-    hMO["Model.h"]
+    hMI["ModelInterface.h"]
     hGR["Grad.h"]
-    hGL["Glue.h"]
 
     Arena["Arena.c"]
     Tensor["Tensor.c"]
-    Model["Model.c"]
+    ModelInterface["ModelInterface.c"]
+    FeedForward["FeedForward.c"]
+    CNN["CNN.c"]
     Grad["Grad.c"]
-    Glue["Glue.c"]
 end
 
 %% =====================
@@ -173,27 +174,29 @@ COMMANDS --> hDS
 COMMANDS --> hAI
 
 cTRAIN --> hTU
-cTRAIN --> hMO
+cTRAIN --> hMI
 
 cTEST --> hTU
-cTEST --> hMO
-cTEST --> hGL
+cTEST --> hMI
 
 cBENCH --> hTU
-cBENCH --> hMO
+cBENCH --> hMI
 
-cREC --> hMO
-cREC --> hGL
+cREC --> hMI
 
 %% =====================
 %% CORE IMPLEMENTATION
 %% =====================
-Glue --> hGL
-Glue --> hGR
-Glue --> hAI
+ModelInterface --> hMI
+ModelInterface --> hAI
+FeedForward --> hMI
+FeedForward --> hGR
+FeedForward --> hAI
+CNN --> hMI
+CNN --> hGR
+CNN --> hAI
 
 Grad --> hGR
-Model --> hMO
 Tensor --> hTE
 Arena --> hAR
 
@@ -205,7 +208,7 @@ Dataset --> hIL
 Dataset --> hIP
 
 TestUtils --> hTU
-TestUtils --> hGL
+TestUtils --> hMI
 TestUtils --> hAI
 
 %% =====================
@@ -220,13 +223,10 @@ Preprocess --> hIP
 %% =====================
 %% HEADER RELATIONSHIPS
 %% =====================
-hGL --> hTE
-hGL --> hAR
+hMI --> hTE
+hMI --> hAR
 
-hMO --> hTE
-hMO --> hAR
-
-hTU --> hMO
+hTU --> hMI
 hTU --> hDS
 
 hDS --> hIL
@@ -256,7 +256,7 @@ flowchart TB
 
     D & E --> F["loadBestConfig()<br/>IO/configs/best_config_*.txt<br/>→ g_trainConfig.hiddenSize/LR"]
 
-    F --> G["modelCreate(perm)<br/>Xavier init weights<br/>bias = 0"]
+    F --> G["createFeedForwardModel(perm)<br/>Xavier init weights<br/>bias = 0"]
 
     G --> H["trainModel() — 3000 passes"]
 
@@ -264,9 +264,9 @@ flowchart TB
         H --> I["shuffle(indices)"]
         I --> J["for each sample"]
         J --> K["arenaReset(scratch)"]
-        K --> L["glueAccumulateGradients()<br/>forward + backward<br/>clip gradients, accumulate"]
+        K --> L["modelAccumulateGradients()<br/>forward + backward<br/>clip gradients, accumulate"]
         L --> M{"batch full?<br/>or last sample?"}
-        M -- yes --> N["glueUpdateWeights()<br/>avg grad ÷ batchSize<br/>+ L2 regularization<br/>reset accumulators"]
+        M -- yes --> N["modelUpdateWeights()<br/>avg grad ÷ batchSize<br/>+ L2 regularization<br/>reset accumulators"]
         N --> J
         M -- no --> J
         J --> O{"pass % 500 == 0?"}
@@ -274,7 +274,7 @@ flowchart TB
         P --> H
     end
 
-    H --> Q["modelSave()<br/>IO/models/*.bin"]
+    H --> Q["modelSaveBase()<br/>IO/models/*.bin"]
     Q --> R["testPerfect() · testRobustness()<br/>visualDemo() · confusionMatrix()"]
     R --> S["arenaFree(perm, scratch)"]
 
@@ -291,17 +291,17 @@ Sequence for `cmdTest()` with a single image (`--image`).
 flowchart TD
     A(["`./miniAI test --image char.png`"]) --> B["parseArgs()<br/>useStatic=0, PNG mode"]
     B --> C["loadBestConfig()<br/>hidden size from config"]
-    C --> D["modelCreate(perm)<br/>empty shell, correct dims"]
-    D --> E["modelLoad()<br/>verify layer dims<br/>read weights + biases"]
+    C --> D["createFeedForwardModel(perm)<br/>empty shell, correct dims"]
+    D --> E["modelLoadBase()<br/>verify layer dims<br/>read weights + biases"]
 
     E --> F["imageLoad() via stb_image<br/>→ RawImage width×height×channels"]
     F --> G["convertToGrayscale()<br/>luminance: 0.299R + 0.587G + 0.114B"]
     G --> H["calculateOtsuThreshold()<br/>maximize between-class variance"]
     H --> I["binarize + resize to gridSize×gridSize<br/>normalize → float[0.0, 1.0]"]
 
-    I --> J["gluePredict(model, input, scratch)<br/>records scratch->used"]
+    I --> J["modelPredict(model, input, scratch)<br/>records scratch->used"]
 
-    subgraph fwd["glueForward()"]
+    subgraph fwd["modelForward()"]
         J --> K["for each layer i:"]
         K --> L["z = W·input + b<br/>tensorDot + tensorAdd"]
         L --> M{"last layer?"}
@@ -343,10 +343,10 @@ flowchart TD
     K --> L["Dataset with N character samples<br/>+ space flags"]
 
     L --> M["loadBestConfig() auto-detect<br/>from model filename"]
-    M --> N["modelCreate() + modelLoad()"]
+    M --> N["createFeedForwardModel() + modelLoadBase()"]
 
     N --> O["for each character sample"]
-    O --> P["gluePredict() → class index"]
+    O --> P["modelPredict() → class index"]
     P --> Q["charMap[index] → character"]
     Q --> R{"space flag?"}
     R -- yes --> S["append ' '"]
@@ -408,7 +408,7 @@ block-beta
 
 ## 7. Neural Network — Forward Pass
 
-Exact operations in `glueForward()` for a 2-layer network (input → hidden → output).
+Exact operations in `modelForward()` for a FeedForward network (input → hidden → output).
 
 ```mermaid
 flowchart TB
@@ -444,12 +444,12 @@ flowchart TB
 
 ## 8. Backpropagation — One Sample
 
-Exact algorithm in `glueAccumulateGradients()`.
+Exact algorithm in `modelAccumulateGradients()`.
 
 ```mermaid
 flowchart TD
     A["rawData[inputSize]"] --> B["apply TRAIN_NOISE=10%<br>flip pixel: val = 1 - val"]
-    B --> C["glueForward()<br>cache z and a for all layers"]
+    B --> C["modelForward()<br>cache z and a for all layers"]
     C --> D["tensorSoftmax(output) -> probs"]
 
     D --> E["output delta:<br>delta[i] = probs[i] - target[i]<br>target = one-hot(label)"]
@@ -465,7 +465,7 @@ flowchart TD
         H -- no  --> L["done accumulating"]
     end
 
-    subgraph update["glueUpdateWeights() - called after full batch"]
+    subgraph update["modelUpdateWeights() - called after full batch"]
         L --> M["avg = gradW_acc / batchSize"]
         M --> N["grad = avg + λ x W<br>(L2 regularization λ=0.0001)"]
         N --> O["W -= lr x grad<br>b -= lr x gradB_avg<br>reset accumulators to 0"]
