@@ -582,7 +582,8 @@ rest is mostly punctuation read as letters and bits of photographs. Text on phot
 throughout.
 
 **In the browser:** the [demo page](https://nelsonramosua.github.io/miniAI/demo/) reads images without sending them anywhere,
-and compares the three kinds of network, feed-forward, CNN and line reader, on the same image. `make web` compiles miniAI to WebAssembly (needs Emscripten); then serve
+and marks the text it finds. It also shows why cutting text into letters fails, and lets a feed-forward network and a CNN
+name a letter you draw. `make web` compiles miniAI to WebAssembly (needs Emscripten); then serve
 `.github/workflows/website/demo` with any web server.
 
 **For other programs:** `--json` prints only JSON, with places in pixels:
@@ -593,9 +594,11 @@ and compares the three kinds of network, feed-forward, CNN and line reader, on t
 
 ```json
 {"width": 1280, "height": 800, "lines": [
-  {"text": "README (Docs)", "x": 100, "y": 273, "width": 105, "height": 13, "confidence": 0.996}
+  {"text": "README (Docs)", "x": 100, "y": 273, "width": 105, "height": 13, "confidence": 0.996, "parts": [[100, 273, 105, 13]]}
 ]}
 ```
+
+`parts` are the stretches of text that make up the line, such as the columns of a table: x, y, width and height.
 
 **How it works:** `lineNormalize()` turns a line into 24 rows of ink. Convolutions slide along it and give, for every
 two columns, a score per character plus "nothing new here". `ctcLoss()` (`src/core/Ctc.c`) adds up every way those

@@ -32,13 +32,15 @@ typedef struct {
     char *text;           // one byte per character
     float *confidence;    // one per character
     GlyphBox box;         // in pixels, both corners included
+    GlyphBox *parts;      // the stretches of text in it, such as the columns of a table, left to right
+    int partCount;
 } TextLine;
 
 // Reads every line of an image in reading order. Returns a malloc'd array, or NULL on failure.
 TextLine* lineReaderReadLines(BaseModel *model, RawImage *img, Arena *scratch, int *count);
 void textLinesFree(TextLine *lines, int count);
 
-// The lines of an image of this size as JSON: text, place and mean confidence. Returns malloc'd text.
+// The lines of an image of this size as JSON: text, place, parts and mean confidence. Returns malloc'd text.
 char* textLinesToJson(const TextLine *lines, int count, int width, int height);
 
 // Reads every line of an image, separated by newlines. Returns malloc'd text, "" if there is none.

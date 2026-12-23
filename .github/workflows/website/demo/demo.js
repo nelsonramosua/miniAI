@@ -1,161 +1,223 @@
-// The page around miniAI: takes an image, has every model read it, and shows what each one found
+// The page around miniAI: takes an image, marks the text found on it and writes it out beside it
 {
   const $ = id => document.getElementById(id);
-  const EXAMPLES = [['phrase', 'Simple phrase'], ['touching', 'Touching letters'], ['shop', 'Web page'], ['noticias', 'Portuguese news']];
-  const MAX_PIXELS = 12e6, TIME_LIMIT = 60000;
-  let models = [], truths = {}, chosen = 'ctc', image = null, answers = {}, round = 0, worker = null, count = 0;
-  const files = {};
+  const EXAMPLES = [['shop', 'Web page'], ['noticias', 'Portuguese'], ['touching', 'Tight letters'], ['phrase', 'Plain phrase']];
+  const MAX_PIXELS = 12e6, TIME_LIMIT = 90000, MARKER = [255, 228, 92];
+  let worker = null, count = 0, round = 0, image = null, found = [];
+  const waiting = new Map();
+  const el = (tag, text) => { const e = document.createElement(tag); if (text != null) e.textContent = text; return e; };
 
-  const el = (tag, text, name) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (name) e.className = name; return e; };
-  const wordsOf = text => text.match(/[\p{L}\p{N}]+(?:[.,:\/'-][\p{L}\p{N}]+)*|[^\s\p{L}\p{N}]+/gu) || [];
-  const nameOf = id => models.find(m => m.id === id).name;
-
-  // How many words of the example were read, and which words read are not in it
-  function check(lines, truth) {
-    const left = new Map(), total = wordsOf(truth);
-    for (const w of total) left.set(w, (left.get(w) || 0) + 1);
-    let right = 0;
-    const marked = lines.map(line => {
-      const parts = [];
-      let end = 0;
-      for (const w of wordsOf(line.text)) {
-        const at = line.text.indexOf(w, end), good = left.get(w) > 0;
-        if (good) { left.set(w, left.get(w) - 1); right++; }
-        parts.push([line.text.slice(end, at), true], [w, good]);
-        end = at + w.length;
-      }
-      return [...parts, [line.text.slice(end), true]];
-    });
-    return { marked, share: Math.floor(100 * right / total.length) };
+  function stop(reason) {
+    if (worker) worker.terminate();
+    worker = null;
+    for (const w of waiting.values()) { clearTimeout(w.timer); w.reject(new Error(reason)); }
+    waiting.clear();
   }
 
-  async function modelFile(id) {
-    if (!files[id]) files[id] = fetch(`models/${id}.bin`).then(r => { if (!r.ok) throw new Error('The model could not be loaded. Check your connection.'); return r.arrayBuffer(); })
-      .catch(e => { files[id] = null; throw e; });
-    return files[id];
-  }
-
-  function ask(message) {
-    if (!worker) worker = new Worker('worker.js');
-    const own = worker, id = ++count;
+  function ask(request) {
+    if (!worker) {
+      worker = new Worker('worker.js');
+      worker.onmessage = ({ data }) => {
+        const w = waiting.get(data.id);
+        if (!w) return;
+        waiting.delete(data.id);
+        clearTimeout(w.timer);
+        data.error ? w.reject(new Error(data.error)) : w.resolve(data);
+      };
+      worker.onerror = () => stop('miniAI could not start in this browser.');
+    }
     return new Promise((resolve, reject) => {
-      const stop = text => { own.terminate(); if (worker === own) worker = null; reject(new Error(text)); };
-      const timer = setTimeout(() => stop('Gave up after a minute.'), TIME_LIMIT);
-      own.onmessage = ({ data }) => { if (data.id !== id) return; clearTimeout(timer); data.error ? reject(new Error(data.error)) : resolve(data); };
-      own.onerror = () => { clearTimeout(timer); stop('miniAI could not start in this browser.'); };
-      ask.cancel = () => { clearTimeout(timer); stop('cancelled'); };
-      own.postMessage({ id, ...message });
+      const id = ++count, timer = setTimeout(() => stop('This took too long, so miniAI gave up.'), TIME_LIMIT);
+      waiting.set(id, { resolve, reject, timer });
+      worker.postMessage({ id, ...request });
     });
   }
 
-  // The chosen model first, then the others to compare
-  async function readAll() {
-    const mine = ++round;
-    if (ask.cancel) { ask.cancel(); ask.cancel = null; }
-    answers = {};
-    show();
-    const order = [chosen, ...models.map(m => m.id).filter(id => id !== chosen)];
-    for (const id of order) {
-      let answer;
-      try {
-        const bytes = await modelFile(id);
-        if (mine !== round) return;
-        const { result, time } = await ask({ model: id, bytes, pixels: image.pixels, width: image.width, height: image.height, photo: $('photo').checked });
-        ask.cancel = null;
-        const lines = result.lines || result.text.split('\n').filter(Boolean).map(text => ({ text }));
-        answer = { lines, time, ...(image.truth ? check(lines, image.truth) : {}) };
-      } catch (error) { answer = { error: error.message }; }
-      if (mine !== round) return;
-      answers[id] = answer;
-      show();
-    }
-  }
-
-  function show() {
-    for (const m of models) {
-      const a = answers[m.id], here = $('here-' + m.id);
-      here.textContent = !a ? 'Reading this image…' : a.error ? a.error :
-        a.share != null ? `This image: ${a.share}% of words and marks, ${(a.time / 1000).toFixed(1)} s` : `This image: ${a.lines.length} line${a.lines.length === 1 ? '' : 's'}, ${(a.time / 1000).toFixed(1)} s`;
-    }
-    const a = answers[chosen], list = $('lines'), boxes = $('boxes');
-    list.replaceChildren();
-    boxes.replaceChildren();
-    $('key').hidden = !(a && a.marked);
-    $('copy').disabled = !a || !!a.error || !a.lines.length;
-    $('status').textContent = !a ? 'Reading…' : a.error || (a.lines.length ? `Read by ${nameOf(chosen)}` : 'No text found in this image');
-    if (!a || a.error) return;
-    a.lines.forEach((line, i) => {
-      const item = el('li');
-      (a.marked ? a.marked[i] : [[line.text, true]]).forEach(([text, good]) => item.append(good ? text : el('u', text)));
-      list.append(item);
-      if (line.width == null) return;
-      const box = el('i'), part = (v, of) => 100 * v / of + '%';
-      Object.assign(box.style, { left: part(line.x - 2, image.width), top: part(line.y - 2, image.height), width: part(line.width + 4, image.width), height: part(line.height + 4, image.height) });
-      boxes.append(box);
-      const light = on => () => { item.classList.toggle('on', on); box.classList.toggle('on', on); };
-      for (const e of [item, box]) { e.onpointerenter = light(true); e.onpointerleave = light(false); }
-      box.onclick = () => item.scrollIntoView({ block: 'nearest' });
-    });
-  }
-
-  async function open(blob, truth, example) {
-    let picture;
-    try { picture = await createImageBitmap(blob); } catch { $('status').textContent = 'This file is not an image the browser can open.'; return; }
-    const scale = Math.min(1, Math.sqrt(MAX_PIXELS / (picture.width * picture.height))), canvas = $('canvas');
+  // Draws a picture on a canvas and returns its pixels
+  function pixelsOf(picture, canvas, limit) {
+    const scale = Math.min(1, Math.sqrt(limit / (picture.width * picture.height)));
     canvas.width = Math.round(picture.width * scale);
     canvas.height = Math.round(picture.height * scale);
     const pen = canvas.getContext('2d', { willReadFrequently: true });
     pen.fillStyle = '#fff';
     pen.fillRect(0, 0, canvas.width, canvas.height);
     pen.drawImage(picture, 0, 0, canvas.width, canvas.height);
-    const pixels = pen.getImageData(0, 0, canvas.width, canvas.height).data;
-    let light = 0, seen = 0;
-    for (let i = 0; i < pixels.length; i += 4000) { light += pixels[i + 1]; seen++; }
-    $('boxes').className = light / seen < 110 ? 'dark' : '';
-    image = { pixels: pixels.buffer, width: canvas.width, height: canvas.height, truth };
-    for (const b of $('examples').children) b.setAttribute('aria-pressed', b.dataset.id === example);
-    readAll();
+    return { data: pen.getImageData(0, 0, canvas.width, canvas.height).data, width: canvas.width, height: canvas.height };
+  }
+  const request = (img, model, more) => ask({ model, pixels: img.data.buffer, width: img.width, height: img.height, ...more });
+
+  const place = (e, [x, y, w, h], img) => Object.assign(e.style, { left: 100 * x / img.width + '%', top: 100 * y / img.height + '%', width: 100 * w / img.width + '%', height: 100 * h / img.height + '%' });
+
+  // A stroke of highlighter over part of an image. A real one cannot mark light text on dark, so there
+  // the text is turned dark first.
+  function highlight(img, [px, py, pw, ph]) {
+    const pad = Math.max(2, Math.round(ph * 0.16)), x = Math.max(0, px - 2 * pad), y = Math.max(0, py - pad);
+    const w = Math.min(img.width, px + pw + 2 * pad) - x, h = Math.min(img.height, py + ph + pad) - y;
+    const canvas = el('canvas'), light = new Uint8Array(w * h), seen = new Uint32Array(256);
+    for (let i = 0; i < w * h; i++) {
+      const at = 4 * ((y + Math.floor(i / w)) * img.width + x + i % w);
+      seen[light[i] = Math.round(0.3 * img.data[at] + 0.59 * img.data[at + 1] + 0.11 * img.data[at + 2])]++;
+    }
+    const share = part => { let sum = 0, v = 0; while (v < 255 && (sum += seen[v]) < part * w * h) v++; return v; };
+    const low = share(0.02), high = share(0.98), paper = share(0.5), dark = paper < (low + high) / 2, range = Math.max(24, dark ? high - paper : paper - low);
+    canvas.width = w;
+    canvas.height = h;
+    const pen = canvas.getContext('2d'), out = pen.createImageData(w, h);
+    for (let i = 0; i < w * h; i++) {
+      const ink = Math.min(1, Math.max(0, (dark ? light[i] - paper : paper - light[i]) / range));
+      for (let c = 0; c < 3; c++) out.data[4 * i + c] = MARKER[c] + (10 - MARKER[c]) * ink;
+      out.data[4 * i + 3] = 255;
+    }
+    pen.putImageData(out, 0, 0);
+    canvas.className = 'part';
+    place(canvas, [x, y, w, h], img);
+    return canvas;
   }
 
-  const openExample = async id => { $('photo').checked = false; open(await (await fetch(`examples/${id}.png`)).blob(), truths[id], id); };
-  const openFile = file => { if (file) open(file, null, null); };
+  function show(lines, time) {
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches, list = $('lines'), marks = $('marks');
+    const total = lines.reduce((n, l) => n + (l.parts || []).length, 0), step = Math.min(0.06, 1.4 / Math.max(1, total));
+    let n = 0;
+    found = lines;
+    $('copy').disabled = !lines.length;
+    $('status').textContent = lines.length ? `${lines.length} line${lines.length === 1 ? '' : 's'} in ${(time / 1000).toFixed(1)} s` : 'No text found';
+    list.replaceChildren();
+    marks.replaceChildren();
+    for (const line of lines) {
+      const item = el('li'), button = el('button', line.text), strokes = (line.parts || []).map(p => highlight(image, p));
+      button.type = 'button';
+      button.title = 'Copy this line';
+      for (const s of strokes) if (!still) s.style.setProperty('--wait', (n++ * step).toFixed(3) + 's');
+      const pick = on => () => { marks.classList.toggle('pick', on && strokes.length > 0); for (const e of [button, ...strokes]) e.classList.toggle('on', on); };
+      for (const e of [button, ...strokes]) { e.onpointerenter = pick(true); e.onpointerleave = pick(false); }
+      button.onfocus = pick(true);
+      button.onblur = pick(false);
+      button.onclick = () => copy(line.text, 'Line copied');
+      for (const s of strokes) s.onclick = () => { button.scrollIntoView({ block: 'nearest' }); copy(line.text, 'Line copied'); };
+      item.append(button);
+      list.append(item);
+      marks.append(...strokes);
+    }
+  }
+
+  let settle = 0;
+  async function copy(text, done) {
+    const status = $('status'), before = settle ? status.dataset.before : status.textContent;
+    status.dataset.before = before;
+    try { await navigator.clipboard.writeText(text); status.textContent = done; } catch { status.textContent = 'Copying is blocked here'; }
+    clearTimeout(settle);
+    settle = setTimeout(() => { settle = 0; status.textContent = before; }, 1400);
+  }
+
+  async function read() {
+    const mine = ++round;
+    clearTimeout(settle);
+    settle = 0;
+    $('marks').replaceChildren();
+    $('marks').className = '';
+    $('lines').replaceChildren();
+    $('copy').disabled = true;
+    $('status').textContent = 'Reading';
+    try {
+      const { result, time } = await request(image, 'ctc', { photo: $('photo').checked });
+      if (mine === round) show(result.lines || result.text.split('\n').filter(Boolean).map(text => ({ text })), time);
+    } catch (error) { if (mine === round) $('status').textContent = error.message; }
+  }
+
+  async function open(blob, example) {
+    let picture;
+    try { picture = await createImageBitmap(blob); } catch { $('status').textContent = 'The browser cannot open this file as an image'; return; }
+    image = pixelsOf(picture, $('canvas'), MAX_PIXELS);
+    document.querySelector('.stage').classList.toggle('tall', image.height > 1.2 * image.width);
+    for (const b of $('examples').children) b.setAttribute('aria-pressed', b.dataset.id === example);
+    read();
+  }
+  const fetchImage = async id => (await fetch(`examples/${id}.png`)).blob();
+  const openFile = file => { if (file) { open(file, null); scrollTo({ top: 0 }); } };
 
   $('file').onchange = e => { openFile(e.target.files[0]); e.target.value = ''; };
-  $('photo').onchange = () => image && readAll();
-  $('copy').onclick = async () => {
-    const text = answers[chosen].lines.map(l => l.text).join('\n');
-    try { await navigator.clipboard.writeText(text); $('copy').textContent = 'Copied'; } catch { $('copy').textContent = 'Copy failed'; }
-    setTimeout(() => $('copy').textContent = 'Copy text', 1500);
-  };
+  $('photo').onchange = () => image && read();
+  $('copy').onclick = () => copy(found.map(l => l.text).join('\n'), 'All text copied');
   addEventListener('paste', e => openFile([...e.clipboardData.files].find(f => f.type.startsWith('image/'))));
   addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drop'); });
   addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drop'); });
   addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drop'); openFile(e.dataTransfer.files[0]); });
+  for (const [id, name] of EXAMPLES) {
+    const button = el('button'), thumb = el('img');
+    thumb.src = `examples/${id}.png`;
+    thumb.alt = '';
+    button.type = 'button';
+    button.dataset.id = id;
+    button.append(thumb, name);
+    button.onclick = async () => { $('photo').checked = false; open(await fetchImage(id), id); };
+    $('examples').append(button);
+  }
+
+  // Cutting into letters against reading the line, on the same picture
+  async function compareCuts() {
+    const picture = await createImageBitmap(await fetchImage('touching'));
+    for (const [id, model] of [['cut', 'cnn'], ['whole', 'ctc']]) {
+      const canvas = el('canvas'), img = pixelsOf(picture, canvas, MAX_PIXELS);
+      $(id).append(canvas);
+      try {
+        const { result } = await request(img, model);
+        if (result.cuts) for (const box of result.cuts) { const i = el('i'); place(i, box, img); $(id).append(i); }
+        else for (const line of result.lines) for (const p of line.parts) $(id).append(highlight(img, p));
+        $(id + '-text').textContent = result.lines ? result.lines.map(l => l.text).join('\n') : result.text;
+      } catch (error) { $(id + '-text').textContent = error.message; }
+    }
+  }
+
+  // One letter, named by both networks
+  const pad = $('pad'), pen = pad.getContext('2d', { willReadFrequently: true });
+  let drawing = null, letterRound = 0;
+  const wipe = () => { pen.fillStyle = '#fff'; pen.fillRect(0, 0, pad.width, pad.height); };
+
+  async function nameLetter() {
+    const mine = ++letterRound, img = { data: pen.getImageData(0, 0, pad.width, pad.height).data, width: pad.width, height: pad.height };
+    const empty = !img.data.some((v, i) => i % 4 === 0 && v < 128);
+    for (const card of document.querySelectorAll('[data-net]')) {
+      const seen = card.querySelector('.seen').getContext('2d'), guesses = card.querySelector('.guesses');
+      if (empty) { seen.clearRect(0, 0, 16, 16); guesses.replaceChildren(el('li', 'Draw a letter')); continue; }
+      try {
+        const { result } = await request(img, card.dataset.net, { letter: true });
+        if (mine !== letterRound) return;
+        const view = seen.createImageData(16, 16);
+        [...result.input].forEach((v, i) => { view.data.fill(255 - v * 27, 4 * i, 4 * i + 3); view.data[4 * i + 3] = 255; });
+        seen.putImageData(view, 0, 0);
+        guesses.replaceChildren(...result.guesses.map(([letter, sure]) => { const li = el('li'); li.append(el('b', letter), sure < 0.01 ? 'under 1%' : Math.round(100 * sure) + '%'); return li; }));
+      } catch (error) { guesses.replaceChildren(el('li', error.message)); }
+    }
+  }
+
+  function typeLetter() {
+    const letter = $('typed').value.trim();
+    if (!letter) return;
+    wipe();
+    pen.fillStyle = '#0a0a0a';
+    pen.font = '200px Georgia, "Times New Roman", serif';
+    pen.textAlign = 'center';
+    pen.textBaseline = 'alphabetic';
+    pen.fillText(letter, pad.width / 2, 200);
+    nameLetter();
+  }
+  const spot = e => { const r = pad.getBoundingClientRect(); return [(e.clientX - r.left) * pad.width / r.width, (e.clientY - r.top) * pad.height / r.height]; };
+  pad.onpointerdown = e => { pad.setPointerCapture(e.pointerId); if ($('typed').value) { wipe(); $('typed').value = ''; } drawing = spot(e); pad.onpointermove(e); };
+  pad.onpointermove = e => {
+    if (!drawing) return;
+    const to = spot(e);
+    Object.assign(pen, { lineWidth: 24, lineCap: 'round', strokeStyle: '#0a0a0a' });
+    pen.beginPath();
+    pen.moveTo(...drawing);
+    pen.lineTo(to[0], to[1] + 0.01);
+    pen.stroke();
+    drawing = to;
+  };
+  pad.onpointerup = pad.onpointercancel = () => { if (drawing) { drawing = null; nameLetter(); } };
+  $('typed').oninput = typeLetter;
+  $('clear').onclick = () => { $('typed').value = ''; wipe(); nameLetter(); };
 
   (async () => {
-    try {
-      const [info, texts] = await Promise.all(['models.json', 'examples/texts.json'].map(f => fetch(f).then(r => r.json())));
-      models = info.models;
-      truths = texts;
-      $('basis').textContent = models.some(m => m.right != null) ? `${info.test}.` : '';
-      for (const m of models) {
-        const card = el('label', null, 'model'), input = el('input'), meter = el('span', null, 'meter'), bar = el('i'), score = el('span', null, 'score'), here = el('span', null, 'here');
-        Object.assign(input, { type: 'radio', name: 'model', id: 'model-' + m.id, value: m.id, checked: m.id === chosen });
-        input.onchange = () => { chosen = m.id; show(); };
-        bar.style.width = (m.right ?? 0) + '%';
-        meter.append(bar);
-        score.append(el('b', m.right + '%'), ' of characters right');
-        here.id = 'here-' + m.id;
-        card.append(input, el('strong', m.name), el('small', m.size), el('p', m.note), ...(m.right != null ? [meter, score] : []), here);
-        $('models').append(card);
-      }
-      for (const [id, name] of EXAMPLES) {
-        const b = el('button', name);
-        Object.assign(b, { type: 'button', onclick: () => openExample(id) });
-        b.dataset.id = id;
-        $('examples').append(b);
-      }
-      await openExample('shop');
-    } catch { $('status').textContent = 'The page could not load its files. Reload to try again.'; }
+    try { await open(await fetchImage('shop'), 'shop'); compareCuts(); typeLetter(); } catch { $('status').textContent = 'The page could not load its files. Reload to try again'; }
   })();
 }

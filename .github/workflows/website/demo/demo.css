@@ -1,42 +1,47 @@
-:root { color-scheme: light dark; --bg: light-dark(#fff, #15171c); --ink: light-dark(#16181d, #eef0f4); --soft: light-dark(#5a606c, #a5acba);
-  --line: light-dark(#d5d9e0, #363b46); --mark: #ffe14d; --act: light-dark(#1546c0, #8fb0ff); --onact: light-dark(#fff, #10131a); --bad: light-dark(#c2182b, #ff8c95); --desk: light-dark(#e9ecf1, #0d0f13); }
+/* The page has no colour of its own: the only one is the highlighter on the text miniAI found */
+:root { color-scheme: light dark; --marker: #ffe45c; --ground: light-dark(#f3f3f1, #111); --surface: light-dark(#fff, #1a1a1a); --well: light-dark(#e6e6e3, #0a0a0a);
+  --border: light-dark(#dededb, #2e2e2e); --control: light-dark(#c9c9c5, #4a4a4a); --text: light-dark(#0a0a0a, #fff); --muted: light-dark(#5c5c59, #b4b4b4); --primary: light-dark(#141414, #fff); --on-primary: light-dark(#fff, #111) }
 :root[data-theme=light] { color-scheme: light } :root[data-theme=dark] { color-scheme: dark }
-* { box-sizing: border-box; min-width: 0 }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 "Schibsted Grotesk", system-ui, sans-serif; overflow-x: clip }
-header, main { max-width: 1280px; margin: 0 auto; padding-inline: max(16px, 3vw) }
-header { display: flex; justify-content: space-between; padding-block: 14px }
-a { color: inherit; text-underline-offset: 3px } header a:first-child { font-weight: 700; text-decoration: none }
-h1 { font-size: clamp(32px, 4.4vw, 50px); line-height: 1.05; letter-spacing: -.02em; margin: 14px 0 10px }
-.intro p { max-width: 62ch; margin: 0 0 22px; color: var(--soft); font-size: 17px }
-.tools { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin-bottom: 18px }
-.hint { color: var(--soft) }
-#file { position: absolute; opacity: 0; width: 1px; height: 1px }
-.choose, button { font: inherit; min-height: 44px; border-radius: 8px; padding: 9px 16px; cursor: pointer; border: 1px solid var(--line); background: none; color: inherit }
-.choose { background: var(--act); color: var(--onact); border-color: transparent; font-weight: 700 }
-button[aria-pressed=true] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink) }
-:focus-visible, #file:focus-visible + .hint { outline: 3px solid var(--act); outline-offset: 2px }
-.examples { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto }
-.check { display: flex; gap: 8px; align-items: center; min-height: 44px } .check input, #models input { width: 18px; height: 18px; accent-color: var(--act); margin: 0 }
-fieldset { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px }
-legend { font-weight: 700; margin-bottom: 8px; padding: 0 }
-.model { display: grid; grid-template-columns: 18px 1fr; gap: 2px 10px; align-content: start; border: 1px solid var(--line); border-radius: 10px; padding: 14px; cursor: pointer }
-.model:has(:checked) { border-color: var(--act); box-shadow: inset 0 0 0 1px var(--act) }
-.model input { margin-top: 3px } .model > * { grid-column: 2 } .model > input { grid-column: 1; grid-row: 1 }
-.model small { font-size: 14px; color: var(--soft) }
-.model p { margin: 4px 0 0; font-size: 15px; min-height: 4.5em }
-.meter { height: 10px; background: var(--line); border-radius: 5px; overflow: hidden; margin-top: 8px } .meter i { display: block; height: 100%; background: var(--act) }
-.score { font-size: 14px } .score b { font-size: 22px; font-variant-numeric: tabular-nums }
-.here { font-size: 14px; border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px }
-#basis, .fair { margin: 10px 0 0; font-size: 14px; color: var(--soft); max-width: 100ch } #basis:empty { display: none } .fair { margin-bottom: 20px }
-.desk { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); margin-inline: calc(-1 * max(16px, 3vw)); background: var(--desk); margin-bottom: 40px }
-figure { margin: 0; padding: 20px max(16px, 3vw); align-self: start }
-#picture { position: relative; width: fit-content; max-width: 100%; margin: 0 auto } canvas { display: block; max-width: 100%; height: auto }
-#boxes i { position: absolute; background: var(--mark); mix-blend-mode: multiply; opacity: .55; border-radius: 2px }
-#boxes.dark i { mix-blend-mode: normal; opacity: .28 } #boxes i.on { opacity: .9; mix-blend-mode: normal; background: none; outline: 3px solid var(--mark); box-shadow: 0 0 0 4px #16181d }
-.read { padding: 20px max(16px, 3vw) 20px 0 } .bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px }
-ol { list-style: none; margin: 0; padding: 0; background: var(--bg); border-radius: 8px; max-height: 70vh; overflow: auto; overflow-wrap: anywhere }
-li { padding: 5px 14px; border-bottom: 1px solid var(--line) } li:last-child { border: 0 } li.on { background: var(--mark); color: #16181d }
-u { text-decoration: underline wavy var(--bad) 1.5px; text-underline-offset: 4px } #key { font-size: 14px; color: var(--soft) }
-body.drop::after { content: "Drop the image to read it"; position: fixed; inset: 12px; display: grid; place-items: center; font-size: 32px; font-weight: 700; background: var(--mark); color: #16181d; border-radius: 14px; opacity: .94; z-index: 2 }
-@media (max-width: 820px) { .desk { grid-template-columns: minmax(0, 1fr) } .read { padding: 0 max(16px, 3vw) 24px } .examples { margin-left: 0 } }
-@media (max-width: 640px) { fieldset { grid-template-columns: minmax(0, 1fr) } .model p { min-height: 0 } #copy { flex: none } }
+* { box-sizing: border-box; min-width: 0; min-height: 0 }
+body { margin: 0; background: var(--ground); color: var(--text); font: 15px/1.5 Geist, "Helvetica Neue", Arial, sans-serif; overflow-x: clip }
+header, main { padding-inline: 24px } h1, h2, h3, p, figure, ol { margin: 0; padding: 0 } ol { list-style: none }
+header { display: flex; justify-content: space-between; align-items: center; height: 56px }
+a { color: inherit; text-underline-offset: 3px; text-decoration-color: var(--control) } a:hover { text-decoration-color: currentColor }
+.name { font-size: 18px; font-weight: 600; text-decoration: none } mark { background: var(--marker); color: #0a0a0a; padding: 1px 2px 1px 4px; border-radius: 3px 7px 2px 6px; margin-right: 1px }
+h1 { font-size: 28px; line-height: 1.15; font-weight: 600; letter-spacing: -.02em } h2 { font-size: 22px; line-height: 1.2; font-weight: 600; letter-spacing: -.01em } h3 { font-size: 16px; font-weight: 600 }
+.head { display: flex; justify-content: space-between; align-items: end; gap: 16px 32px; padding: 8px 0 18px } .head p { margin-top: 6px; color: var(--muted) }
+.tools { display: flex; align-items: center; gap: 18px; flex: none } .check { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer } .check input { width: 18px; height: 18px; margin: 0; accent-color: var(--primary) }
+#file { position: absolute; width: 1px; height: 1px; opacity: 0 }
+.main, button { font: inherit; font-weight: 500; color: inherit; border: 1px solid var(--control); background: var(--surface); border-radius: 6px; min-height: 36px; padding: 6px 14px; cursor: pointer; transition: transform .12s, border-color .12s }
+.main { background: var(--primary); color: var(--on-primary); border-color: var(--primary); min-height: 44px; padding: 10px 20px } .main:active, button:active { transform: translateY(1px) } button:hover { border-color: var(--text) } button:disabled { opacity: .45; cursor: default }
+:focus-visible, #file:focus-visible + .main { outline: 2px solid var(--text); outline-offset: 2px }
+
+.desk { display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 30%); grid-template-rows: minmax(0, 1fr); gap: 12px; height: clamp(520px, calc(100vh - 168px), 900px) }
+.well { background: var(--well); border-radius: 8px; display: grid; grid-template-rows: minmax(0, 1fr) auto }
+.stage { overflow: auto; display: grid; padding: 20px } #sheet { position: relative; margin: auto; width: fit-content; max-width: 100% } #sheet canvas { display: block; max-width: 100%; height: auto }
+.tall #sheet { max-width: min(100%, 760px) }
+#marks canvas, .shot canvas.part { position: absolute; border-radius: 3px 9px 4px 8px; clip-path: inset(0 100% 0 0); animation: stroke .32s cubic-bezier(.3, 0, .3, 1) forwards; animation-delay: var(--wait, 0s); transition: opacity .12s; max-width: none }
+@keyframes stroke { to { clip-path: inset(0) } }
+#marks.pick canvas { opacity: .18 } #marks.pick canvas.on { opacity: 1 }
+.strip { display: flex; gap: 10px; padding: 0 20px 16px; overflow-x: auto }
+.strip button { display: flex; align-items: center; gap: 10px; padding: 5px 14px 5px 5px; min-height: 52px; flex: none; border-color: transparent } .strip img { width: 60px; height: 40px; object-fit: cover; object-position: 0 0; border-radius: 3px; display: block } .strip [aria-pressed=true] { border-color: var(--text) }
+.text { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; display: grid; grid-template-rows: auto minmax(0, 1fr) } .bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 12px 12px 18px } .bar h2 { font-size: 16px; letter-spacing: 0; font-weight: 500 }
+#lines { overflow: auto; padding: 0 8px 12px; overflow-wrap: anywhere } #lines button { display: block; width: 100%; text-align: start; font-weight: 400; font-size: 16px; line-height: 1.45; border: 0; background: none; padding: 5px 10px; min-height: 34px; border-radius: 4px 9px 3px 8px }
+#lines button.on { background: var(--marker); color: #0a0a0a }
+
+.why, .letters { padding-top: 96px } .lead { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px } .lead p { max-width: 68ch; font-size: 16px }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 24px } .shot { position: relative; background: #fbf7ee; border-radius: 8px; overflow: hidden } .shot > canvas:first-child { display: block; width: 100%; height: auto } .shot i { position: absolute; border: 1.5px solid #0a0a0a }
+figcaption { padding: 12px 2px 0; display: grid; gap: 2px } figcaption b { font-weight: 600 } figcaption span { white-space: pre-line; font-size: 18px; overflow-wrap: anywhere }
+.bench { display: grid; grid-template-columns: 300px 1fr 1fr; gap: 12px; margin-top: 24px } .bench > * { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 16px }
+#pad { width: 100%; aspect-ratio: 1; height: auto; background: #fff; border-radius: 4px; touch-action: none; cursor: crosshair; display: block; border: 1px solid var(--border) } .row { display: flex; align-items: center; gap: 10px; margin-top: 12px } .row label { margin-right: auto }
+#typed { font: inherit; font-size: 18px; width: 44px; height: 40px; text-align: center; border: 1px solid var(--control); border-radius: 6px; background: var(--ground); color: inherit }
+article { display: grid; grid-template-columns: 200px 1fr; gap: 14px 20px; align-content: start } article h3, article p { grid-column: 1 / -1 } article p { align-self: end } .seen { width: 100%; image-rendering: pixelated; border-radius: 4px; background: #fff; aspect-ratio: 1 }
+.guesses { display: grid; gap: 8px; align-content: start } .guesses li { display: grid; grid-template-columns: 34px 1fr; align-items: center; font-variant-numeric: tabular-nums; color: var(--muted) } .guesses b { font-size: 22px; line-height: 1.2; font-weight: 500 } .guesses li:first-child { color: var(--text) } .guesses li:first-child b { font-size: 46px; line-height: 1.1 } .guesses li:first-child { grid-template-columns: 52px 1fr }
+.letters .note { margin: 14px 0 64px; font-size: 14px; color: var(--muted) }
+body.drop::after { content: "Drop the image to read it"; position: fixed; inset: 0; display: grid; place-items: center; font-size: 28px; font-weight: 600; background: var(--marker); color: #0a0a0a; z-index: 2 }
+
+@media (max-width: 1000px) { .bench { grid-template-columns: 1fr 1fr } .pad { grid-column: 1 / -1; display: grid; grid-template-columns: 240px 1fr; gap: 20px } .row { flex-wrap: wrap; align-content: start; margin: 0 } }
+@media (max-width: 1000px) { article { grid-template-columns: 130px 1fr } }
+@media (max-width: 820px) { .lead { grid-template-columns: minmax(0, 1fr) } header, main { padding-inline: 16px } .head { display: block } .tools { margin-top: 12px; justify-content: space-between; flex-direction: row-reverse } .desk { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; height: auto } .stage { padding: 12px; max-height: 62vh } .strip { padding: 0 12px 12px } .text { min-height: 240px } #lines { max-height: 60vh } #lines button { min-height: 44px } #copy, #clear, #typed { min-height: 44px } .why, .letters { padding-top: 72px } .pair { grid-template-columns: minmax(0, 1fr); gap: 28px } }
+@media (max-width: 640px) { h1 { font-size: 24px } .bench { grid-template-columns: minmax(0, 1fr) } .pad { display: block } .row { margin-top: 12px } article { grid-template-columns: 120px 1fr } }
+@media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important } #marks canvas, .shot canvas.part { clip-path: none } }

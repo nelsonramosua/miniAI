@@ -1,8 +1,0 @@
-{
-  "test": "Characters read correctly in lines of text cut out of web pages, on sites never used in training or tuning. All three get the same lines, so finding the text on a page does not count.",
-  "models": [
-    { "id": "ctc", "name": "Line reader (CTC)", "size": "692,000 weights", "note": "Convolutions slide along a whole line. CTC turns what they see into text, so nothing has to be cut.", "right": null },
-    { "id": "cnn", "name": "CNN", "size": "50,000 weights", "note": "The text is cut into letters. Small filters look for strokes in each one, wherever they are.", "right": null },
-    { "id": "ff", "name": "Feed-forward", "size": "163,000 weights", "note": "The text is cut into letters. Each one is 256 separate numbers, with no idea of which pixels are neighbours.", "right": null }
-  ]
-}

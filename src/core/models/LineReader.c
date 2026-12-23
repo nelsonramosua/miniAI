@@ -259,6 +259,10 @@ static TextLine* composeLines(Candidates *all, int width, int height, int *count
         if (c->box.y0 < line->box.y0) line->box.y0 = c->box.y0;
         if (c->box.x1 > line->box.x1) line->box.x1 = c->box.x1;
         if (c->box.y1 > line->box.y1) line->box.y1 = c->box.y1;
+        GlyphBox *parts = realloc(line->parts, (size_t)(line->partCount + 1) * sizeof(GlyphBox));
+        if (!parts) { all->failed = 1; break; }
+        line->parts = parts;
+        line->parts[line->partCount++] = c->box;
         all->failed = append(line, ' ', c->text, c->sure) != 0;
     }
     for (int i = 0; i < all->count; i++) { free(all->items[i].text); free(all->items[i].sure); }
@@ -287,13 +291,13 @@ TextLine* lineReaderReadLines(BaseModel *model, RawImage *img, Arena *scratch, i
 }
 
 void textLinesFree(TextLine *lines, int count) {
-    for (int i = 0; lines && i < count; i++) { free(lines[i].text); free(lines[i].confidence); }
+    for (int i = 0; lines && i < count; i++) { free(lines[i].text); free(lines[i].confidence); free(lines[i].parts); }
     free(lines);
 }
 
 char* textLinesToJson(const TextLine *lines, int count, int width, int height) {
     size_t size = 128, used;
-    for (int i = 0; i < count; i++) size += strlen(lines[i].text) * 6 + 192;   // at most six bytes per character
+    for (int i = 0; i < count; i++) size += strlen(lines[i].text) * 6 + 192 + (size_t)lines[i].partCount * 56;   // at most six bytes per character
     char *json = malloc(size);
     if (!json) return NULL;
     used = (size_t)snprintf(json, size, "{\"width\": %d, \"height\": %d, \"lines\": [", width, height);
@@ -304,9 +308,14 @@ char* textLinesToJson(const TextLine *lines, int count, int width, int height) {
         for (int k = 0; lines[i].text[k]; k++) if (lines[i].text[k] != ' ') { sum += lines[i].confidence[k]; letters++; }
         char *text = textToJson(lines[i].text);
         if (!text) { free(json); return NULL; }
-        used += (size_t)snprintf(json + used, size - used, "%s\n  {\"text\": %s, \"x\": %d, \"y\": %d, \"width\": %d, \"height\": %d, \"confidence\": %.3f}",
+        used += (size_t)snprintf(json + used, size - used, "%s\n  {\"text\": %s, \"x\": %d, \"y\": %d, \"width\": %d, \"height\": %d, \"confidence\": %.3f, \"parts\": [",
                                  i ? "," : "", text, b.x0, b.y0, b.x1 - b.x0 + 1, b.y1 - b.y0 + 1, letters ? sum / (float)letters : 0.0f);
         free(text);
+        for (int k = 0; k < lines[i].partCount; k++) {
+            GlyphBox p = lines[i].parts[k];
+            used += (size_t)snprintf(json + used, size - used, "%s[%d, %d, %d, %d]", k ? ", " : "", p.x0, p.y0, p.x1 - p.x0 + 1, p.y1 - p.y0 + 1);
+        }
+        used += (size_t)snprintf(json + used, size - used, "]}");
     }
     snprintf(json + used, size - used, "%s]}", count ? "\n" : "");
     return json;

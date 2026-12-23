@@ -1616,7 +1616,7 @@ int testReadLines(void) {
         }
         char *json = lines ? textLinesToJson(lines, count, W, H) : NULL;
         EXPECT(json && strstr(json, "{\"width\": 300, \"height\": 120, \"lines\": [") == json &&
-               strstr(json, "{\"text\": \"A\", \"x\": 20, \"y\": 70, \"width\": 57, \"height\": 12, \"confidence\": 1.000}\n]}"), "and as JSON");
+               strstr(json, "{\"text\": \"A\", \"x\": 20, \"y\": 70, \"width\": 57, \"height\": 12, \"confidence\": 1.000, \"parts\": [[20, 70, 57, 12]]}\n]}"), "and as JSON");
         free(json);
         textLinesFree(lines, count);
         char *text = lineReaderReadImage(model, &img, scratch, NULL);
