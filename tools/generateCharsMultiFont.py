@@ -20,7 +20,9 @@ import json
 # Configuration
 # ============================================================================
 
-IMG_SIZE = 16
+# Well above the network's grid (8x8 or 16x16): miniAI shrinks every glyph itself, and images
+# rendered this small are blurrier than the characters found in real phrases.
+IMG_SIZE = 48
 MARGIN_RATIO = 0.85
 OUTPUT_DIR = "IO/images/alphanumericPNG"
 DIGITS_OUTPUT_DIR = "IO/images/digitsPNG"
@@ -263,48 +265,8 @@ def render_character(ch, img_size, font_path, augment_level="medium", margin_rat
     
     draw.text((x, y), ch, fill=0, font=font)
     
-    # Apply disambiguation hacks for problematic characters
-    img = apply_disambiguation(img, ch, img_size, draw)
-    
     # Apply augmentation
     img = augment_image(img, augment_level)
-    
-    return img
-
-def apply_disambiguation(img, ch, img_size, draw=None):
-    """Apply disambiguation hacks for visually similar characters."""
-    # Recreate draw if not provided
-    if draw is None:
-        draw = ImageDraw.Draw(img)
-    
-    cx = img_size // 2
-    mid = img_size // 2
-    
-    # I - add serifs
-    if ch == "I":
-        draw.rectangle((cx - 1, 2, cx + 1, img_size - 3), fill=0)
-        draw.rectangle((3, 1, img_size - 4, 3), fill=0)
-        draw.rectangle((3, img_size - 4, img_size - 4, img_size - 2), fill=0)
-    
-    # i - wider stem
-    if ch == "i":
-        draw.rectangle((cx - 1, 2, cx + 1, 4), fill=0)
-        draw.rectangle((cx - 1, 5, cx + 1, img_size - 3), fill=0)
-    
-    # O vs 0 - zero gets a slash
-    if ch == "0":
-        for i in range(img_size - 8):
-            draw.point((4 + i, img_size - 5 - i), fill=0)
-            draw.point((5 + i, img_size - 5 - i), fill=0)
-    
-    # 1 - add base serif and top flag
-    if ch == "1":
-        draw.rectangle((cx - 3, img_size - 4, cx + 3, img_size - 2), fill=0)
-        draw.rectangle((cx - 3, 2, cx - 1, 4), fill=0)
-    
-    # l (lowercase L) - curved bottom
-    if ch == "l":
-        draw.rectangle((cx, img_size - 5, cx + 3, img_size - 3), fill=0)
     
     return img
 

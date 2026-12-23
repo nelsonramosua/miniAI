@@ -250,7 +250,7 @@ DATASET_DIRS = $(IODIR)/images/alphanumericPNG $(IODIR)/images/digitsPNG
 
 dataset:
 	$(PYTHON) tools/generateCharsMultiFont.py --seed $(DATASET_SEED) --variants $(DATASET_VARIANTS)
-	$(PYTHON) tools/generateCharsMultiFont.py --seed $(DATASET_SEED) --variants $(DATASET_VARIANTS) --digits-only --size 8
+	$(PYTHON) tools/generateCharsMultiFont.py --seed $(DATASET_SEED) --variants $(DATASET_VARIANTS) --digits-only
 
 dataset-archive:
 	mkdir -p dist
