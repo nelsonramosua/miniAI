@@ -9,6 +9,8 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- `tools/captureScreens.py` cuts labelled lines out of real web pages; `eval --phrases <file>` reads them.
+- Word context settles lookalikes: `PubIic` is read as `Public`.
 - `make fonts` downloads about 400 free fonts from Google Fonts, pinned by commit and checksum. Related families stay on the same side of the training/validation/test split.
 - `eval` also reads 80 web-style lines (`screens.tsv`): small and coloured text and dark mode in held-out fonts.
 - The dataset generator varies font weight, draws half of the varied images at screen-text sizes, and uses several processes.
@@ -50,6 +52,9 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `trainModel` progress output now includes total passes (`Pass 500/3000`).
 
 ### Fixed
+- Light text on mid-tone colours was read as background, underlined links as letters, and small `m`, `n` and `h` were split in two.
+- Spaces appeared inside words with tight letters.
+- The ink threshold overflowed an `int` on images above roughly 90,000 pixels and could come out wrong.
 - Grey and coloured text reached the network fainter than black text. Contrast is now evened out for training and recognition.
 - The generator's thinning step could erase letters with thin strokes.
 - `eval` without `--data` looked for the static model, which has no phrases to read. It now uses the PNG model.

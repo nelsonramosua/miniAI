@@ -33,6 +33,7 @@ void printUsage(const char *progName) {
     printf("  --grid <size>       Grid size: 8 or 16 (default: auto)\n\n");
     
     printf("Training Options:\n");
+    printf("  --phrases <file>     eval: read these labelled lines (see tools/captureScreens.py)\n");
     printf("  --optimizer <name>  adamw or sgd (default: adamw, or the benchmark's choice)\n");
     printf("  --reps <n>          Benchmark repetitions (default: 3)\n");
     printf("  --load              Load existing model instead of training\n");
@@ -144,6 +145,7 @@ CommandArgs parseArgs(int argc, char **argv) {
         .configFile = NULL,
         .split = SPLIT_VAL,
         .gridSize = 0,
+        .phrasesFile = NULL,
         .optimizer = -1,
         .benchmarkReps = 3,
         .loadModel = 0,
@@ -213,6 +215,8 @@ CommandArgs parseArgs(int argc, char **argv) {
             args.imageFile = argv[++i]; i++;
         } else if (strcmp(argv[i], "--config") == 0 && i + 1 < argc) {
             args.configFile = argv[++i]; i++;
+        } else if (strcmp(argv[i], "--phrases") == 0 && i + 1 < argc) {
+            args.phrasesFile = argv[++i]; i++;
         } else if (strcmp(argv[i], "--optimizer") == 0 && i + 1 < argc) {
             OptimizerType type;
             i++;

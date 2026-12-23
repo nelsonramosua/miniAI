@@ -5,6 +5,7 @@
 #include "../../headers/core/ModelInterface.h"
 #include "../../headers/core/models/Sequential.h"
 #include "../../headers/image/LineLayout.h"
+#include "../../headers/image/WordContext.h"
 #include "../../headers/image/ImagePreprocess.h"
 #include "../../headers/image/Segmenter.h"
 #include "../../headers/image/Glyph.h"
@@ -1231,6 +1232,81 @@ int testContrast(void) {
 }
 
 // ============================================================
+//  16. Text on screens
+// ============================================================
+
+static void fillBox(unsigned char *rgb, int width, int x0, int y0, int x1, int y1, const unsigned char *colour) {
+    for (int y = y0; y < y1; y++)
+        for (int x = x0; x < x1; x++) memcpy(rgb + 3 * (y * width + x), colour, 3);
+}
+
+// Segments five bars, 4 px wide and `tall` px high, with an underline if thickness > 0
+static CharSequence* segmentBars(const unsigned char *ink, const unsigned char *paper, int tall, int thickness) {
+    enum { W = 80, H = 48 };
+    static unsigned char rgb[3 * W * H];
+    fillBox(rgb, W, 0, 0, W, H, paper);
+    for (int i = 0; i < 5; i++) fillBox(rgb, W, 10 + i * 12, 8, 14 + i * 12, 8 + tall, ink);
+    if (thickness) fillBox(rgb, W, 8, 10 + tall, 66, 10 + tall + thickness, ink);
+    RawImage img = { .width = W, .height = H, .channels = 3, .data = rgb };
+    return segmentPhrase(&img, defaultSegmenterConfig(16));
+}
+
+int testScreenText(void) {
+    suiteBegin("Text on screens");
+    // 300,000 pixels: products of the pixel counts do not fit an int
+    unsigned char *large = malloc(300000);
+    if (large) {
+        for (int i = 0; i < 300000; i++) large[i] = i % 3 == 0 ? (i % 2 ? 60 : 50) : (i % 2 ? 200 : 190);
+        int t = calculateOtsuThreshold(large, 300000);
+        EXPECT(t >= 60 && t < 190, "Otsu: separates ink from paper in a large image");
+        free(large);
+    }
+    const unsigned char black[] = { 0, 0, 0 }, white[] = { 255, 255, 255 }, cyan[] = { 48, 200, 220 };
+    CharSequence *seq = segmentBars(white, cyan, 28, 0);
+    EXPECT(seq && seq->count == 5, "white on cyan: finds the letters, not the gaps");
+    if (seq) freeCharSequence(seq);
+    seq = segmentBars(black, white, 28, 2);
+    EXPECT(seq && seq->count == 5, "underlined: the underline is not a letter");
+    if (seq) {
+        float *plain = NULL;
+        CharSequence *other = segmentBars(black, white, 28, 0);
+        if (other) plain = other->chars[2];
+        EXPECT(plain && memcmp(plain, seq->chars[2], 256 * sizeof(float)) == 0, "underlined: letters come out unchanged");
+        if (other) freeCharSequence(other);
+        freeCharSequence(seq);
+    }
+    seq = segmentBars(black, white, 10, 0);
+    EXPECT(seq && seq->count == 5, "small letters: enlarged and still separate");
+    if (seq) freeCharSequence(seq);
+    return g_failed;
+}
+
+int testWordContext(void) {
+    suiteBegin("Word context");
+    // Rows: P u b ? i c, where ? is I or l
+    static const char map[] = "PubiclI120O";
+    const char *word = "Pub?ic";
+    enum { N = 6, C = 11 };
+    float probs[N * C] = {0};
+    unsigned char starts[N] = { 1 };
+    for (int i = 0; i < N; i++) if (word[i] != '?') probs[i * C + (int)(strchr(map, word[i]) - map)] = 1.0f;
+    probs[3 * C + 6] = 0.6f;   // I
+    probs[3 * C + 5] = 0.4f;   // l
+    wordContextRescore(probs, starts, N, map);
+    EXPECT(probs[3 * C + 5] > 0.99f, "I between small letters becomes l");
+    EXPECT(probs[0] > 0.99f, "a capital at the start stays");
+
+    float year[4 * C] = {0};   // 2 O 2 1
+    unsigned char yearStarts[4] = { 1 };
+    year[0 * C + 8] = year[2 * C + 8] = year[3 * C + 7] = 1.0f;
+    year[1 * C + 10] = 0.7f;
+    year[1 * C + 9] = 0.3f;
+    wordContextRescore(year, yearStarts, 4, map);
+    EXPECT(year[1 * C + 9] > 0.99f, "O between digits becomes 0");
+    return g_failed;
+}
+
+// ============================================================
 //  Entry point
 // ============================================================
 
@@ -1255,6 +1331,8 @@ int runAllTests(void) {
     testModelFile();
     testLineLayout();
     testContrast();
+    testScreenText();
+    testWordContext();
 
     printf("\n========================================\n");
     printf("  Results: %d passed, %d failed\n", g_passed, g_failed);
