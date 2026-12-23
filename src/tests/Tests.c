@@ -6,6 +6,10 @@
 #include "../../headers/core/models/Sequential.h"
 #include "../../headers/image/LineLayout.h"
 #include "../../headers/image/WordContext.h"
+#include "../../headers/image/LineImage.h"
+#include "../../headers/image/ScreenText.h"
+#include "../../headers/core/Ctc.h"
+#include "../../headers/core/models/LineReader.h"
 #include "../../headers/image/ImagePreprocess.h"
 #include "../../headers/image/Segmenter.h"
 #include "../../headers/image/Glyph.h"
@@ -1307,6 +1311,263 @@ int testWordContext(void) {
 }
 
 // ============================================================
+//  17. Line reader
+// ============================================================
+
+// Probability of a text by trying every path of classes through the columns
+static double bruteForceCtc(const float *scores, int classes, int columns, const int *text, int length) {
+    int paths = 1;
+    for (int t = 0; t < columns; t++) paths *= classes;
+    double total = 0.0;
+    for (int path = 0; path < paths; path++) {
+        int n = 0, previous = -1, matches = 1;
+        double p = 1.0;
+        for (int t = 0, rest = path; t < columns; t++, rest /= classes) {
+            int c = rest % classes;
+            double sum = 0.0;
+            for (int k = 0; k < classes; k++) sum += exp(scores[k * columns + t]);
+            p *= exp(scores[c * columns + t]) / sum;
+            if (c != previous && c != classes - 1) {
+                if (n >= length || text[n] != c) matches = 0;
+                n++;
+            }
+            previous = c;
+        }
+        if (matches && n == length) total += p;
+    }
+    return total;
+}
+
+int testCtc(void) {
+    suiteBegin("CTC");
+    enum { K = 4, T = 6 };
+    Arena *scratch = arenaInit(1 << 20);
+    float scores[K * T], grad[K * T], ignored[K * T];
+    srand(5);
+    for (int i = 0; i < K * T; i++) scores[i] = (float)rand() / (float)RAND_MAX * 4 - 2;
+
+    const int texts[][3] = { {0, 1, 2}, {1, 1, 0}, {2, 2, 2}, {0, 0, 0}, {0, 0, 0} };
+    const int lengths[] = { 3, 3, 3, 1, 0 };
+    for (int i = 0; i < 5; i++) {
+        float loss = ctcLoss(scores, K, T, texts[i], lengths[i], grad, scratch);
+        double exact = -log(bruteForceCtc(scores, K, T, texts[i], lengths[i]));
+        EXPECT(fabs(loss - exact) < 1e-4, "loss equals the sum over every path");
+        float worst = 0.0f;
+        for (int k = 0; k < K * T; k++) {
+            float keep = scores[k], h = 1e-2f;
+            scores[k] = keep + h;
+            float up = ctcLoss(scores, K, T, texts[i], lengths[i], ignored, scratch);
+            scores[k] = keep - h;
+            float down = ctcLoss(scores, K, T, texts[i], lengths[i], ignored, scratch);
+            scores[k] = keep;
+            worst = fmaxf(worst, fabsf((up - down) / (2 * h) - grad[k]));
+        }
+        EXPECT(worst < 1e-3f, "gradient equals the slope of the loss");
+    }
+    EXPECT(ctcLoss(scores, K, 4, texts[2], 3, grad, scratch) < 0.0f, "text longer than the columns allow: refused");
+
+    // Columns: 0 0 blank 0 1 blank  ->  0 0 1
+    const int path[T] = { 0, 0, 3, 0, 1, 3 };
+    int read[T];
+    memset(scores, 0, sizeof(scores));
+    for (int t = 0; t < T; t++) scores[path[t] * T + t] = 5.0f;
+    int n = ctcRead(scores, K, T, read, NULL);
+    EXPECT(n == 3 && read[0] == 0 && read[1] == 0 && read[2] == 1, "reading merges repeats unless a blank separates them");
+    arenaFree(scratch);
+    return g_failed;
+}
+
+// Largest difference between analytic and numeric gradients of sum(output * weights)
+static float lineGradientError(SequentialModel *m, Tensor *x, Arena *scratch) {
+    static float want[4096];
+    float worst = 0.0f;
+    arenaReset(scratch);
+    Tensor *out = sequentialForward(m, x, scratch, 1);
+    if (!out || out->cols > 4096) return 1e9f;
+    Tensor *d = tensorAlloc(scratch, 1, out->cols);
+    if (!d) return 1e9f;
+    for (int i = 0; i < d->cols; i++) want[i] = d->data[i] = (float)(i * 7 % 11) / 11.0f - 0.4f;
+    if (sequentialBackward(m, d, scratch) != 0) return 1e9f;
+
+    for (int p = 0; p < m->numParams; p++) {
+        Tensor *w = m->params[p].value;
+        int count = w->rows * w->cols, step = count > 25 ? count / 25 : 1;
+        for (int i = 0; i < count; i += step) {
+            float keep = w->data[i], h = 1e-2f;
+            double side[2];
+            for (int s = 0; s < 2; s++) {
+                w->data[i] = s ? keep - h : keep + h;
+                arenaReset(scratch);
+                out = sequentialForward(m, x, scratch, 1);
+                if (!out) return 1e9f;
+                side[s] = 0.0;
+                for (int k = 0; k < out->cols; k++) side[s] += (double)out->data[k] * want[k];
+            }
+            w->data[i] = keep;
+            float numeric = (float)((side[0] - side[1]) / (2 * h)), analytic = m->params[p].grad->data[i];
+            worst = fmaxf(worst, fabsf(numeric - analytic) / fmaxf(1.0f, fabsf(numeric)));
+        }
+    }
+    return worst;
+}
+
+int testLineLayers(void) {
+    suiteBegin("Line layers");
+    srand(11);
+    // No ReLU after the first convolution: it has kinks that spoil numeric gradients
+    const LayerSpec specs[] = {
+        { LAYER_LINE_CONV, { 2, 6, 3, 3, 3 } }, { LAYER_LINE_CONV, { 3, 6, 9, 6, 1 } },
+        { LAYER_RESIDUAL, { 9, 3, 2 } },        { LAYER_LINE_CONV, { 9, 1, 4, 1, 1 } },
+    };
+    Arena *perm = arenaInit(4 << 20), *scratch = arenaInit(4 << 20);
+    SequentialModel *m = (SequentialModel*)sequentialCreate(perm, MODEL_LINE, specs, 4);
+    EXPECT(m != NULL, "a line model can be built");
+    if (m) {
+        for (int width = 1; width <= 13; width += 6) {
+            Tensor *x = tensorAlloc(perm, 1, 2 * 6 * width);
+            for (int i = 0; i < x->cols; i++) x->data[i] = (float)rand() / (float)RAND_MAX;
+            for (int p = 0; p < m->numParams; p++)
+                memset(m->params[p].grad->data, 0, (size_t)m->params[p].grad->rows * m->params[p].grad->cols * sizeof(float));
+            EXPECT(lineGradientError(m, x, scratch) < 2e-2f, "gradients match at any width");
+        }
+        Tensor bad = { 1, 2 * 6 * 3 + 1, NULL };
+        EXPECT(sequentialForward(m, &bad, scratch, 0) == NULL, "an input that is not whole columns is refused");
+    }
+
+    Layer pool;
+    EXPECT(layerInit(&pool, (LayerSpec){ LAYER_LINE_POOL, { 1, 3, 2, 2 } }, perm) == 0 && pool.outputSize == 2, "pooling keeps partial windows");
+    Tensor *x = tensorAlloc(perm, 1, 9);
+    for (int i = 0; i < 9; i++) x->data[i] = (float)i;
+    Tensor *y = pool.vtable->forward(&pool, x, scratch, 1);
+    EXPECT(y && y->cols == 4 && y->data[0] == 4 && y->data[1] == 5 && y->data[3] == 8, "pooling takes the largest value");
+    Layer even;
+    EXPECT(layerInit(&even, (LayerSpec){ LAYER_LINE_CONV, { 1, 8, 4, 3, 2 } }, perm) != 0, "kernels that cannot be centred are refused");
+    arenaFree(perm);
+    arenaFree(scratch);
+    return g_failed;
+}
+
+int testLineImages(void) {
+    suiteBegin("Line images");
+    enum { W = 60, H = 70 };
+    unsigned char gray[W * H], inverted[W * H];
+    memset(gray, 230, sizeof(gray));
+    // Two lines; the first has a dot above it and an underline
+    for (int y = 0; y < H; y++)
+        for (int x = 10; x < 50; x++)
+            if ((y >= 5 && y < 8 && x < 14) || (y >= 10 && y < 26 && x % 8 < 4) || y == 29 || (y >= 45 && y < 61 && x % 8 < 4))
+                gray[y * W + x] = 20;
+    for (int i = 0; i < W * H; i++) inverted[i] = 255 - gray[i];
+
+    for (int dark = 0; dark < 2; dark++) {
+        int count = 0;
+        GlyphBox *lines = findTextLines(dark ? inverted : gray, W, H, &count);
+        EXPECT(lines && count == 2, dark ? "dark mode: two lines" : "two lines; dots and underlines are not lines");
+        if (lines && count == 2) EXPECT(lines[0].y0 <= 5 && lines[0].y1 >= 29 && lines[1].y0 > 30, "each line keeps its dots and underline");
+        free(lines);
+    }
+
+    // A picture far taller than the text
+    enum { TALL = 300 };
+    unsigned char *page = malloc(W * TALL);
+    if (page) {
+        memset(page, 230, W * TALL);
+        for (int y = 0; y < TALL; y++)
+            for (int x = 10; x < 50; x++)
+                if ((y < 160 && y % 40 >= 10 && y % 40 < 24 && x % 8 < 4) || (y >= 180 && y < 290)) page[y * W + x] = 20;
+        int count = 0;
+        GlyphBox *lines = findTextLines(page, W, TALL, &count);
+        EXPECT(lines && count == 5, "a picture does not swallow the lines of text");
+        free(lines);
+        free(page);
+    }
+
+    // A menu on the left whose items stand between the lines on the right, then the same as a table
+    enum { WIDE = 200, HIGH = 160 };
+    for (int table = 0; table < 2; table++) {
+        unsigned char *sheet = malloc(WIDE * HIGH);
+        if (!sheet) break;
+        memset(sheet, 230, WIDE * HIGH);
+        for (int y = 0; y < HIGH; y++)
+            for (int x = 0; x < WIDE; x++) {
+                int item = x >= 5 && x < 45 && (table ? y % 40 >= 10 && y % 40 < 22 : (y + 8) % 40 >= 10 && (y + 8) % 40 < 22);
+                int text = x >= 100 && x < 190 && y % 40 >= 10 && y % 40 < 22;
+                if ((item || text) && x % 8 < 4) sheet[y * WIDE + x] = 20;
+            }
+        int count = 0;
+        GlyphBox *lines = findTextLines(sheet, WIDE, HIGH, &count);
+        EXPECT(lines && count == (table ? 4 : 8), table ? "the cells of a table are one line" : "a menu beside text is a column of its own");
+        if (lines && !table && count == 8) EXPECT(lines[3].x1 < 60 && lines[4].x0 > 90, "columns are read one after the other");
+        free(lines);
+        free(sheet);
+    }
+
+    int a = 0, b = 0;
+    unsigned char *light = lineNormalize(gray, W, H, &a), *dark = lineNormalize(inverted, W, H, &b);
+    int worst = 0;
+    for (int i = 0; light && dark && a == b && i < a * LINE_HEIGHT; i++) worst = worst > abs(light[i] - dark[i]) ? worst : abs(light[i] - dark[i]);
+    EXPECT(light && dark && a == b && worst < 26, "light and dark mode look the same to the reader");
+    free(light);
+    free(dark);
+    unsigned char blank[64];
+    memset(blank, 255, sizeof(blank));
+    EXPECT(lineNormalize(blank, 8, 8, &a) == NULL, "an empty image has no line");
+    return g_failed;
+}
+
+// A row of letter-like shapes: a bar with a foot, every 10 pixels
+static void drawWord(unsigned char *page, int width, int x0, int y0, int letters, int level) {
+    for (int l = 0; l < letters; l++)
+        for (int y = 0; y < 12; y++)
+            for (int x = 0; x < 7; x++)
+                if (x < 2 || y >= 10) page[(y0 + y) * width + x0 + l * 10 + x] = (unsigned char)level;
+}
+
+int testScreenPieces(void) {
+    suiteBegin("Text on screens");
+    enum { W = 400, H = 300 };
+    unsigned char *page = malloc(W * H);
+    if (!page) return g_failed;
+    memset(page, 250, W * H);
+    drawWord(page, W, 20, 20, 8, 30);                      // dark text on the page
+    for (int y = 60; y < 90; y++) memset(page + y * W + 20, 40, 120);
+    drawWord(page, W, 35, 69, 6, 240);                     // light text on a dark button
+    for (int y = 180; y < 184; y++) memset(page + y * W + 20, 90, 300);   // a rule
+    drawWord(page, W, 200, 20, 5, 30);                     // two lines beside a tall icon
+    drawWord(page, W, 200, 38, 5, 30);
+    for (int y = 18; y < 52; y++)
+        for (int x = 170; x < 192; x++) if ((x + y) % 5) page[y * W + x] = 60;
+
+    int count = 0;
+    EXPECT(flattenBackgrounds(page, W, H) == 0, "a page with plain backgrounds is flattened");
+    EXPECT(page[62 * W + 22] == 255 && page[72 * W + 35] < 100, "light text on a dark button becomes dark on white");
+    TextPiece *found = findTextPieces(page, W, H, &count);
+    int button = 0, upper = 0, lower = 0, rule = 0;
+    for (int i = 0; found && i < count; i++) {
+        GlyphBox b = found[i].box;
+        button += b.x0 == 35 && b.y0 == 69 && b.x1 == 91 && b.y1 == 80;
+        upper += b.x0 == 200 && b.y0 == 20 && b.y1 == 31;
+        lower += b.x0 == 200 && b.y0 == 38 && b.y1 == 49;
+        rule += b.y0 >= 170;
+    }
+    EXPECT(button == 1, "the text of a button is one piece");
+    EXPECT(upper == 1 && lower == 1, "an icon does not tie two lines together");
+    EXPECT(found && rule == 0, "rules are not text");
+    free(found);
+
+    unsigned seed = 7;
+    for (int i = 0; i < W * H; i++) { seed = seed * 1103515245u + 12345u; page[i] = (unsigned char)(seed >> 16); }
+    EXPECT(flattenBackgrounds(page, W, H) == -1, "an image without plain backgrounds is left alone");
+    memset(page, 200, W * H);
+    EXPECT(flattenBackgrounds(page, W, H) == 0, "an empty page is flattened");
+    found = findTextPieces(page, W, H, &count);
+    EXPECT(found && count == 0, "an empty page has no text");
+    free(found);
+    free(page);
+    return g_failed;
+}
+
+// ============================================================
 //  Entry point
 // ============================================================
 
@@ -1333,6 +1594,10 @@ int runAllTests(void) {
     testContrast();
     testScreenText();
     testWordContext();
+    testCtc();
+    testLineLayers();
+    testLineImages();
+    testScreenPieces();
 
     printf("\n========================================\n");
     printf("  Results: %d passed, %d failed\n", g_passed, g_failed);

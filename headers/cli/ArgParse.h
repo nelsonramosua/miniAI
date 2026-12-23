@@ -44,6 +44,8 @@ typedef struct {
     DatasetSplit split;        // Which fonts test/eval measure (default: validation)
     int gridSize;              // Grid size (0 = auto-detect)
     const char *phrasesFile;   // eval: labels file to read instead of the built-in ones
+    const char *linesFolder;   // train: lines from tools/generateLines.py, trains a line reader
+    int passes;                // train --lines: times over the data, 0 = default
     int optimizer;             // OptimizerType, or -1 to use the config
     int benchmarkReps;         // Benchmark repetitions (default 3)
     int loadModel;             // Load existing model (1) or train (0)

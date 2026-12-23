@@ -22,4 +22,10 @@ typedef struct {
 // Returns NULL, with a message, on mismatched layers or a full arena.
 BaseModel* sequentialCreate(Arena *arena, ModelType type, const LayerSpec *specs, int count);
 
+// For models whose input size varies. in: one sample per row. Returns the last layer's output.
+Tensor* sequentialForward(SequentialModel *m, Tensor *in, Arena *scratch, int training);
+
+// Adds the gradients of the last sequentialForward(). dOut: d loss / d output. Returns 0 on success.
+int sequentialBackward(SequentialModel *m, Tensor *dOut, Arena *scratch);
+
 #endif // SEQUENTIAL_H

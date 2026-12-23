@@ -14,10 +14,18 @@
 // ============================================================================
 
 // in: [batch x inputSize], returns scores [batch x classes]
-static Tensor* runLayers(SequentialModel *m, Tensor *in, Arena *scratch, int training) {
+Tensor* sequentialForward(SequentialModel *m, Tensor *in, Arena *scratch, int training) {
     for (int i = 0; in && i < m->numLayers; i++)
         in = m->layers[i].vtable->forward(&m->layers[i], in, scratch, training);
     return in;
+}
+
+int sequentialBackward(SequentialModel *m, Tensor *dOut, Arena *scratch) {
+    for (int i = m->numLayers - 1; i >= 0; i--) {
+        dOut = m->layers[i].vtable->backward(&m->layers[i], dOut, scratch, i > 0);
+        if (!dOut) return -1;
+    }
+    return 0;
 }
 
 // Softmax of one row of scores
@@ -32,7 +40,7 @@ static Tensor* seqForward(BaseModel *self, Tensor *input, Arena *scratch) {
     Tensor *row = arenaAlloc(scratch, sizeof(Tensor));
     if (!row) return NULL;
     *row = (Tensor){ .rows = 1, .cols = self->inputSize, .data = input->data };
-    Tensor *scores = runLayers((SequentialModel*)self, row, scratch, 0);
+    Tensor *scores = sequentialForward((SequentialModel*)self, row, scratch, 0);
     if (!scores) return NULL;
     scores->rows = self->outputSize;
     scores->cols = 1;
@@ -52,7 +60,7 @@ static int seqAccumulateBatch(BaseModel *self, float **samples, const int *label
             if ((float)rand() / (float)RAND_MAX < noiseLevel) row[i] = 1.0f - row[i];
     }
 
-    Tensor *scores = runLayers(m, in, scratch, 1);
+    Tensor *scores = sequentialForward(m, in, scratch, 1);
     Tensor *d = scores ? tensorAlloc(scratch, batchSize, self->outputSize) : NULL;
     if (!d) return -1;
 
@@ -63,11 +71,7 @@ static int seqAccumulateBatch(BaseModel *self, float **samples, const int *label
         row[labels[s]] -= 1.0f;
     }
 
-    for (int i = m->numLayers - 1; i >= 0; i--) {
-        d = m->layers[i].vtable->backward(&m->layers[i], d, scratch, i > 0);
-        if (!d) return -1;
-    }
-    return 0;
+    return sequentialBackward(m, d, scratch);
 }
 
 static void seqUpdateWeights(BaseModel *self, float lr, int batchSize) {

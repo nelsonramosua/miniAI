@@ -73,6 +73,9 @@
 - PNG image processing.
 - Full phrase support with alphanumeric characters.
 
+#### 4. Line Reader
+- Reads whole lines of web text at once, in fonts it has never seen (see [Line Reader](#4-line-reader)).
+
 ### Unified Command-Line Interface
 - **Single executable** (`miniAI`) with multiple commands.
 - **train** - Train models with automatic hyperparameter optimization.
@@ -147,18 +150,23 @@ miniAI/
 │   │   ├── Tensor.c           # Tensor operations
 │   │   ├── ModelInterface.c   # Model factory and dispatch
 │   │   ├── Grad.c             # Gradient calculation
+│   │   ├── Ctc.c              # Loss and reading for lines without letter positions
 │   │   └── models/            # Model implementations
 │   │       ├── FeedForward.c  # Feed-forward model (forward, backprop, save/load)
 │   │       ├── CNN.c          # Layer list of the convolutional network
+│   │       ├── LineReader.c   # Reads whole lines of text
 │   │       └── Sequential.c   # Training, prediction and model files for any layer list
 │   ├── dataset/               # Dataset implementations
 │   │   ├── Dataset.c          # Dataset abstraction, split by font
+│   │   ├── LineDataset.c      # Lines of text and the line reader's training loop
 │   │   ├── Metrics.c          # Accuracy, confusions, edit distance
 │   │   └── TestUtils.c        # Testing utilities
 │   ├── image/                 # Image processing implementations
 │   │   ├── Glyph.c            # Glyph normalization shared by training and recognition
 │   │   ├── WordContext.c      # Lookalikes (l/I/1, O/0) from the rest of the word
 │   │   ├── LineLayout.c       # Upper/lower case from letter heights
+│   │   ├── LineImage.c        # Normalize lines of text; columns and reading order
+│   │   ├── ScreenText.c       # Find text among panels, buttons and pictures
 │   │   ├── ImageLoader.c      # PNG loader
 │   │   ├── ImagePreprocess.c  # Preprocessing
 │   │   └── Segmenter.c        # Character segmentation
@@ -196,6 +204,7 @@ miniAI/
 │   ├── downloadFonts.py       # Download the training fonts (make fonts)
 │   ├── googleFonts.tsv        # Which fonts, with split and checksum
 │   ├── generateCharsMultiFont.py # Generate the PNG datasets (make dataset)
+│   ├── generateLines.py       # Draw labelled lines for the line reader (make lines)
 │   └── generatePhrases.py     # Generate phrase PNGs
 │
 ├── AIHeader.h                 # Main unified header
@@ -542,7 +551,40 @@ Pos | Char | Confidence
 ========================================
 ```
 
-### 4. Hyperparameter Benchmarking
+### 4. Line Reader
+
+Reads whole lines of text without cutting them into letters, so letters that touch, underlines and tight fonts are no
+problem. It knows `A-Z`, `a-z`, `0-9` and the space.
+
+```bash
+make fonts          # about 400 free fonts
+make lines          # draw 300,000 labelled lines (2 GB in IO/lines)
+make train-lines    # about an hour on 16 cores; saves IO/models/line_reader.bin
+
+./miniAI recognize --model IO/models/line_reader.bin --image screenshot.png   # one or more lines
+./miniAI eval --model IO/models/line_reader.bin                               # phrases, validation fonts
+```
+
+Character error rate after 6 passes (`--passes 6`, 66 minutes on 16 cores), in fonts and sites never used for training:
+
+| | Validation | Test |
+|---|---|---|
+| Clean phrases | 0.4% | 0.0% |
+| Drawn web-style lines | 3.1% | 3.5% |
+| Lines cut out of real web pages | 0.3% | 2.5% |
+
+The validation sites guided the design, so the test column is the one to trust. The letter-by-letter reader gets 15.2%
+on the same test sites.
+
+**Whole pages:** `recognize` also takes a full screenshot. It finds the text among panels, buttons and pictures, and
+reads column by column. On windows of 24 test sites it finds 84% of the words. About a quarter of what it prints is not
+on the page: mostly bits of photographs, and punctuation read as letters.
+
+**How it works:** `lineNormalize()` turns a line into 24 rows of ink. Convolutions slide along it and give, for every
+two columns, a score per character plus "nothing new here". `ctcLoss()` (`src/core/Ctc.c`) adds up every way those
+columns can spell the right text, so training needs only the text, not where each letter is.
+
+### 5. Hyperparameter Benchmarking
 
 The system includes automatic grid search for optimal hyperparameters (benchmarking):
 
@@ -568,7 +610,7 @@ Saved optimized config to IO/configs/best_config_digits_png.txt
 ```
 **Note**: simplified output. It tests every hidden size in {16, 32, 64, 128, 256, 512, 1024} for every learning rate in {0.0003, 0.001, 0.002, 0.004, 0.01, 0.02}.
 
-### 5. Complete Workflow Examples
+### 6. Complete Workflow Examples
 
 #### Static Workflow (Fast Development)
 ```bash
@@ -764,6 +806,9 @@ return sequentialCreate(arena, MODEL_FEEDFORWARD, specs, 3);
 | `LAYER_MAXPOOL` | channels, height, width |
 | `LAYER_RELU` | size |
 | `LAYER_DROPOUT` | size, dropped units per thousand |
+| `LAYER_LINE_CONV` | channels, height, filters, kernel height, kernel width (any image width) |
+| `LAYER_LINE_POOL` | channels, height, window height, window width (any image width) |
+| `LAYER_RESIDUAL` | channels, kernel, dilation (any image width) |
 
 To add a layer kind, write its constructor in `src/core/layers/`, add it to `LayerKind` and `layerInit()`, and
 include it in `testGradientCheck()`, which compares backpropagation with finite differences.

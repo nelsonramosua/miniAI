@@ -1,0 +1,294 @@
+#include "../../headers/image/ScreenText.h"
+#include "../../headers/image/LineImage.h"
+#include <stdlib.h>
+#include <string.h>
+
+#define FLAT_STEP 3          // neighbours that differ by at most this belong to the same background
+#define PANEL_AREA 4096      // wide or high plain areas this large are background
+#define INK_CONTRAST 40      // from the background, to be a letter
+#define MAX_LETTER 160       // taller things are pictures
+
+static int minI(int a, int b) { return a < b ? a : b; }
+static int maxI(int a, int b) { return a > b ? a : b; }
+
+typedef struct {
+    GlyphBox box;
+    int area;
+    int left, right, top, bottom;   // pixels on each side of the box
+} Region;
+
+// Labels connected pixels: of similar level if step >= 0, else those darker than white by
+// INK_CONTRAST. label is -1 where there is none. Returns the regions (malloc'd).
+static Region* findRegions(const uint8_t *gray, int width, int height, int step, int *label, int *count) {
+    int total = width * height, n = 0, room = 256;
+    int *stack = malloc((size_t)total * sizeof(int));
+    Region *regions = malloc((size_t)room * sizeof(Region));
+    int ok = stack && regions;
+    for (int i = 0; i < total; i++) label[i] = -1;
+    for (int start = 0; ok && start < total; start++) {
+        if (label[start] >= 0 || (step < 0 && gray[start] > 255 - INK_CONTRAST)) continue;
+        if (n == room) {
+            Region *grown = realloc(regions, (size_t)room * 2 * sizeof(Region));
+            if (!grown) { ok = 0; break; }
+            regions = grown;
+            room *= 2;
+        }
+        Region r = { .box = { width, height, -1, -1 } };
+        int waiting = 0;
+        stack[waiting++] = start;
+        label[start] = n;
+        while (waiting > 0) {
+            int at = stack[--waiting], x = at % width, y = at / width;
+            r.area++;
+            r.box.x0 = minI(r.box.x0, x); r.box.x1 = maxI(r.box.x1, x);
+            r.box.y0 = minI(r.box.y0, y); r.box.y1 = maxI(r.box.y1, y);
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++) {
+                    int u = x + dx, v = y + dy, to = v * width + u;
+                    if (u < 0 || v < 0 || u >= width || v >= height || label[to] >= 0) continue;
+                    // Backgrounds do not leak through corners
+                    if (step >= 0 ? (dx && dy) || abs(gray[to] - gray[at]) > step : gray[to] > 255 - INK_CONTRAST) continue;
+                    label[to] = n;
+                    stack[waiting++] = to;
+                }
+        }
+        regions[n++] = r;
+    }
+    free(stack);
+    if (!ok) { free(regions); return NULL; }
+    for (int i = 0; i < total; i++) {
+        if (label[i] < 0) continue;
+        Region *r = &regions[label[i]];
+        int x = i % width, y = i / width;
+        r->left += x == r->box.x0;
+        r->right += x == r->box.x1;
+        r->top += y == r->box.y0;
+        r->bottom += y == r->box.y1;
+    }
+    *count = n;
+    return regions;
+}
+
+// Whether a region reaches along the sides of its box, as buttons and frames do and letters do not.
+// The short sides of a wide one may be round.
+static int isRectangle(const Region *r) {
+    int w = r->box.x1 - r->box.x0 + 1, h = r->box.y1 - r->box.y0 + 1;
+    if (w < 10 || h < 10) return 0;
+    int across = minI(r->top, r->bottom), down = minI(r->left, r->right);
+    return (across * 4 >= w * 3 && down * 4 >= h * 3) || (w >= 2 * h && across * 2 >= w);
+}
+
+int flattenBackgrounds(uint8_t *gray, int width, int height) {
+    int total = width * height, n = 0, largest = 0, first = 0, last = 0, result = -1;
+    long plain = 0;
+    int *label = malloc((size_t)total * sizeof(int)), *queue = malloc((size_t)total * sizeof(int));
+    uint8_t *paper = malloc((size_t)total);
+    Region *regions = label && queue && paper ? findRegions(gray, width, height, FLAT_STEP, label, &n) : NULL;
+    if (!regions) goto cleanup;
+
+    for (int i = 0; i < n; i++) if (regions[i].area > regions[largest].area) largest = i;
+    for (int i = 0; i < n; i++) {
+        Region *r = &regions[i];
+        int box = (r->box.x1 - r->box.x0 + 1) * (r->box.y1 - r->box.y0 + 1);
+        // A button has something written on it; a solid bar may be a letter
+        int isWide = r->box.x1 - r->box.x0 > 2 * MAX_LETTER || r->box.y1 - r->box.y0 > MAX_LETTER;
+        int background = i == largest || (isWide && r->area >= PANEL_AREA) ||
+                         (isRectangle(r) && r->area * 2 > box && r->area * 100 < box * 97);
+        if (background) plain += r->area;
+        else r->area = 0;
+    }
+    if (plain * 5 < (long)total * 2) goto cleanup;
+
+    // Everything else takes the level of the nearest background
+    for (int i = 0; i < total; i++) {
+        if (regions[label[i]].area == 0) { label[i] = -1; continue; }
+        paper[i] = gray[i];
+        queue[last++] = i;
+    }
+    while (first < last) {
+        int at = queue[first++], x = at % width;
+        const int next[4] = { x > 0 ? at - 1 : -1, x + 1 < width ? at + 1 : -1, at - width, at + width };
+        for (int k = 0; k < 4; k++) {
+            if (next[k] < 0 || next[k] >= total || label[next[k]] >= 0) continue;
+            label[next[k]] = label[at];
+            paper[next[k]] = paper[at];
+            queue[last++] = next[k];
+        }
+    }
+    for (int i = 0; i < total; i++) gray[i] = (uint8_t)(255 - abs(gray[i] - paper[i]));
+    result = 0;
+
+cleanup:
+    free(regions);
+    free(label);
+    free(queue);
+    free(paper);
+    return result;
+}
+
+// ---- Letters to pieces ----
+
+static int byLeft(const void *a, const void *b) {
+    const GlyphBox *p = a, *q = b;
+    return p->x0 != q->x0 ? p->x0 - q->x0 : p->y0 - q->y0;
+}
+
+static int byLine(const void *a, const void *b) {
+    const TextPiece *p = a, *q = b;
+    return p->line != q->line ? p->line - q->line : p->box.x0 - q->box.x0;
+}
+
+static int rootOf(int *parent, int i) {
+    while (parent[i] != i) i = parent[i] = parent[parent[i]];
+    return i;
+}
+
+static int heightOf(GlyphBox b) { return b.y1 - b.y0 + 1; }
+
+// Whether two boxes of similar height stand on the same line
+static int sideBySide(GlyphBox a, GlyphBox b) {
+    int low = minI(heightOf(a), heightOf(b)), high = maxI(heightOf(a), heightOf(b));
+    int level = minI(abs(a.y0 - b.y0), abs(a.y1 - b.y1));   // letters share the top or the foot, more or less
+    return low * 2 >= high && level * 3 <= high && (minI(a.y1, b.y1) - maxI(a.y0, b.y0) + 1) * 2 >= low;
+}
+
+// Whether a dot, comma, accent or dash belongs to a taller letter
+static int isMarkOf(GlyphBox mark, GlyphBox letter) {
+    int high = heightOf(letter), middle = mark.y0 + mark.y1, slack = high * 6 / 10;
+    int wide = mark.x1 - mark.x0 + 1, isDash = heightOf(mark) * 4 <= high;
+    if (heightOf(mark) * 2 >= high || wide * 2 > high * (isDash ? 3 : 1)) return 0;   // short words are not marks
+    return middle >= 2 * letter.y0 - slack && middle <= 2 * letter.y1 + slack;
+}
+
+static void growBox(GlyphBox *b, GlyphBox by) {
+    b->x0 = minI(b->x0, by.x0); b->x1 = maxI(b->x1, by.x1);
+    b->y0 = minI(b->y0, by.y0); b->y1 = maxI(b->y1, by.y1);
+}
+
+// Whether most of the smaller box lies within the other
+static int isInside(GlyphBox a, GlyphBox b) {
+    int across = minI(a.x1, b.x1) - maxI(a.x0, b.x0) + 1, down = minI(a.y1, b.y1) - maxI(a.y0, b.y0) + 1;
+    return across > 0 && down > 0 && across * 10 >= 7 * minI(a.x1 - a.x0 + 1, b.x1 - b.x0 + 1) &&
+           down * 10 >= 7 * minI(heightOf(a), heightOf(b));
+}
+
+typedef enum { JOIN_LETTERS, JOIN_MARKS, JOIN_WORDS, JOIN_INSIDE } Join;
+
+static void unite(int *parent, int i, int k) {
+    int p = rootOf(parent, i), q = rootOf(parent, k);
+    parent[maxI(p, q)] = minI(p, q);
+}
+
+// The letter a mark belongs to: the nearest, so that pieces of an underline do not tie two lines
+// together. Returns -1 if there is none.
+static int letterOf(const GlyphBox *boxes, int n, int mark) {
+    GlyphBox m = boxes[mark];
+    int best = -1, nearest = 0;
+    for (int i = 0; i < n && boxes[i].x0 - m.x1 <= MAX_LETTER; i++) {
+        GlyphBox b = boxes[i];
+        int aside = maxI(0, maxI(b.x0 - m.x1, m.x0 - b.x1)), above = maxI(0, maxI(b.y0 - m.y1, m.y0 - b.y1));
+        if (i == mark || aside > heightOf(b) || !isMarkOf(m, b)) continue;
+        int distance = aside + 2 * above;
+        if (best < 0 || distance < nearest) { best = i; nearest = distance; }
+    }
+    return best;
+}
+
+// Joins boxes, sorted by their left side, that belong together. Returns how many are left.
+static int joinBoxes(GlyphBox *boxes, int n, int *parent, Join how) {
+    for (int i = 0; i < n; i++) parent[i] = i;
+    for (int i = 0; i < n; i++) {
+        if (how == JOIN_MARKS) {
+            int letter = letterOf(boxes, n, i);
+            if (letter >= 0) unite(parent, i, letter);
+            continue;
+        }
+        for (int k = i + 1; k < n && boxes[k].x0 - boxes[i].x1 <= 2 * MAX_LETTER; k++) {
+            if (how == JOIN_INSIDE) {
+                if (isInside(boxes[i], boxes[k])) unite(parent, i, k);
+                continue;
+            }
+            int gap = boxes[k].x0 - boxes[i].x1, high = maxI(heightOf(boxes[i]), heightOf(boxes[k]));
+            // Words may be further apart; what stands above or below is not beside
+            if (gap * 4 >= -high && gap * 2 <= high * (how == JOIN_WORDS ? 3 : 2) && sideBySide(boxes[i], boxes[k])) unite(parent, i, k);
+        }
+    }
+    for (int i = 0; i < n; i++) if (rootOf(parent, i) != i) growBox(&boxes[rootOf(parent, i)], boxes[i]);
+    int kept = 0;
+    for (int i = 0; i < n; i++) if (parent[i] == i) boxes[kept++] = boxes[i];
+    qsort(boxes, (size_t)kept, sizeof(GlyphBox), byLeft);
+    return kept;
+}
+
+// Puts pieces in reading order by laying out their boxes as a page
+static int orderPieces(TextPiece *pieces, int n, int width, int height) {
+    int count = 0;
+    uint8_t *page = malloc((size_t)width * (size_t)height);
+    if (!page) return -1;
+    memset(page, 255, (size_t)width * (size_t)height);
+    for (int i = 0; i < n; i++)
+        for (int y = pieces[i].box.y0; y <= pieces[i].box.y1; y++)
+            memset(page + (size_t)y * width + pieces[i].box.x0, 0, (size_t)(pieces[i].box.x1 - pieces[i].box.x0 + 1));
+    GlyphBox *areas = layOutInk(page, width, height, &count);
+    free(page);
+    if (!areas) return -1;
+    // Pieces in one area are on the same line if they overlap; an area may hold several lines
+    for (int i = 0; i < n; i++) {
+        GlyphBox b = pieces[i].box;
+        int x = (b.x0 + b.x1) / 2, y = (b.y0 + b.y1) / 2, area = 0;
+        while (area < count && !(x >= areas[area].x0 && x <= areas[area].x1 && y >= areas[area].y0 && y <= areas[area].y1)) area++;
+        int row = y;
+        for (int k = 0; k < n; k++) {   // the leftmost piece at this height names the line
+            GlyphBox o = pieces[k].box;
+            int inside = (o.x0 + o.x1) / 2 >= (area < count ? areas[area].x0 : 0) && (o.x0 + o.x1) / 2 <= (area < count ? areas[area].x1 : width);
+            if (inside && o.x0 < b.x0 && (minI(o.y1, b.y1) - maxI(o.y0, b.y0) + 1) * 3 >= 2 * minI(o.y1 - o.y0 + 1, b.y1 - b.y0 + 1)) {
+                b = o;
+                row = (o.y0 + o.y1) / 2;
+                k = -1;
+            }
+        }
+        pieces[i].line = area * height + row;
+    }
+    free(areas);
+    qsort(pieces, (size_t)n, sizeof(TextPiece), byLine);
+    return 0;
+}
+
+TextPiece* findTextPieces(const uint8_t *flat, int width, int height, int *count) {
+    int n = 0, letters = 0, pieces = 0;
+    int *label = malloc((size_t)width * (size_t)height * sizeof(int));
+    Region *regions = label ? findRegions(flat, width, height, -1, label, &n) : NULL;
+    GlyphBox *boxes = malloc(((size_t)n + 1) * sizeof(GlyphBox));
+    int *parent = malloc(((size_t)n + 1) * sizeof(int));
+    TextPiece *found = malloc(((size_t)n + 1) * sizeof(TextPiece));
+    *count = 0;
+    free(label);
+    if (!regions || !boxes || !parent || !found) goto failed;
+
+    for (int i = 0; i < n; i++) {
+        GlyphBox b = regions[i].box;
+        int w = b.x1 - b.x0 + 1, h = b.y1 - b.y0 + 1;
+        int isRule = w > 16 * h || h > 16 * w, isFrame = isRectangle(&regions[i]) && regions[i].area * 10 < w * h * 4;
+        if (h <= MAX_LETTER && !isRule && !isFrame && regions[i].area > 1) boxes[letters++] = b;
+    }
+    qsort(boxes, (size_t)letters, sizeof(GlyphBox), byLeft);
+    letters = joinBoxes(boxes, letters, parent, JOIN_LETTERS);
+    letters = joinBoxes(boxes, letters, parent, JOIN_MARKS);
+    letters = joinBoxes(boxes, letters, parent, JOIN_WORDS);
+    letters = joinBoxes(boxes, letters, parent, JOIN_INSIDE);
+    for (int i = 0; i < letters; i++)
+        if (heightOf(boxes[i]) >= 5) found[pieces++] = (TextPiece){ boxes[i], 0 };   // not lone specks
+    if (pieces > 0 && orderPieces(found, pieces, width, height) != 0) goto failed;
+    free(regions);
+    free(boxes);
+    free(parent);
+    *count = pieces;
+    return found;
+
+failed:
+    free(regions);
+    free(boxes);
+    free(parent);
+    free(found);
+    return NULL;
+}
