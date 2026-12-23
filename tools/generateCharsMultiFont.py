@@ -12,6 +12,8 @@ import os
 import sys
 import random
 import math
+import concurrent.futures
+import functools
 import glob
 import hashlib
 import json
@@ -23,6 +25,9 @@ import json
 # Well above the network's grid (8x8 or 16x16): miniAI shrinks every glyph itself, and images
 # rendered this small are blurrier than the characters found in real phrases.
 IMG_SIZE = 48
+SMALL_SHARE = 0.5       # share of the varied images drawn at screen-text sizes
+SMALL_SIZES = (12, 32)  # image size in pixels for those
+FONT_DIR = "IO/fonts"   # filled by tools/downloadFonts.py
 MARGIN_RATIO = 0.85
 OUTPUT_DIR = "IO/images/alphanumericPNG"
 DIGITS_OUTPUT_DIR = "IO/images/digitsPNG"
@@ -106,7 +111,7 @@ def discover_fonts(max_fonts=50):
     available = []
     seen = set()
     
-    for font_path in FONT_CANDIDATES:
+    for font_path in FONT_CANDIDATES + sorted(glob.glob(os.path.join(FONT_DIR, "*.ttf"))):
         try:
             # The same font can be listed under several paths and names
             face = ImageFont.truetype(font_path, 12).getname()
@@ -131,14 +136,30 @@ def discover_fonts(max_fonts=50):
     
     return available
 
-def load_font(font_path, size):
-    """Load a font at specified size."""
+@functools.lru_cache(maxsize=4096)
+def load_font(font_path, size, weight=None):
+    """Load a font at specified size. weight applies to variable fonts that have it."""
     if font_path is None:
         return ImageFont.load_default()
     try:
-        return ImageFont.truetype(font_path, size)
+        font = ImageFont.truetype(font_path, size)
     except (OSError, IOError):
         return ImageFont.load_default()
+    axes = weight_axes(font_path) if weight is not None else None
+    if axes:
+        font.set_variation_by_axes([min(max(weight, low), high) if name == "Weight" else default
+                                    for name, low, default, high in axes])
+    return font
+
+@functools.lru_cache(maxsize=None)
+def weight_axes(font_path):
+    """Axes of a variable font with adjustable weight, otherwise None."""
+    try:
+        axes = [(a["name"].decode() if isinstance(a["name"], bytes) else a["name"], a["minimum"], a["default"], a["maximum"])
+                for a in ImageFont.truetype(font_path, 12).get_variation_axes()]
+    except (OSError, NotImplementedError):
+        return None
+    return axes if any(a[0] == "Weight" for a in axes) else None
 
 # ============================================================================
 # Augmentation Functions
@@ -193,8 +214,9 @@ def vary_thickness(img, thickness_adjust=0):
         # Make thicker (dilate)
         return img.filter(ImageFilter.MinFilter(3))
     elif thickness_adjust < 0:
-        # Make thinner (erode)
-        return img.filter(ImageFilter.MaxFilter(3))
+        # Make thinner (erode), unless that would erase thin strokes
+        thin = img.filter(ImageFilter.MaxFilter(3))
+        return thin if thin.getextrema()[0] < 100 else img
     return img
 
 def augment_image(img, intensity="medium"):
@@ -229,7 +251,7 @@ def augment_image(img, intensity="medium"):
 # Character Rendering
 # ============================================================================
 
-def render_character(ch, img_size, font_path, augment_level="medium", margin_ratio=None):
+def render_character(ch, img_size, font_path, augment_level="medium", margin_ratio=None, weight=None):
     """Render a single character with specified font, size, and augmentation."""
     if margin_ratio is None:
         margin_ratio = MARGIN_RATIO
@@ -244,7 +266,7 @@ def render_character(ch, img_size, font_path, augment_level="medium", margin_rat
     font = None
 
     while font_size > 4:
-        font = load_font(font_path, font_size)
+        font = load_font(font_path, font_size, weight)
         bbox = draw.textbbox((0, 0), ch, font=font)
         w = bbox[2] - bbox[0]
         h = bbox[3] - bbox[1]
@@ -274,54 +296,51 @@ def render_character(ch, img_size, font_path, augment_level="medium", margin_rat
 # Dataset Generation
 # ============================================================================
 
+def generate_character(ch, output_dir, img_size, variants, fonts, augment_level, margin_range, seed):
+    """Write every image of one character. Its own seed makes the result independent of the others."""
+    random.seed(f"{seed}-{ch}")
+    char_dir = os.path.join(output_dir, ch)
+    os.makedirs(char_dir, exist_ok=True)
+
+    # Clear any stale images from a previous generation run (different font
+    # list/naming) so the class doesn't end up with a mix of old + new files.
+    for stale in glob.glob(os.path.join(char_dir, "*.png")):
+        os.remove(stale)
+
+    for v in range(variants):
+        font_path = fonts[v % len(fonts)] if v < len(fonts) else random.choice(fonts)
+        font_name = os.path.splitext(os.path.basename(font_path))[0] if font_path else "default"
+
+        # First pass through each font is rendered clean (no augmentation, max margin) so every
+        # font contributes at least one crisp sample; the rest vary in scale, weight and quality.
+        size, margin_ratio, level, weight = img_size, MARGIN_RATIO, "none", None
+        if v >= len(fonts):
+            margin_ratio = random.uniform(*margin_range)
+            weight = random.uniform(300, 800)
+            if random.random() < SMALL_SHARE:
+                # Drawn small, like text on a screen: blurry edges, thin strokes
+                size = random.randint(*SMALL_SIZES)
+            else:
+                level = augment_level
+        img = render_character(ch, size, font_path, level, margin_ratio, weight)
+        img.save(os.path.join(char_dir, f"{font_name}_{v}.png"))
+    return variants
+
 def generate_dataset(chars, output_dir, img_size, num_variants_per_char=1,
                      fonts=None, augment_level="medium",
-                     margin_range=(0.65, 0.95)):
+                     margin_range=(0.65, 0.95), seed=1, jobs=1):
     """Generate complete dataset with multiple fonts, sizes, and augmentations.
 
     Writes one subdirectory per character (output_dir/<char>/FontName_N.png),
-    which is the layout Dataset.c's datasetCreatePNG scans for. font_size and
-    margin_ratio are varied per sample so the network sees real scale
-    diversity, not just a font rendered at one canonical size.
+    which is the layout Dataset.c's datasetCreatePNG scans for.
     """
-
     os.makedirs(output_dir, exist_ok=True)
-
-    if fonts is None or len(fonts) == 0:
+    if not fonts:
         fonts = [None]  # Default font only
-
-    total_images = 0
-
-    for ch in chars:
-        char_dir = os.path.join(output_dir, ch)
-        os.makedirs(char_dir, exist_ok=True)
-
-        # Clear any stale images from a previous generation run (different font
-        # list/naming) so the class doesn't end up with a mix of old + new files.
-        for stale in glob.glob(os.path.join(char_dir, "*.png")):
-            os.remove(stale)
-
-        for v in range(num_variants_per_char):
-            font_path = fonts[v % len(fonts)] if v < len(fonts) else random.choice(fonts)
-            font_name = os.path.splitext(os.path.basename(font_path))[0] if font_path else "default"
-
-            # First pass through each font is rendered clean (no augmentation,
-            # max margin) so every font contributes at least one crisp sample;
-            # remaining variants get augmented + scale-jittered.
-            if v < len(fonts):
-                margin_ratio = MARGIN_RATIO
-                level = "none"
-            else:
-                margin_ratio = random.uniform(*margin_range)
-                level = augment_level
-
-            img = render_character(ch, img_size, font_path, level, margin_ratio)
-
-            filename = f"{font_name}_{v}.png"
-            img.save(os.path.join(char_dir, filename))
-            total_images += 1
-
-    return total_images
+    with concurrent.futures.ProcessPoolExecutor(jobs) as pool:
+        work = [pool.submit(generate_character, ch, output_dir, img_size, num_variants_per_char,
+                            fonts, augment_level, margin_range, seed) for ch in chars]
+        return sum(w.result() for w in work)
 
 def write_manifest(output_dir, args, chars, fonts, total):
     """Record what produced the dataset. Same seed + same fonts = same images."""
@@ -366,10 +385,12 @@ def main():
                         help="Image size (pixels)")
     parser.add_argument("--variants", "-v", type=int, default=200,
                         help="Number of variants per character")
-    parser.add_argument("--max-fonts", "-f", type=int, default=60,
+    parser.add_argument("--max-fonts", "-f", type=int, default=1000,
                         help="Maximum number of fonts to use")
     parser.add_argument("--augment", "-a", choices=["none", "light", "medium", "heavy"],
                         default="heavy", help="Augmentation intensity")
+    parser.add_argument("--jobs", "-j", type=int, default=min(8, os.cpu_count() or 1),
+                        help="Characters to render at the same time (does not change the images)")
     parser.add_argument("--digits-only", "-d", action="store_true",
                         help="Generate only digits (0-9)")
     
@@ -398,7 +419,9 @@ def main():
         img_size=args.size,
         num_variants_per_char=args.variants,
         fonts=fonts,
-        augment_level=args.augment
+        augment_level=args.augment,
+        seed=args.seed,
+        jobs=args.jobs
     )
     write_manifest(output_dir, args, chars, fonts, total)
     

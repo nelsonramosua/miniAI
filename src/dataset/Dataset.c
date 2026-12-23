@@ -47,8 +47,9 @@ static float* loadAndPreprocess(const char *filename, PreprocessConfig cfg) {
 
 // Held-out fonts. Lookalikes must stay on the same side, or the split leaks: Liberation
 // Sans/Serif are drawn after Arial/Times, so all four are training fonts.
-static const char *VAL_FONTS[]  = { "Comic", "Courier", "FreeMono", "Noto" };
-static const char *TEST_FONTS[] = { "Georgia", "Trebuc", "Ubuntu", "Roboto" };
+// Downloaded fonts carry their split in the name (tools/googleFonts.tsv).
+static const char *VAL_FONTS[]  = { "val-", "Comic", "Courier", "FreeMono", "Noto" };
+static const char *TEST_FONTS[] = { "test-", "Georgia", "Trebuc", "Ubuntu", "Roboto" };
 
 static int hasFontPrefix(const char *filename, const char *const *fonts, size_t count) {
     for (size_t i = 0; i < count; i++)

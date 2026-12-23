@@ -13,3 +13,6 @@ __pycache__/
 # Generated datasets (make dataset / make dataset-download)
 /IO/images/alphanumericPNG/
 /IO/images/digitsPNG/
+
+# Downloaded fonts (make fonts)
+/IO/fonts/

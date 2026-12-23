@@ -243,12 +243,17 @@ recognize-phrase: $(TARGET)
 # Generated images depend on the fonts installed; see manifest.json in each folder.
 PYTHON ?= python3
 DATASET_SEED ?= 1
-DATASET_VARIANTS ?= 150
+DATASET_VARIANTS ?= 1000
 DATASET_ARCHIVE = miniai-dataset.tar.gz
 DATASET_URL ?= https://github.com/nelsonramosua/miniAI/releases/latest/download
 DATASET_DIRS = $(IODIR)/images/alphanumericPNG $(IODIR)/images/digitsPNG
 
+# About 400 free fonts, 82 MB, saved in IO/fonts (list: tools/googleFonts.tsv)
+fonts:
+	$(PYTHON) tools/downloadFonts.py
+
 dataset:
+	@ls $(IODIR)/fonts/*.ttf >/dev/null 2>&1 || echo "Tip: run 'make fonts' first; with system fonts only, unseen fonts are read much worse."
 	$(PYTHON) tools/generateCharsMultiFont.py --seed $(DATASET_SEED) --variants $(DATASET_VARIANTS)
 	$(PYTHON) tools/generateCharsMultiFont.py --seed $(DATASET_SEED) --variants $(DATASET_VARIANTS) --digits-only
 
@@ -365,7 +370,7 @@ help:
 	@echo "  ./miniAI recognize --model IO/models/alpha_brain_png.bin --image phrase.png"
 	@echo ""
 
-.PHONY: all clean clean-models clean-configs clean-all rebuild run unit-tests version \
+.PHONY: fonts all clean clean-models clean-configs clean-all rebuild run unit-tests version \
 	train train-static-digits train-static train-png train-png-digits \
 	train-resume-static train-resume-static-digits train-resume-png train-resume-png-digits \
 	test test-static test-static-digits test-png test-png-digits test-image test-image-digits \
