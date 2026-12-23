@@ -1467,6 +1467,21 @@ int testLineImages(void) {
         free(lines);
     }
 
+    // A picture far taller than the text
+    enum { TALL = 300 };
+    unsigned char *page = malloc(W * TALL);
+    if (page) {
+        memset(page, 230, W * TALL);
+        for (int y = 0; y < TALL; y++)
+            for (int x = 10; x < 50; x++)
+                if ((y < 160 && y % 40 >= 10 && y % 40 < 24 && x % 8 < 4) || (y >= 180 && y < 290)) page[y * W + x] = 20;
+        int count = 0;
+        GlyphBox *lines = findTextLines(page, W, TALL, &count);
+        EXPECT(lines && count == 5, "a picture does not swallow the lines of text");
+        free(lines);
+        free(page);
+    }
+
     int a = 0, b = 0;
     unsigned char *light = lineNormalize(gray, W, H, &a), *dark = lineNormalize(inverted, W, H, &b);
     int worst = 0;
