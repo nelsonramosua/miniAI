@@ -14,10 +14,10 @@ int layerAddParam(Layer *layer, Arena *arena, int rows, int cols, int decay) {
 }
 
 int layerInit(Layer *layer, LayerSpec spec, Arena *arena) {
-    static const int argCount[] = { 0, 2, 5, 3, 1, 2 };
+    static const int argCount[] = { 0, 2, 5, 3, 1, 2, 5, 4, 3 };
     *layer = (Layer){ .spec = spec };
 
-    if (spec.kind < LAYER_DENSE || spec.kind > LAYER_DROPOUT) {
+    if (spec.kind < LAYER_DENSE || spec.kind > LAYER_RESIDUAL) {
         fprintf(stderr, "Error: Unknown layer kind %d\n", (int)spec.kind);
         return -1;
     }
@@ -36,11 +36,19 @@ int layerInit(Layer *layer, LayerSpec spec, Arena *arena) {
         if (size > MAX_SIDE * MAX_SIDE) { fprintf(stderr, "Error: Layer input too large\n"); return -1; }
     }
 
+    if (spec.kind == LAYER_LINE_CONV && (int64_t)spec.args[0] * spec.args[3] * spec.args[4] > MAX_SIDE * MAX_SIDE) {
+        fprintf(stderr, "Error: Layer kernel too large\n");
+        return -1;
+    }
+
     switch (spec.kind) {
         case LAYER_DENSE:   return denseInit(layer, arena);
         case LAYER_CONV2D:  return conv2dInit(layer, arena);
         case LAYER_MAXPOOL: return maxPoolInit(layer, arena);
         case LAYER_RELU:    return reluInit(layer, arena);
-        default:            return dropoutInit(layer, arena);
+        case LAYER_DROPOUT: return dropoutInit(layer, arena);
+        case LAYER_LINE_CONV: return lineConvInit(layer, arena);
+        case LAYER_LINE_POOL: return linePoolInit(layer, arena);
+        default:            return residualInit(layer, arena);
     }
 }

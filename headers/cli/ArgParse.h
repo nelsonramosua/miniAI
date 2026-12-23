@@ -43,12 +43,17 @@ typedef struct {
     
     DatasetSplit split;        // Which fonts test/eval measure (default: validation)
     int gridSize;              // Grid size (0 = auto-detect)
+    const char *phrasesFile;   // eval: labels file to read instead of the built-in ones
+    const char *linesFolder;   // train: lines from tools/generateLines.py, trains a line reader
+    int photo;                 // recognize: the image is a photograph of a sheet of paper
+    int passes;                // train --lines: times over the data, 0 = default
     int optimizer;             // OptimizerType, or -1 to use the config
     int benchmarkReps;         // Benchmark repetitions (default 3)
     int loadModel;             // Load existing model (1) or train (0)
     int resumeModel;           // Load existing model and continue training (1)
     int useStatic;             // Use static in-memory dataset (1) or PNG (0)
     int verbose;               // Verbose output
+    int json;                  // recognize: lines with their places, as JSON
     int seed;                  // Random seed (0 = random, >0 = fixed for reproducibility)
 } CommandArgs;
 

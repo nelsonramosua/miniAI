@@ -12,7 +12,11 @@ typedef enum {
     LAYER_CONV2D  = 2,   // args: channels, height, width, filters, kernel  (stride 1, no padding)
     LAYER_MAXPOOL = 3,   // args: channels, height, width                  (2x2, partial edge windows kept)
     LAYER_RELU    = 4,   // args: size
-    LAYER_DROPOUT = 5    // args: size, dropped units per thousand         (training only)
+    LAYER_DROPOUT = 5,   // args: size, dropped units per thousand         (training only)
+    // For text lines of any width, one line per batch. Sizes count values per column.
+    LAYER_LINE_CONV = 6, // args: channels, height, filters, kernel height, kernel width
+    LAYER_LINE_POOL = 7, // args: channels, height, window height, window width
+    LAYER_RESIDUAL  = 8  // args: channels, kernel, dilation               (along the line)
 } LayerKind;
 
 #define LAYER_MAX_ARGS 5

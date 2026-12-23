@@ -5,6 +5,13 @@
 #include "../../headers/core/ModelInterface.h"
 #include "../../headers/core/models/Sequential.h"
 #include "../../headers/image/LineLayout.h"
+#include "../../headers/image/WordContext.h"
+#include "../../headers/image/LineImage.h"
+#include "../../headers/image/ScreenText.h"
+#include "../../headers/image/Page.h"
+#include "../../headers/core/Ctc.h"
+#include "../../headers/core/models/LineReader.h"
+#include "../../headers/utils/TextEncoding.h"
 #include "../../headers/image/ImagePreprocess.h"
 #include "../../headers/image/Segmenter.h"
 #include "../../headers/image/Glyph.h"
@@ -1231,6 +1238,580 @@ int testContrast(void) {
 }
 
 // ============================================================
+//  16. Text on screens
+// ============================================================
+
+static void fillBox(unsigned char *rgb, int width, int x0, int y0, int x1, int y1, const unsigned char *colour) {
+    for (int y = y0; y < y1; y++)
+        for (int x = x0; x < x1; x++) memcpy(rgb + 3 * (y * width + x), colour, 3);
+}
+
+// Segments five bars, 4 px wide and `tall` px high, with an underline if thickness > 0
+static CharSequence* segmentBars(const unsigned char *ink, const unsigned char *paper, int tall, int thickness) {
+    enum { W = 80, H = 48 };
+    static unsigned char rgb[3 * W * H];
+    fillBox(rgb, W, 0, 0, W, H, paper);
+    for (int i = 0; i < 5; i++) fillBox(rgb, W, 10 + i * 12, 8, 14 + i * 12, 8 + tall, ink);
+    if (thickness) fillBox(rgb, W, 8, 10 + tall, 66, 10 + tall + thickness, ink);
+    RawImage img = { .width = W, .height = H, .channels = 3, .data = rgb };
+    return segmentPhrase(&img, defaultSegmenterConfig(16));
+}
+
+int testScreenText(void) {
+    suiteBegin("Text on screens");
+    // 300,000 pixels: products of the pixel counts do not fit an int
+    unsigned char *large = malloc(300000);
+    if (large) {
+        for (int i = 0; i < 300000; i++) large[i] = i % 3 == 0 ? (i % 2 ? 60 : 50) : (i % 2 ? 200 : 190);
+        int t = calculateOtsuThreshold(large, 300000);
+        EXPECT(t >= 60 && t < 190, "Otsu: separates ink from paper in a large image");
+        free(large);
+    }
+    const unsigned char black[] = { 0, 0, 0 }, white[] = { 255, 255, 255 }, cyan[] = { 48, 200, 220 };
+    CharSequence *seq = segmentBars(white, cyan, 28, 0);
+    EXPECT(seq && seq->count == 5, "white on cyan: finds the letters, not the gaps");
+    if (seq) freeCharSequence(seq);
+    seq = segmentBars(black, white, 28, 2);
+    EXPECT(seq && seq->count == 5, "underlined: the underline is not a letter");
+    if (seq) {
+        float *plain = NULL;
+        CharSequence *other = segmentBars(black, white, 28, 0);
+        if (other) plain = other->chars[2];
+        EXPECT(plain && memcmp(plain, seq->chars[2], 256 * sizeof(float)) == 0, "underlined: letters come out unchanged");
+        if (other) freeCharSequence(other);
+        freeCharSequence(seq);
+    }
+    seq = segmentBars(black, white, 10, 0);
+    EXPECT(seq && seq->count == 5, "small letters: enlarged and still separate");
+    if (seq) freeCharSequence(seq);
+    return g_failed;
+}
+
+int testWordContext(void) {
+    suiteBegin("Word context");
+    // Rows: P u b ? i c, where ? is I or l
+    static const char map[] = "PubiclI120O";
+    const char *word = "Pub?ic";
+    enum { N = 6, C = 11 };
+    float probs[N * C] = {0};
+    unsigned char starts[N] = { 1 };
+    for (int i = 0; i < N; i++) if (word[i] != '?') probs[i * C + (int)(strchr(map, word[i]) - map)] = 1.0f;
+    probs[3 * C + 6] = 0.6f;   // I
+    probs[3 * C + 5] = 0.4f;   // l
+    wordContextRescore(probs, starts, N, map);
+    EXPECT(probs[3 * C + 5] > 0.99f, "I between small letters becomes l");
+    EXPECT(probs[0] > 0.99f, "a capital at the start stays");
+
+    float year[4 * C] = {0};   // 2 O 2 1
+    unsigned char yearStarts[4] = { 1 };
+    year[0 * C + 8] = year[2 * C + 8] = year[3 * C + 7] = 1.0f;
+    year[1 * C + 10] = 0.7f;
+    year[1 * C + 9] = 0.3f;
+    wordContextRescore(year, yearStarts, 4, map);
+    EXPECT(year[1 * C + 9] > 0.99f, "O between digits becomes 0");
+    return g_failed;
+}
+
+// ============================================================
+//  17. Line reader
+// ============================================================
+
+// Probability of a text by trying every path of classes through the columns
+static double bruteForceCtc(const float *scores, int classes, int columns, const int *text, int length) {
+    int paths = 1;
+    for (int t = 0; t < columns; t++) paths *= classes;
+    double total = 0.0;
+    for (int path = 0; path < paths; path++) {
+        int n = 0, previous = -1, matches = 1;
+        double p = 1.0;
+        for (int t = 0, rest = path; t < columns; t++, rest /= classes) {
+            int c = rest % classes;
+            double sum = 0.0;
+            for (int k = 0; k < classes; k++) sum += exp(scores[k * columns + t]);
+            p *= exp(scores[c * columns + t]) / sum;
+            if (c != previous && c != classes - 1) {
+                if (n >= length || text[n] != c) matches = 0;
+                n++;
+            }
+            previous = c;
+        }
+        if (matches && n == length) total += p;
+    }
+    return total;
+}
+
+int testCtc(void) {
+    suiteBegin("CTC");
+    enum { K = 4, T = 6 };
+    Arena *scratch = arenaInit(1 << 20);
+    float scores[K * T], grad[K * T], ignored[K * T];
+    srand(5);
+    for (int i = 0; i < K * T; i++) scores[i] = (float)rand() / (float)RAND_MAX * 4 - 2;
+
+    const int texts[][3] = { {0, 1, 2}, {1, 1, 0}, {2, 2, 2}, {0, 0, 0}, {0, 0, 0} };
+    const int lengths[] = { 3, 3, 3, 1, 0 };
+    for (int i = 0; i < 5; i++) {
+        float loss = ctcLoss(scores, K, T, texts[i], lengths[i], grad, scratch);
+        double exact = -log(bruteForceCtc(scores, K, T, texts[i], lengths[i]));
+        EXPECT(fabs(loss - exact) < 1e-4, "loss equals the sum over every path");
+        float worst = 0.0f;
+        for (int k = 0; k < K * T; k++) {
+            float keep = scores[k], h = 1e-2f;
+            scores[k] = keep + h;
+            float up = ctcLoss(scores, K, T, texts[i], lengths[i], ignored, scratch);
+            scores[k] = keep - h;
+            float down = ctcLoss(scores, K, T, texts[i], lengths[i], ignored, scratch);
+            scores[k] = keep;
+            worst = fmaxf(worst, fabsf((up - down) / (2 * h) - grad[k]));
+        }
+        EXPECT(worst < 1e-3f, "gradient equals the slope of the loss");
+    }
+    EXPECT(ctcLoss(scores, K, 4, texts[2], 3, grad, scratch) < 0.0f, "text longer than the columns allow: refused");
+
+    // Columns: 0 0 blank 0 1 blank  ->  0 0 1
+    const int path[T] = { 0, 0, 3, 0, 1, 3 };
+    int read[T];
+    memset(scores, 0, sizeof(scores));
+    for (int t = 0; t < T; t++) scores[path[t] * T + t] = 5.0f;
+    int n = ctcRead(scores, K, T, read, NULL);
+    EXPECT(n == 3 && read[0] == 0 && read[1] == 0 && read[2] == 1, "reading merges repeats unless a blank separates them");
+    arenaFree(scratch);
+    return g_failed;
+}
+
+// Largest difference between analytic and numeric gradients of sum(output * weights)
+static float lineGradientError(SequentialModel *m, Tensor *x, Arena *scratch) {
+    static float want[4096];
+    float worst = 0.0f;
+    arenaReset(scratch);
+    Tensor *out = sequentialForward(m, x, scratch, 1);
+    if (!out || out->cols > 4096) return 1e9f;
+    Tensor *d = tensorAlloc(scratch, 1, out->cols);
+    if (!d) return 1e9f;
+    for (int i = 0; i < d->cols; i++) want[i] = d->data[i] = (float)(i * 7 % 11) / 11.0f - 0.4f;
+    if (sequentialBackward(m, d, scratch) != 0) return 1e9f;
+
+    for (int p = 0; p < m->numParams; p++) {
+        Tensor *w = m->params[p].value;
+        int count = w->rows * w->cols, step = count > 25 ? count / 25 : 1;
+        for (int i = 0; i < count; i += step) {
+            float keep = w->data[i], h = 1e-2f;
+            double side[2];
+            for (int s = 0; s < 2; s++) {
+                w->data[i] = s ? keep - h : keep + h;
+                arenaReset(scratch);
+                out = sequentialForward(m, x, scratch, 1);
+                if (!out) return 1e9f;
+                side[s] = 0.0;
+                for (int k = 0; k < out->cols; k++) side[s] += (double)out->data[k] * want[k];
+            }
+            w->data[i] = keep;
+            float numeric = (float)((side[0] - side[1]) / (2 * h)), analytic = m->params[p].grad->data[i];
+            worst = fmaxf(worst, fabsf(numeric - analytic) / fmaxf(1.0f, fabsf(numeric)));
+        }
+    }
+    return worst;
+}
+
+int testLineLayers(void) {
+    suiteBegin("Line layers");
+    srand(11);
+    // No ReLU after the first convolution: it has kinks that spoil numeric gradients
+    const LayerSpec specs[] = {
+        { LAYER_LINE_CONV, { 2, 6, 3, 3, 3 } }, { LAYER_LINE_CONV, { 3, 6, 9, 6, 1 } },
+        { LAYER_RESIDUAL, { 9, 3, 2 } },        { LAYER_LINE_CONV, { 9, 1, 4, 1, 1 } },
+    };
+    Arena *perm = arenaInit(4 << 20), *scratch = arenaInit(4 << 20);
+    SequentialModel *m = (SequentialModel*)sequentialCreate(perm, MODEL_LINE, specs, 4);
+    EXPECT(m != NULL, "a line model can be built");
+    if (m) {
+        for (int width = 1; width <= 13; width += 6) {
+            Tensor *x = tensorAlloc(perm, 1, 2 * 6 * width);
+            for (int i = 0; i < x->cols; i++) x->data[i] = (float)rand() / (float)RAND_MAX;
+            for (int p = 0; p < m->numParams; p++)
+                memset(m->params[p].grad->data, 0, (size_t)m->params[p].grad->rows * m->params[p].grad->cols * sizeof(float));
+            EXPECT(lineGradientError(m, x, scratch) < 2e-2f, "gradients match at any width");
+        }
+        Tensor bad = { 1, 2 * 6 * 3 + 1, NULL };
+        EXPECT(sequentialForward(m, &bad, scratch, 0) == NULL, "an input that is not whole columns is refused");
+    }
+
+    Layer pool;
+    EXPECT(layerInit(&pool, (LayerSpec){ LAYER_LINE_POOL, { 1, 3, 2, 2 } }, perm) == 0 && pool.outputSize == 2, "pooling keeps partial windows");
+    Tensor *x = tensorAlloc(perm, 1, 9);
+    for (int i = 0; i < 9; i++) x->data[i] = (float)i;
+    Tensor *y = pool.vtable->forward(&pool, x, scratch, 1);
+    EXPECT(y && y->cols == 4 && y->data[0] == 4 && y->data[1] == 5 && y->data[3] == 8, "pooling takes the largest value");
+    Layer even;
+    EXPECT(layerInit(&even, (LayerSpec){ LAYER_LINE_CONV, { 1, 8, 4, 3, 2 } }, perm) != 0, "kernels that cannot be centred are refused");
+    arenaFree(perm);
+    arenaFree(scratch);
+    return g_failed;
+}
+
+int testLookalikes(void) {
+    suiteBegin("Lookalikes in text");
+    static const char *cases[][2] = {
+        { "Artemis lll Short", "Artemis III Short" }, { "AP| Reference", "API Reference" }, { "Il", "II" },
+        { "CONTROlS", "CONTROIS" }, { "he|lo", "hello" },
+        { "we'll I'll", "we'll I'll" }, { "a | b || c", "a | b || c" }, { "getItem Illinois all", "getItem Illinois all" },
+        { "ls -l", "ls -l" }, { "Al", "Al" }, { "", "" },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char text[64];
+        snprintf(text, sizeof(text), "%s", cases[i][0]);
+        fixLookalikes(text);
+        EXPECT(strcmp(text, cases[i][1]) == 0, cases[i][1]);
+    }
+    return g_failed;
+}
+
+int testLoneShapes(void) {
+    suiteBegin("Shapes that stand alone");
+    enum { WIDTH = 24, COLUMNS = 12, CLASSES = 3 };   // 'O', ' ' and nothing new
+    BaseModel model = { .charMap = "O ", .outputSize = CLASSES };
+    uint8_t line[LINE_HEIGHT * WIDTH] = {0};
+    for (int x = 4; x < 14; x++) line[10 * WIDTH + x] = 255;   // columns 2 to 6
+    int text[COLUMNS];
+    float unsure[CLASSES * COLUMNS] = {0}, unlikely[CLASSES * COLUMNS] = {0}, named[CLASSES * COLUMNS] = {0};
+    for (int c = 0; c < COLUMNS; c++) unsure[2 * COLUMNS + c] = named[2 * COLUMNS + c] = 7.0f, unlikely[2 * COLUMNS + c] = 20.0f;
+    unsure[4] = 3.0f;
+    named[7] = 9.0f;   // named one column late
+    nameLoneShapes(unsure, &model, line, WIDTH, COLUMNS);
+    EXPECT(ctcRead(unsure, CLASSES, COLUMNS, text, NULL) == 1 && text[0] == 0, "A clear shape gets its likeliest character");
+    nameLoneShapes(unlikely, &model, line, WIDTH, COLUMNS);
+    EXPECT(ctcRead(unlikely, CLASSES, COLUMNS, text, NULL) == 0, "A shape like no character stays unread");
+    nameLoneShapes(named, &model, line, WIDTH, COLUMNS);
+    EXPECT(ctcRead(named, CLASSES, COLUMNS, text, NULL) == 1, "A shape already named is not named twice");
+    return g_failed;
+}
+
+int testTextEncoding(void) {
+    suiteBegin("Text encoding");
+    char *text = textFromUtf8("Ação — 5 €"), *back = text ? textToUtf8(text) : NULL;
+    EXPECT(text && strlen(text) == 10, "one byte per character");
+    EXPECT(back && strcmp(back, "Ação — 5 €") == 0, "UTF-8 survives the round trip");
+    char *json = textToJson("a\"\\\n\347");
+    EXPECT(json && strcmp(json, "\"a\\\"\\\\\\u000aç\"") == 0, "quotes, backslashes and line ends are escaped in JSON");
+    free(json);
+    EXPECT(text && editDistance(text, "A\307\303O \227 5 \200", 1) == 0, "case is ignored for accented letters too");
+    free(text);
+    free(back);
+    text = textFromUtf8("“It’s” 1–2…");
+    EXPECT(text && strcmp(text, "\"It's\" 1-2...") == 0, "marks that look alike become one");
+    free(text);
+    text = textFromUtf8("a\xE2\x82");
+    EXPECT(text && text[0] == 'a' && text[1] == TEXT_UNKNOWN, "a cut sequence is not read past its end");
+    free(text);
+    text = textFromUtf8("日b");
+    EXPECT(text && text[0] == TEXT_UNKNOWN && strcmp(text + 1, "b") == 0, "characters it cannot hold are marked");
+    free(text);
+    int known = 1;
+    for (const char *c = CHARMAP_LINES; *c; c++) known &= strchr(c + 1, *c) == NULL;
+    EXPECT(known && strlen(CHARMAP_LINES) == 133 && strlen(CHARMAP_LINES) < MODEL_CHARMAP_MAX, "every character has one class");
+    return g_failed;
+}
+
+int testLineImages(void) {
+    suiteBegin("Line images");
+    enum { W = 60, H = 70 };
+    unsigned char gray[W * H], inverted[W * H];
+    memset(gray, 230, sizeof(gray));
+    // Two lines; the first has a dot above it and an underline
+    for (int y = 0; y < H; y++)
+        for (int x = 10; x < 50; x++)
+            if ((y >= 5 && y < 8 && x < 14) || (y >= 10 && y < 26 && x % 8 < 4) || y == 29 || (y >= 45 && y < 61 && x % 8 < 4))
+                gray[y * W + x] = 20;
+    for (int i = 0; i < W * H; i++) inverted[i] = 255 - gray[i];
+
+    for (int dark = 0; dark < 2; dark++) {
+        int count = 0;
+        GlyphBox *lines = findTextLines(dark ? inverted : gray, W, H, &count);
+        EXPECT(lines && count == 2, dark ? "dark mode: two lines" : "two lines; dots and underlines are not lines");
+        if (lines && count == 2) EXPECT(lines[0].y0 <= 5 && lines[0].y1 >= 29 && lines[1].y0 > 30, "each line keeps its dots and underline");
+        free(lines);
+    }
+
+    // A picture far taller than the text
+    enum { TALL = 300 };
+    unsigned char *page = malloc(W * TALL);
+    if (page) {
+        memset(page, 230, W * TALL);
+        for (int y = 0; y < TALL; y++)
+            for (int x = 10; x < 50; x++)
+                if ((y < 160 && y % 40 >= 10 && y % 40 < 24 && x % 8 < 4) || (y >= 180 && y < 290)) page[y * W + x] = 20;
+        int count = 0;
+        GlyphBox *lines = findTextLines(page, W, TALL, &count);
+        EXPECT(lines && count == 5, "a picture does not swallow the lines of text");
+        free(lines);
+        free(page);
+    }
+
+    // A menu on the left whose items stand between the lines on the right, then the same as a table
+    enum { WIDE = 200, HIGH = 160 };
+    for (int table = 0; table < 2; table++) {
+        unsigned char *sheet = malloc(WIDE * HIGH);
+        if (!sheet) break;
+        memset(sheet, 230, WIDE * HIGH);
+        for (int y = 0; y < HIGH; y++)
+            for (int x = 0; x < WIDE; x++) {
+                int item = x >= 5 && x < 45 && (table ? y % 40 >= 10 && y % 40 < 22 : (y + 8) % 40 >= 10 && (y + 8) % 40 < 22);
+                int text = x >= 100 && x < 190 && y % 40 >= 10 && y % 40 < 22;
+                if ((item || text) && x % 8 < 4) sheet[y * WIDE + x] = 20;
+            }
+        int count = 0;
+        GlyphBox *lines = findTextLines(sheet, WIDE, HIGH, &count);
+        EXPECT(lines && count == (table ? 4 : 8), table ? "the cells of a table are one line" : "a menu beside text is a column of its own");
+        if (lines && !table && count == 8) EXPECT(lines[3].x1 < 60 && lines[4].x0 > 90, "columns are read one after the other");
+        free(lines);
+        free(sheet);
+    }
+
+    int a = 0, b = 0;
+    unsigned char *light = lineNormalize(gray, W, H, &a), *dark = lineNormalize(inverted, W, H, &b);
+    int worst = 0;
+    for (int i = 0; light && dark && a == b && i < a * LINE_HEIGHT; i++) worst = worst > abs(light[i] - dark[i]) ? worst : abs(light[i] - dark[i]);
+    EXPECT(light && dark && a == b && worst < 26, "light and dark mode look the same to the reader");
+    free(light);
+    free(dark);
+    unsigned char blank[64];
+    memset(blank, 255, sizeof(blank));
+    EXPECT(lineNormalize(blank, 8, 8, &a) == NULL, "an empty image has no line");
+    return g_failed;
+}
+
+// A row of letter-like shapes: a bar with a foot, every 10 pixels
+static void drawWord(unsigned char *page, int width, int x0, int y0, int letters, int level) {
+    for (int l = 0; l < letters; l++)
+        for (int y = 0; y < 12; y++)
+            for (int x = 0; x < 7; x++)
+                if (x < 2 || y >= 10) page[(y0 + y) * width + x0 + l * 10 + x] = (unsigned char)level;
+}
+
+// A reader that sees an 'A' everywhere, so what is tested is where the lines are
+int testReadLines(void) {
+    suiteBegin("Lines and their places");
+    enum { W = 300, H = 120 };
+    static unsigned char gray[W * H], rgb[3 * W * H];
+    memset(gray, 255, sizeof(gray));
+    drawWord(gray, W, 20, 20, 8, 0);
+    drawWord(gray, W, 20, 70, 6, 0);
+    for (int i = 0; i < W * H; i++) rgb[3 * i] = rgb[3 * i + 1] = rgb[3 * i + 2] = gray[i];
+    RawImage img = { .width = W, .height = H, .channels = 3, .data = rgb };
+    Arena *perm = arenaInit(64 << 20), *scratch = arenaInit(64 << 20);
+    BaseModel *model = createLineReader(perm);
+    SequentialModel *m = (SequentialModel*)model;
+    int count = 0;
+    EXPECT(model != NULL, "a line reader can be built");
+    if (model) {
+        for (int p = 0; p < m->numParams; p++)
+            memset(m->params[p].value->data, 0, (size_t)m->params[p].value->rows * m->params[p].value->cols * sizeof(float));
+        m->params[m->numParams - 1].value->data[0] = 20.0f;   // the last bias: class 0 is 'A'
+        TextLine *lines = lineReaderReadLines(model, &img, scratch, &count);
+        EXPECT(lines && count == 2, "two lines are found");
+        if (lines && count == 2) {
+            GlyphBox a = lines[0].box, b = lines[1].box;
+            EXPECT(strcmp(lines[0].text, "A") == 0 && lines[0].confidence[0] > 0.99f, "each has its text and confidence");
+            EXPECT(a.x0 == 20 && a.y0 == 20 && a.x1 == 96 && a.y1 == 31 && b.x0 == 20 && b.y0 == 70 && b.x1 == 76, "and its place on the image");
+        }
+        textLinesFree(lines, count);
+        char *text = lineReaderReadImage(model, &img, scratch, NULL);
+        EXPECT(text && strcmp(text, "A\nA") == 0, "as text there is one line per line");
+        free(text);
+    }
+    arenaFree(perm);
+    arenaFree(scratch);
+    return g_failed;
+}
+
+int testScreenPieces(void) {
+    suiteBegin("Text on screens");
+    enum { W = 400, H = 300 };
+    unsigned char *page = malloc(W * H);
+    if (!page) return g_failed;
+    memset(page, 250, W * H);
+    drawWord(page, W, 20, 20, 8, 30);                      // dark text on the page
+    for (int y = 60; y < 90; y++) memset(page + y * W + 20, 40, 120);
+    drawWord(page, W, 35, 69, 6, 240);                     // light text on a dark button
+    for (int y = 180; y < 184; y++) memset(page + y * W + 20, 90, 300);   // a rule
+    drawWord(page, W, 200, 20, 5, 30);                     // two lines beside a tall icon
+    drawWord(page, W, 200, 38, 5, 30);
+    for (int y = 18; y < 52; y++)
+        for (int x = 170; x < 192; x++) if ((x + y) % 5) page[y * W + x] = 60;
+
+    int count = 0;
+    EXPECT(flattenBackgrounds(page, W, H) == 0, "a page with plain backgrounds is flattened");
+    EXPECT(page[62 * W + 22] == 255 && page[72 * W + 35] < 100, "light text on a dark button becomes dark on white");
+    TextPiece *found = findTextPieces(page, W, H, &count);
+    int button = 0, upper = 0, lower = 0, rule = 0;
+    for (int i = 0; found && i < count; i++) {
+        GlyphBox b = found[i].box;
+        button += b.x0 == 35 && b.y0 == 69 && b.x1 == 91 && b.y1 == 80;
+        upper += b.x0 == 200 && b.y0 == 20 && b.y1 == 31;
+        lower += b.x0 == 200 && b.y0 == 38 && b.y1 == 49;
+        rule += b.y0 >= 170;
+    }
+    EXPECT(button == 1, "the text of a button is one piece");
+    EXPECT(upper == 1 && lower == 1, "an icon does not tie two lines together");
+    EXPECT(found && rule == 0, "rules are not text");
+    free(found);
+
+    // A round photograph beside three words, none of which belongs to it
+    memset(page, 255, W * H);
+    for (int y = 0; y < 100; y++)
+        for (int x = 0; x < 100; x++) if ((x - 50) * (x - 50) + (y - 50) * (y - 50) < 2500) page[(y + 20) * W + x + 10] = 40;
+    for (int l = 0; l < 3; l++) drawWord(page, W, 130, 40 + l * 20, 1 + l, 0);
+    found = findTextPieces(page, W, H, &count);
+    int words = 0;
+    for (int i = 0; found && i < count; i++) words += found[i].box.x0 == 130 && found[i].box.y1 - found[i].box.y0 == 11;
+    EXPECT(words == 3, "a photograph does not collect the letters around it");
+    free(found);
+
+    // Photographs in a row, with a title above each
+    memset(page, 255, W * H);
+    for (int i = 0; i < 3; i++) {
+        drawWord(page, W, 20 + i * 125, 40, 5, 0);
+        for (int y = 60; y < 130; y++) for (int x = 0; x < 115; x++) page[y * W + 15 + i * 125 + x] = (unsigned char)(90 + (x + y) % 60);
+    }
+    found = findTextPieces(page, W, H, &count);
+    int titles = 0;
+    for (int i = 0; found && i < count; i++) titles += found[i].box.y0 == 40 && found[i].box.y1 == 51;
+    EXPECT(titles == 3, "photographs in a row do not take the titles above them");
+    free(found);
+
+    // A heavy title, whose letters nearly fill their boxes, over small text
+    memset(page, 255, W * H);
+    for (int l = 0; l < 3; l++) drawWord(page, W, 20, 150 + l * 20, 8, 0);
+    for (int l = 0; l < 4; l++)
+        for (int y = 0; y < 60; y++) for (int x = 0; x < 40; x++) if (y < 48 || x < 20) page[(y + 40) * W + 20 + l * 46 + x] = 0;
+    found = findTextPieces(page, W, H, &count);
+    int heavy = 0;
+    for (int i = 0; found && i < count; i++) heavy += found[i].box.x0 == 20 && found[i].box.x1 == 197 && found[i].box.y0 == 40;
+    EXPECT(heavy == 1, "the letters of a heavy title stay together");
+    free(found);
+
+    // White letters on a picture that is dark to grey, and a bright sky
+    unsigned char *marks = malloc(W * H);
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) page[y * W + x] = (unsigned char)(y < 60 ? 235 : (x * 7 + y * 13) % 140);
+    drawWord(page, W, 100, 150, 8, 250);
+    EXPECT(marks && isolateMarks(page, W, H, 1, marks) == 0, "light marks are isolated");
+    found = marks ? findTextPieces(marks, W, H, &count) : NULL;
+    EXPECT(found && count == 1 && found[0].box.x0 == 100 && found[0].box.y0 == 150 && found[0].box.y1 == 161,
+           "light text on a picture is found, the sky is not");
+    free(found);
+    free(marks);
+
+    TextPiece shuffled[3] = { { { 60, 10, 90, 20 }, 0, 0 }, { { 10, 40, 90, 50 }, 1, 0 }, { { 10, 10, 40, 20 }, 2, 0 } };
+    EXPECT(orderPieces(shuffled, 3, W, H) == 0 && shuffled[0].id == 2 && shuffled[1].id == 0 && shuffled[2].id == 1 &&
+           shuffled[0].line == shuffled[1].line && shuffled[1].line != shuffled[2].line, "pieces are put in reading order");
+
+    unsigned seed = 7;
+    for (int i = 0; i < W * H; i++) { seed = seed * 1103515245u + 12345u; page[i] = (unsigned char)(seed >> 16); }
+    EXPECT(flattenBackgrounds(page, W, H) == -1, "an image without plain backgrounds is left alone");
+    memset(page, 200, W * H);
+    EXPECT(flattenBackgrounds(page, W, H) == 0, "an empty page is flattened");
+    found = findTextPieces(page, W, H, &count);
+    EXPECT(found && count == 0, "an empty page has no text");
+    free(found);
+    free(page);
+    return g_failed;
+}
+
+// ============================================================
+//  18. Photographed pages
+// ============================================================
+
+// Darkness of a made-up sheet at (x, y): two rows of letters, one standing on a rule, and a border
+static int sheetInk(float x, float y, int ruled) {
+    int column = (int)floorf(x / 16.0f);
+    float inLetter = x - 16.0f * (float)column;
+    int row = (y >= 150 && y < 172) || (y >= 250 && y < 272);
+    if (row && column >= 10 && column < 30 && inLetter >= 3 && inLetter < 7) return 1;
+    // A foot, so that letters are not mistaken for upright rules
+    if (((y >= 168 && y < 172) || (y >= 268 && y < 272)) && column >= 10 && column < 30 && inLetter >= 3 && inLetter < 12) return 1;
+    if (!ruled) return 0;
+    return (x >= 90 && x < 560 && ((y >= 172 && y < 174) || (y >= 320 && y < 322) || (y >= 90 && y < 92))) ||
+           (y >= 90 && y < 322 && ((x >= 90 && x < 92) || (x >= 558 && x < 560)));
+}
+
+// Photographs the sheet turned by `slope`, on a dark table, with light fading to the right
+static RawImage photographSheet(float slope, int ruled) {
+    enum { W = 660, H = 420 };
+    static unsigned char rgb[3 * W * H];
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            float u = (float)(x - W / 2) + slope * (float)(y - H / 2) + W / 2, v = (float)(y - H / 2) - slope * (float)(x - W / 2) + H / 2;
+            float light = 1.0f - 0.4f * (float)x / W;
+            unsigned char *p = rgb + 3 * (y * W + x);
+            if (u < 40 || u > 620 || v < 40 || v > 380) { p[0] = 110; p[1] = 70; p[2] = 30; continue; }
+            p[0] = p[1] = p[2] = (unsigned char)((sheetInk(u, v, ruled) ? 60 : 225) * light);
+        }
+    return (RawImage){ .width = W, .height = H, .channels = 3, .data = rgb };
+}
+
+int testPhotographedPage(void) {
+    suiteBegin("Photographed pages");
+    for (int turned = 0; turned < 2; turned++) {
+        RawImage img = photographSheet(turned ? 0.06f : 0.0f, 1);
+        Page page;
+        int ok = pageFromPhoto(&img, &page) == 0, count = 0;
+        EXPECT(ok, turned ? "a turned sheet is read" : "a sheet is read");
+        if (!ok) continue;
+        PageText *texts = pageFindText(&page, &count);
+        EXPECT(texts && count == 2, "two lines of text; table, border and rules are gone");
+        if (texts && count == 2) {
+            EXPECT(texts[0].row == 0 && texts[1].row == 1, "lines come in reading order");
+            EXPECT(texts[1].box.y1 - texts[1].box.y0 < 27, "the page was straightened");
+            int width = texts[0].box.x1 - texts[0].box.x0;
+            EXPECT(width > 290 && width < 330 && texts[0].box.y1 - texts[0].box.y0 >= 20, "letters standing on a rule stay whole");
+        }
+        pageTextFree(texts, count);
+        pageFree(&page);
+    }
+
+    // Nothing printed to go by: the letters themselves show the slope
+    RawImage img = photographSheet(0.06f, 0);
+    Page page;
+    int count = 0;
+    if (pageFromPhoto(&img, &page) == 0) {
+        PageText *texts = pageFindText(&page, &count);
+        EXPECT(texts && count == 2, "without rules: two lines of text");
+        if (texts && count == 2) {
+            int top = texts[0].height, bottom = -1;
+            for (int i = 0; i < texts[0].width * texts[0].height; i++)
+                if (texts[0].gray[i] < 128) { int y = i / texts[0].width; if (y < top) top = y; bottom = y; }
+            EXPECT(bottom - top < 27, "without rules: each line is levelled by its letters");
+        }
+        pageTextFree(texts, count);
+        pageFree(&page);
+    }
+
+    // A deep shadow over the left half is not table
+    img = photographSheet(0.0f, 0);
+    for (int y = 0; y < img.height; y++)
+        for (int x = 0; x < 300; x++)
+            for (int c = 0; c < 3; c++) img.data[3 * (y * img.width + x) + c] = img.data[3 * (y * img.width + x) + c] * 2 / 5;
+    if (pageFromPhoto(&img, &page) == 0) {
+        PageText *texts = pageFindText(&page, &count);
+        int left = page.width, right = 0;
+        for (int i = 0; i < count; i++) { if (texts[i].box.x0 < left) left = texts[i].box.x0; if (texts[i].box.x1 > right) right = texts[i].box.x1; }
+        EXPECT(count >= 2 && right - left > 290, "text in the shadow is kept");
+        pageTextFree(texts, count);
+        pageFree(&page);
+    }
+
+    unsigned char blank[3 * 20 * 20];
+    memset(blank, 240, sizeof(blank));
+    RawImage empty = { .width = 20, .height = 20, .channels = 3, .data = blank };
+    int ok = pageFromPhoto(&empty, &page) == 0;
+    PageText *none = ok ? pageFindText(&page, &count) : NULL;
+    EXPECT(ok && none && count == 0, "an empty sheet has no text");
+    pageTextFree(none, count);
+    if (ok) pageFree(&page);
+    return g_failed;
+}
+
+// ============================================================
 //  Entry point
 // ============================================================
 
@@ -1255,6 +1836,17 @@ int runAllTests(void) {
     testModelFile();
     testLineLayout();
     testContrast();
+    testScreenText();
+    testWordContext();
+    testCtc();
+    testLineLayers();
+    testTextEncoding();
+    testLookalikes();
+    testLoneShapes();
+    testLineImages();
+    testScreenPieces();
+    testPhotographedPage();
+    testReadLines();
 
     printf("\n========================================\n");
     printf("  Results: %d passed, %d failed\n", g_passed, g_failed);

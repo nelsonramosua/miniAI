@@ -9,6 +9,14 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- **Line reader**: `train --lines` trains a network that reads whole lines of text without cutting them into letters (CTC). `recognize` and `eval` accept its models. `make lines`, `make train-lines`.
+- The line reader knows 133 characters: punctuation, symbols and Portuguese accents. Model files made by earlier versions, of any kind, no longer open and have to be trained again.
+- `recognize --json` prints the text, place and confidence of each line, for other programs.
+- The line reader takes whole screenshots: text on panels and buttons, beside and on pictures, and in columns.
+- Layers for images of any width: `LAYER_LINE_CONV`, `LAYER_LINE_POOL`, `LAYER_RESIDUAL`.
+- `recognize --photo` (experimental) reads photographed sheets of paper: removes the table and shadows, straightens the page, erases ruled lines and levels bent lines of text.
+- `tools/captureScreens.py` cuts labelled lines out of real web pages; `eval --phrases <file>` reads them.
+- Word context settles lookalikes: `PubIic` is read as `Public`.
 - `make fonts` downloads about 400 free fonts from Google Fonts, pinned by commit and checksum. Related families stay on the same side of the training/validation/test split.
 - `eval` also reads 80 web-style lines (`screens.tsv`): small and coloured text and dark mode in held-out fonts.
 - The dataset generator varies font weight, draws half of the varied images at screen-text sizes, and uses several processes.
@@ -50,6 +58,9 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `trainModel` progress output now includes total passes (`Pass 500/3000`).
 
 ### Fixed
+- Light text on mid-tone colours was read as background, underlined links as letters, and small `m`, `n` and `h` were split in two.
+- Spaces appeared inside words with tight letters.
+- The ink threshold overflowed an `int` on images above roughly 90,000 pixels and could come out wrong.
 - Grey and coloured text reached the network fainter than black text. Contrast is now evened out for training and recognition.
 - The generator's thinning step could erase letters with thin strokes.
 - `eval` without `--data` looked for the static model, which has no phrases to read. It now uses the PNG model.

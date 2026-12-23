@@ -73,6 +73,9 @@
 - PNG image processing.
 - Full phrase support with alphanumeric characters.
 
+#### 4. Line Reader
+- Reads whole lines of web text at once, in fonts it has never seen (see [Line Reader](#4-line-reader)).
+
 ### Unified Command-Line Interface
 - **Single executable** (`miniAI`) with multiple commands.
 - **train** - Train models with automatic hyperparameter optimization.
@@ -147,17 +150,23 @@ miniAI/
 │   │   ├── Tensor.c           # Tensor operations
 │   │   ├── ModelInterface.c   # Model factory and dispatch
 │   │   ├── Grad.c             # Gradient calculation
+│   │   ├── Ctc.c              # Loss and reading for lines without letter positions
 │   │   └── models/            # Model implementations
 │   │       ├── FeedForward.c  # Feed-forward model (forward, backprop, save/load)
 │   │       ├── CNN.c          # Layer list of the convolutional network
+│   │       ├── LineReader.c   # Reads whole lines of text
 │   │       └── Sequential.c   # Training, prediction and model files for any layer list
 │   ├── dataset/               # Dataset implementations
 │   │   ├── Dataset.c          # Dataset abstraction, split by font
+│   │   ├── LineDataset.c      # Lines of text and the line reader's training loop
 │   │   ├── Metrics.c          # Accuracy, confusions, edit distance
 │   │   └── TestUtils.c        # Testing utilities
 │   ├── image/                 # Image processing implementations
 │   │   ├── Glyph.c            # Glyph normalization shared by training and recognition
+│   │   ├── WordContext.c      # Lookalikes (l/I/1, O/0) from the rest of the word
 │   │   ├── LineLayout.c       # Upper/lower case from letter heights
+│   │   ├── LineImage.c        # Normalize lines of text; columns and reading order
+│   │   ├── ScreenText.c       # Find text among panels, buttons and pictures
 │   │   ├── ImageLoader.c      # PNG loader
 │   │   ├── ImagePreprocess.c  # Preprocessing
 │   │   └── Segmenter.c        # Character segmentation
@@ -190,9 +199,12 @@ miniAI/
 │
 ├── tools/                     # Development tools
 │   ├── generateChars.py       # Generate character PNGs (single font)
+│   ├── captureScreens.py      # Cut labelled text lines out of real web pages
+│   ├── screenPages.tsv        # Which pages
 │   ├── downloadFonts.py       # Download the training fonts (make fonts)
 │   ├── googleFonts.tsv        # Which fonts, with split and checksum
 │   ├── generateCharsMultiFont.py # Generate the PNG datasets (make dataset)
+│   ├── generateLines.py       # Draw labelled lines for the line reader (make lines)
 │   └── generatePhrases.py     # Generate phrase PNGs
 │
 ├── AIHeader.h                 # Main unified header
@@ -447,7 +459,8 @@ Images whose names match no held-out font are all used for training.
 
 `eval` also reports the character error rate (CER: edits needed to fix the text, divided by its length) on the
 phrases in `IO/images/testPhrases/labels.tsv`, and on 80 web-style lines in `screens.tsv`: small and coloured text,
-dark mode, one held-out font each. Recreate them with `python3 tools/generatePhrases.py --eval` and `--screens`.
+dark mode, one held-out font each. To measure real web pages, capture labelled lines from the sites in
+`tools/screenPages.tsv` and pass them with `--phrases` (see `tools/captureScreens.py`). Recreate the built-in ones with `python3 tools/generatePhrases.py --eval` and `--screens`.
 
 #### Test on Single Image
 ```bash
@@ -538,7 +551,65 @@ Pos | Char | Confidence
 ========================================
 ```
 
-### 4. Hyperparameter Benchmarking
+### 4. Line Reader
+
+Reads whole lines of text without cutting them into letters, so letters that touch, underlines and tight fonts are no
+problem. It knows 133 characters: letters, digits, punctuation, common symbols and the accents of Portuguese.
+
+```bash
+make fonts          # about 400 free fonts
+make lines          # draw 480,000 labelled lines (4 GB in IO/lines)
+make train-lines    # about two hours on 16 cores; saves IO/models/line_reader.bin
+
+./miniAI recognize --model IO/models/line_reader.bin --image screenshot.png   # one or more lines
+./miniAI eval --model IO/models/line_reader.bin                               # phrases, validation fonts
+```
+
+Character error rate after 6 passes (`--passes 6`, 110 minutes on 16 cores), in fonts and sites never used for training:
+
+| | Validation | Test |
+|---|---|---|
+| Clean phrases | 0.4% | 0.0% |
+| Drawn web-style lines | 3.2% | 6.0% |
+| Lines cut out of real web pages, English | 0.6% | 1.3% |
+| Lines cut out of real web pages, Portuguese | 0.3% | 0.3% |
+
+The validation sites guided the design, so the test column is the one to trust. Lines from real pages count
+punctuation and accents too.
+
+**Whole pages:** `recognize` also takes a full screenshot. It finds the text among panels, buttons and pictures, and
+reads column by column. On windows of 24 test sites it finds 94% of the words, and 87% of what it prints is right. The
+rest is mostly small text in icons and bits of photographs. Text on photographs is read if it is light or dark
+throughout.
+
+**For other programs:** `--json` prints only JSON, with places in pixels:
+
+```bash
+./miniAI recognize --json --model IO/models/line_reader.bin --image screenshot.png
+```
+
+```json
+{"width": 1280, "height": 800, "lines": [
+  {"text": "README (Docs)", "x": 100, "y": 273, "width": 105, "height": 13, "confidence": 0.996}
+]}
+```
+
+**How it works:** `lineNormalize()` turns a line into 24 rows of ink. Convolutions slide along it and give, for every
+two columns, a score per character plus "nothing new here". `ctcLoss()` (`src/core/Ctc.c`) adds up every way those
+columns can spell the right text, so training needs only the text, not where each letter is.
+
+#### Photographs of Paper (experimental)
+
+```bash
+./miniAI recognize --photo --model IO/models/line_reader.bin --image letter.png
+```
+
+`--photo` evens out the light, removes what surrounds the sheet, straightens it by its ruled lines, erases those lines
+and levels each line of text by its letters (`src/image/Page.c`). The sheet should be clearly brighter than the table.
+Leave it out for screenshots, and for flat scans, which read as well without it. On 12 photographed receipts (CORD) not
+used for tuning it finds 64% of the words, and 64% of what it prints is right. It does not read handwriting.
+
+### 5. Hyperparameter Benchmarking
 
 The system includes automatic grid search for optimal hyperparameters (benchmarking):
 
@@ -564,7 +635,7 @@ Saved optimized config to IO/configs/best_config_digits_png.txt
 ```
 **Note**: simplified output. It tests every hidden size in {16, 32, 64, 128, 256, 512, 1024} for every learning rate in {0.0003, 0.001, 0.002, 0.004, 0.01, 0.02}.
 
-### 5. Complete Workflow Examples
+### 6. Complete Workflow Examples
 
 #### Static Workflow (Fast Development)
 ```bash
@@ -760,6 +831,9 @@ return sequentialCreate(arena, MODEL_FEEDFORWARD, specs, 3);
 | `LAYER_MAXPOOL` | channels, height, width |
 | `LAYER_RELU` | size |
 | `LAYER_DROPOUT` | size, dropped units per thousand |
+| `LAYER_LINE_CONV` | channels, height, filters, kernel height, kernel width (any image width) |
+| `LAYER_LINE_POOL` | channels, height, window height, window width (any image width) |
+| `LAYER_RESIDUAL` | channels, kernel, dilation (any image width) |
 
 To add a layer kind, write its constructor in `src/core/layers/`, add it to `LayerKind` and `layerInit()`, and
 include it in `testGradientCheck()`, which compares backpropagation with finite differences.
@@ -1065,6 +1139,10 @@ CharSequence *seq = segmentPhrase(image, cfg);
 6. Sort components left-to-right within each line.
 7. Detect word spaces from inter-character gaps.
 8. Extract and normalize each character to a uniform grid, and keep its box.
+
+**Text on screens:** light and dark are told apart by the image's own levels, so white on cyan works; underlines are
+erased; letters lower than 24 px are enlarged first. `wordContextRescore()` settles lookalikes (`l`/`I`/`1`, `O`/`0`)
+with the rest of the word.
 
 **Upper and lower case:** normalization gives every glyph the same size, so the network cannot tell `w` from `W`.
 After prediction, `lineLayoutRescore()` finds the baseline and letter heights that explain the whole line best, and

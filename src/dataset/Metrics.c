@@ -1,5 +1,6 @@
 #include "../../headers/dataset/Metrics.h"
 #include "../../headers/image/LineLayout.h"
+#include "../../headers/image/WordContext.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -85,6 +86,11 @@ void metricsFree(Metrics *m) {
     m->confusion = NULL;
 }
 
+// tolower() for Windows-1252, whatever the locale
+static int lower(int c) {
+    return c >= 0xC0 && c <= 0xDE && c != 0xD7 ? c + 32 : c < 0x80 ? tolower(c) : c;
+}
+
 int editDistance(const char *a, const char *b, int ignoreCase) {
     size_t la = strlen(a), lb = strlen(b);
     int *row = malloc((lb + 1) * sizeof(int));
@@ -96,7 +102,7 @@ int editDistance(const char *a, const char *b, int ignoreCase) {
         row[0] = (int)i;
         for (size_t j = 1; j <= lb; j++) {
             int ca = (unsigned char)a[i - 1], cb = (unsigned char)b[j - 1];
-            if (ignoreCase) { ca = tolower(ca); cb = tolower(cb); }
+            if (ignoreCase) { ca = lower(ca); cb = lower(cb); }
             int best = diagonal + (ca != cb);
             if (row[j] + 1 < best) best = row[j] + 1;
             if (row[j - 1] + 1 < best) best = row[j - 1] + 1;
@@ -116,12 +122,14 @@ char* recognizeSequence(BaseModel *model, CharSequence *seq, const char *charMap
     float *probs = malloc((size_t)seq->count * (size_t)classes * sizeof(float));
     GlyphBox *boxes = malloc((size_t)seq->count * sizeof(GlyphBox));
     int *positions = malloc((size_t)seq->count * sizeof(int));
-    if (!text || !probs || !boxes || !positions) goto fail;
+    unsigned char *starts = malloc((size_t)seq->count);   // 1 where a word begins
+    if (!text || !probs || !boxes || !positions || !starts) goto fail;
 
     int n = 0;   // glyphs of the current line
     for (int i = 0; i <= seq->count; i++) {
         if (i == seq->count || charSequenceIsNewline(seq, i)) {
             lineLayoutRescore(probs, boxes, n, charMap);
+            wordContextRescore(probs, starts, n, charMap);
             for (int k = 0; k < n; k++) {
                 const float *row = probs + k * classes;
                 int guess = 0;
@@ -144,6 +152,7 @@ char* recognizeSequence(BaseModel *model, CharSequence *seq, const char *charMap
             tensorSoftmax(output, scores);
             memcpy(probs + n * classes, output->data, (size_t)classes * sizeof(float));
             boxes[n] = seq->boxes[i];
+            starts[n] = n == 0 || positions[n - 1] != i - 1;
             positions[n++] = i;
         }
         if (confidences && i < seq->count && seq->types[i] != SEG_TOKEN_CHAR) confidences[i] = 0.0f;
@@ -152,6 +161,7 @@ char* recognizeSequence(BaseModel *model, CharSequence *seq, const char *charMap
     free(probs);
     free(boxes);
     free(positions);
+    free(starts);
     return text;
 
 fail:
@@ -159,5 +169,6 @@ fail:
     free(probs);
     free(boxes);
     free(positions);
+    free(starts);
     return NULL;
 }

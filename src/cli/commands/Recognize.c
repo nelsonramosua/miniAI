@@ -3,14 +3,66 @@
 #include "../../../headers/dataset/Metrics.h"
 #include "../../../headers/dataset/TestUtils.h"
 #include "../../../headers/core/ModelInterface.h"
+#include "../../../headers/core/models/LineReader.h"
+#include "../../../headers/utils/TextEncoding.h"
+#include "../../../headers/image/ImageLoader.h"
 #include "../../../headers/image/Segmenter.h"
 #include "../../../AIHeader.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+// Only JSON goes to the standard output, so other programs can read it
+static int recognizeJson(BaseModel *model, RawImage *img, Arena *scratch) {
+    int count = 0;
+    TextLine *lines = lineReaderReadLines(model, img, scratch, &count);
+    if (!lines) { fprintf(stderr, "Error: Could not read the image\n"); return 1; }
+    printf("{\"width\": %d, \"height\": %d, \"lines\": [", img->width, img->height);
+    for (int i = 0; i < count; i++) {
+        GlyphBox b = lines[i].box;
+        int letters = 0;
+        float sum = 0.0f;
+        for (int k = 0; lines[i].text[k]; k++) if (lines[i].text[k] != ' ') { sum += lines[i].confidence[k]; letters++; }
+        char *text = textToJson(lines[i].text);
+        printf("%s\n  {\"text\": %s", i ? "," : "", text ? text : "\"\"");
+        free(text);
+        printf(", \"x\": %d, \"y\": %d, \"width\": %d, \"height\": %d, \"confidence\": %.3f}",
+               b.x0, b.y0, b.x1 - b.x0 + 1, b.y1 - b.y0 + 1, letters ? sum / (float)letters : 0.0f);
+    }
+    printf("%s]}\n", count ? "\n" : "");
+    textLinesFree(lines, count);
+    return 0;
+}
+
+static int recognizeLines(const CommandArgs *args, BaseModel *model, Arena *scratch) {
+    RawImage *img = imageLoad(args->imageFile);
+    if (!img) { fprintf(stderr, "Error: Could not load %s\n", args->imageFile); return 1; }
+    if (args->json) {
+        int failed = recognizeJson(model, img, scratch);
+        imageFree(img);
+        return failed;
+    }
+    float *confidences = NULL;
+    char *text = args->photo ? lineReaderReadPhoto(model, img, scratch)
+                             : lineReaderReadImage(model, img, scratch, &confidences);
+    imageFree(img);
+    if (!text) { fprintf(stderr, "Error: Could not read the image\n"); return 1; }
+    char *shown = textToUtf8(text);
+    if (shown) printf("\n%s\n", shown);
+    free(shown);
+    for (int i = 0; args->verbose && confidences && text[i]; i++)
+        if (text[i] != ' ' && text[i] != '\n') {
+            char *one = textToUtf8((char[]){ text[i], '\0' });
+            if (one) printf("%3d |  %s   |   %.2f%%\n", i, one, confidences[i] * 100);
+            free(one);
+        }
+    free(text);
+    free(confidences);
+    return 0;
+}
+
 int cmdRecognize(const CommandArgs *args) {
-    printf("=== PHRASE RECOGNITION MODE ===\n\n");
+    if (!args->json) printf("=== PHRASE RECOGNITION MODE ===\n\n");
     
     if (!args->imageFile) {
         fprintf(stderr, "Error: recognize command requires --image option\n");
@@ -24,13 +76,32 @@ int cmdRecognize(const CommandArgs *args) {
     
     // Create arenas
     Arena *perm = arenaInit(MODEL_ARENA);
-    Arena *scratch = arenaInit(16 * MB);
+    Arena *scratch = arenaInit(READ_ARENA);
     
     if (!perm || !scratch) {
         fprintf(stderr, "Error: Could not allocate memory\n");
         return 1;
     }
     
+    BaseModel *model = openTrainedModel(args, perm);
+    if (!model) {
+        arenaFree(perm);
+        arenaFree(scratch);
+        return 1;
+    }
+    if (model->type == MODEL_LINE) {
+        int failed = recognizeLines(args, model, scratch);
+        arenaFree(perm);
+        arenaFree(scratch);
+        return failed;
+    }
+    if (args->json || args->photo) {
+        fprintf(stderr, "Error: %s needs a line reader model (train --lines)\n", args->json ? "--json" : "--photo");
+        arenaFree(perm);
+        arenaFree(scratch);
+        return 1;
+    }
+
     const char *charMap = charMapFor(args);
     int inputSize = args->gridSize * args->gridSize;
     
@@ -48,14 +119,6 @@ int cmdRecognize(const CommandArgs *args) {
     printf("Grid: %dx%d (%d inputs per character)\n", args->gridSize, args->gridSize, inputSize);
     printf("\n");
 
-    BaseModel *model = openTrainedModel(args, perm);
-    if (!model) {
-        datasetFree(ds);
-        arenaFree(perm);
-        arenaFree(scratch);
-        return 1;
-    }
-    
     // Recognize each character
     float *confidences = (float*)malloc(ds->phrase.sequence->count * sizeof(float));
     char *phrase = confidences ? recognizeSequence(model, ds->phrase.sequence, charMap, scratch, confidences) : NULL;

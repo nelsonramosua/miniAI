@@ -25,6 +25,7 @@ const char* modelTypeName(ModelType type) {
     switch (type) {
         case MODEL_FEEDFORWARD: return "FeedForward";
         case MODEL_CNN: return "CNN";
+        case MODEL_LINE: return "Line reader";
         default: return "Unknown";
     }
 }

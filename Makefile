@@ -6,7 +6,7 @@ OS ?= $(shell uname -s)
 # in PATH (some cross toolchains have one) makes a bare "gcc" fail.
 CC := $(firstword $(wildcard /usr/bin/gcc) gcc)
 CFLAGS = -Wall -Wextra -I./headers -I./headers/core -I./headers/cli -I./headers/dataset \
-	-MMD -MP -I./headers/image -I./headers/utils -I./IO/external
+	-I./headers/image -I./headers/utils -I./IO/external
 CFLAGS += -O3 -march=native 
 LIBS = -lm 
 
@@ -19,6 +19,10 @@ else
 endif
 
 CFLAGS += $(OPENMP_CFLAGS)
+
+# Records which headers each file includes. Not in CFLAGS, which the command line can replace:
+# files built before a header changed would then be linked with newer ones.
+DEPFLAGS = -MMD -MP
 LIBS += $(OPENMP_LDFLAGS)
 
 # Directories
@@ -76,44 +80,44 @@ $(OBJDIR):
 
 # Compile root source file
 $(OBJDIR)/miniAI.o: miniAI.c | $(OBJDIR)
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 # Compile CLI source files
 $(OBJDIR)/cli/%.o: $(SRCDIR)/cli/%.c | $(OBJDIR)
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 # Compile CLI command files
 $(OBJDIR)/cli/commands/%.o: $(SRCDIR)/cli/commands/%.c | $(OBJDIR)
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 # Compile core source files
 $(OBJDIR)/core/%.o: $(SRCDIR)/core/%.c | $(OBJDIR)
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 # Compile layers
 $(OBJDIR)/core/layers/%.o: $(SRCDIR)/core/layers/%.c | $(OBJDIR)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 # Compile core model files (FeedForward, CNN, etc.)
 $(OBJDIR)/core/models/%.o: $(SRCDIR)/core/models/%.c | $(OBJDIR)
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 # Compile dataset source files
 $(OBJDIR)/dataset/%.o: $(SRCDIR)/dataset/%.c | $(OBJDIR)
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 # Compile image processing source files
 $(OBJDIR)/image/%.o: $(SRCDIR)/image/%.c | $(OBJDIR)
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 # Compile utils
 $(OBJDIR)/utils/%.o: $(SRCDIR)/utils/%.c | $(OBJDIR)
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 # Compile data files
 $(OBJDIR)/MemoryDatasets.o: $(IODIR)/MemoryDatasets.c | $(OBJDIR)
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 # Link main executable
 $(TARGET): $(OBJ_ALL)
@@ -257,6 +261,15 @@ dataset:
 	$(PYTHON) tools/generateCharsMultiFont.py --seed $(DATASET_SEED) --variants $(DATASET_VARIANTS)
 	$(PYTHON) tools/generateCharsMultiFont.py --seed $(DATASET_SEED) --variants $(DATASET_VARIANTS) --digits-only
 
+# Lines of text for the line reader, and its training (about an hour on 16 cores)
+LINES ?= 480000
+lines:
+	@ls $(IODIR)/fonts/*.ttf >/dev/null 2>&1 || echo "Tip: run 'make fonts' first; with system fonts only, unseen fonts are read much worse."
+	$(PYTHON) tools/generateLines.py --train $(LINES)
+
+train-lines: $(TARGET)
+	./$(TARGET) train --lines $(IODIR)/lines
+
 dataset-archive:
 	mkdir -p dist
 	tar -czf dist/$(DATASET_ARCHIVE) $(DATASET_DIRS)
@@ -370,7 +383,7 @@ help:
 	@echo "  ./miniAI recognize --model IO/models/alpha_brain_png.bin --image phrase.png"
 	@echo ""
 
-.PHONY: fonts all clean clean-models clean-configs clean-all rebuild run unit-tests version \
+.PHONY: fonts lines train-lines all clean clean-models clean-configs clean-all rebuild run unit-tests version \
 	train train-static-digits train-static train-png train-png-digits \
 	train-resume-static train-resume-static-digits train-resume-png train-resume-png-digits \
 	test test-static test-static-digits test-png test-png-digits test-image test-image-digits \

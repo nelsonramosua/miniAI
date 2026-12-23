@@ -29,15 +29,21 @@ void printUsage(const char *progName) {
     printf("  --static            Use static in-memory dataset\n");
     printf("  --model <path>      Path to model file\n");
     printf("  --image <path>      Path to image file (optional for test, required for recognize)\n");
+    printf("  --photo             recognize: the image is a photograph of a page; straighten and clean it\n");
+    printf("                      first. Line reader only. Leave it out for screenshots.\n");
     printf("  --split <fonts>     Fonts used by test and eval: train, val, test, all (default: val)\n");
     printf("  --grid <size>       Grid size: 8 or 16 (default: auto)\n\n");
     
     printf("Training Options:\n");
+    printf("  --lines <folder>    train: a line reader, on lines from tools/generateLines.py\n");
+    printf("  --passes <n>        train --lines: times over the data (default: %d)\n", LINE_PASSES);
+    printf("  --phrases <file>    eval: read these labelled lines (see tools/captureScreens.py)\n");
     printf("  --optimizer <name>  adamw or sgd (default: adamw, or the benchmark's choice)\n");
     printf("  --reps <n>          Benchmark repetitions (default: 3)\n");
     printf("  --load              Load existing model instead of training\n");
     printf("  --resume            Load existing model and continue training\n");
     printf("  --seed <n>          Fixed random seed for reproducibility (default: random)\n");
+    printf("  --json              recognize, line reader: print lines, places and confidence as JSON\n");
     printf("  --verbose           Verbose output (loss every pass, extra detail)\n\n");
     
     printf("Dataset Types:\n");
@@ -144,12 +150,17 @@ CommandArgs parseArgs(int argc, char **argv) {
         .configFile = NULL,
         .split = SPLIT_VAL,
         .gridSize = 0,
+        .phrasesFile = NULL,
+        .linesFolder = NULL,
+        .photo = 0,
+        .passes = 0,
         .optimizer = -1,
         .benchmarkReps = 3,
         .loadModel = 0,
         .resumeModel = 0,
         .useStatic = -1,  // -1 = not specified, will be determined later
         .verbose = 0,
+        .json = 0,
         .seed = 0
     };
     
@@ -213,6 +224,14 @@ CommandArgs parseArgs(int argc, char **argv) {
             args.imageFile = argv[++i]; i++;
         } else if (strcmp(argv[i], "--config") == 0 && i + 1 < argc) {
             args.configFile = argv[++i]; i++;
+        } else if (strcmp(argv[i], "--phrases") == 0 && i + 1 < argc) {
+            args.phrasesFile = argv[++i]; i++;
+        } else if (strcmp(argv[i], "--lines") == 0 && i + 1 < argc) {
+            args.linesFolder = argv[++i]; i++;
+        } else if (strcmp(argv[i], "--photo") == 0) {
+            args.photo = 1; i++;
+        } else if (strcmp(argv[i], "--passes") == 0 && i + 1 < argc) {
+            args.passes = atoi(argv[++i]); i++;
         } else if (strcmp(argv[i], "--optimizer") == 0 && i + 1 < argc) {
             OptimizerType type;
             i++;
@@ -245,6 +264,8 @@ CommandArgs parseArgs(int argc, char **argv) {
             args.resumeModel = 1; i++;
         } else if (strcmp(argv[i], "--seed") == 0 && i + 1 < argc) {
             args.seed = atoi(argv[++i]); i++;
+        } else if (strcmp(argv[i], "--json") == 0) {
+            args.json = 1; i++;
         } else if (strcmp(argv[i], "--verbose") == 0 || strcmp(argv[i], "-v") == 0) {
             args.verbose = 1; i++;
         } else if (strcmp(argv[i], "--model-type") == 0 && i + 1 < argc) {
@@ -299,6 +320,8 @@ CommandArgs parseArgs(int argc, char **argv) {
         args.modelType = MODEL_CNN;
     }
 
+    if (args.linesFolder && !args.modelFile) args.modelFile = "IO/models/line_reader.bin";
+
     // Apply defaults if not specified
     // Empty dataPath ("") means use defaults for PNG
     if (!args.modelFile || args.gridSize == 0 ||
@@ -317,6 +340,14 @@ CommandArgs parseArgs(int argc, char **argv) {
     }
     
     // Validation
+    if (args.photo && args.json) {   // the page is straightened first, so places would not match the image
+        fprintf(stderr, "Error: --json does not work with --photo\n");
+        args.command = CMD_INVALID;
+    }
+    if (args.photo && args.command != CMD_RECOGNIZE) {
+        fprintf(stderr, "Error: --photo only applies to recognize\n");
+        args.command = CMD_INVALID;
+    }
     if (args.command == CMD_RECOGNIZE && !args.imageFile) {
         fprintf(stderr, "Error: recognize command requires --image option\n");
         args.command = CMD_INVALID;

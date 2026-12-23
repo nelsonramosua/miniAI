@@ -1,0 +1,331 @@
+#include "../../../headers/core/models/LineReader.h"
+#include "../../../headers/core/Ctc.h"
+#include "../../../headers/image/ImagePreprocess.h"
+#include "../../../headers/image/LineImage.h"
+#include "../../../headers/image/ScreenText.h"
+#include "../../../headers/image/WordContext.h"
+#include "../../../headers/image/Page.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define PIECE_MIN_CONFIDENCE 0.88f   // on average, for a piece of a page to be text
+#define MARK_MIN_CONFIDENCE 0.95f    // the same on photographs, which are full of marks
+#define TRUSTED_LENGTH 40            // characters
+#define PHOTO_MIN_CONFIDENCE 0.75f   // on paper, for text followed along its line
+#define PHOTO_FLAT_CONFIDENCE 0.9f   // and for pieces found as on a screen
+#define LONE_INK 60                   // of 255; fainter columns separate shapes
+#define LONE_WIDTH 4                  // narrower ones may be specks
+#define LONE_DOUBT 5.0f               // how far behind "nothing new" its character may score
+#define SPACE_ADVANTAGE 2.0f          // added to its score: narrow spaces are missed more often than invented
+
+// Two columns of the image become one column of scores. The three residual blocks see
+// about 60 columns, some five letters, on either side.
+BaseModel* createLineReader(Arena *arena) {
+    enum { A = 24, B = 48, C = 64, WIDE = 192, H = LINE_HEIGHT, CLASSES = sizeof(CHARMAP_LINES) };
+    const LayerSpec specs[] = {
+        { LAYER_LINE_CONV, { 1, H, A, 3, 3 } },        { LAYER_RELU, { A * H } },
+        { LAYER_LINE_POOL, { A, H, 2, 2 } },
+        { LAYER_LINE_CONV, { A, H / 2, B, 3, 3 } },    { LAYER_RELU, { B * H / 2 } },
+        { LAYER_LINE_POOL, { B, H / 2, 2, 1 } },
+        { LAYER_LINE_CONV, { B, H / 4, C, 3, 3 } },    { LAYER_RELU, { C * H / 4 } },
+        { LAYER_LINE_CONV, { C, H / 4, WIDE, H / 4, 1 } },
+        { LAYER_RESIDUAL,  { WIDE, 5, 1 } },
+        { LAYER_RESIDUAL,  { WIDE, 5, 2 } },
+        { LAYER_RESIDUAL,  { WIDE, 5, 4 } },
+        { LAYER_RELU, { WIDE } },
+        { LAYER_LINE_CONV, { WIDE, 1, CLASSES, 1, 1 } },
+    };
+    BaseModel *m = sequentialCreate(arena, MODEL_LINE, specs, sizeof(specs) / sizeof(specs[0]));
+    if (!m) return NULL;
+    m->preprocess = LINE_PREPROCESS_VERSION;
+    snprintf(m->charMap, sizeof(m->charMap), "%s", CHARMAP_LINES);
+    return m;
+}
+
+Tensor* lineReaderForward(SequentialModel *m, const uint8_t *line, int width, Arena *scratch,
+                          int training, int *columns) {
+    Tensor *in = tensorAlloc(scratch, 1, LINE_HEIGHT * width);
+    if (!in) return NULL;
+    for (int i = 0; i < in->cols; i++) in->data[i] = line[i] / 255.0f;
+    Tensor *scores = sequentialForward(m, in, scratch, training);
+    if (scores) *columns = scores->cols / m->base.outputSize;
+    return scores;
+}
+
+void nameLoneShapes(float *scores, const BaseModel *model, const uint8_t *line, int width, int columns) {
+    int blank = model->outputSize - 1;
+    for (int x = 0, start = -1; x <= width; x++) {
+        int ink = 0;
+        for (int y = 0; x < width && y < LINE_HEIGHT && !ink; y++) ink = line[y * width + x] > LONE_INK;
+        if (ink) { if (start < 0) start = x; continue; }
+        if (start < 0) continue;
+        int first = start / 2, last = (x - 1) / 2, wide = x - start, named = 0, at = -1;
+        start = -1;
+        if (wide < LONE_WIDTH) continue;
+        float least = -LONE_DOUBT;
+        for (int c = first > 0 ? first - 1 : 0; c <= last + 1 && c < columns && !named; c++)
+            for (int k = 0; k < blank && !named; k++) named = model->charMap[k] != ' ' && scores[k * columns + c] > scores[blank * columns + c];
+        for (int c = first; c <= last && c < columns && !named; c++)
+            for (int k = 0; k < blank; k++) {
+                float lead = scores[k * columns + c] - scores[blank * columns + c];
+                if (model->charMap[k] != ' ' && lead > least) { least = lead; at = k * columns + c; }
+            }
+        if (at >= 0) {
+            float top = scores[at];
+            for (int k = 0; k <= blank; k++) top = scores[k * columns + at % columns] > top ? scores[k * columns + at % columns] : top;
+            scores[at] = top + 0.01f;
+        }
+    }
+}
+
+char* lineReaderRead(BaseModel *model, const uint8_t *line, int width, Arena *scratch, float **confidences) {
+    int columns = 0;
+    arenaReset(scratch);
+    Tensor *scores = lineReaderForward((SequentialModel*)model, line, width, scratch, 0, &columns);
+    if (!scores) return NULL;
+    int *classes = malloc((size_t)columns * sizeof(int));
+    char *text = malloc((size_t)columns + 1);
+    float *sure = confidences ? malloc((size_t)columns * sizeof(float)) : NULL;
+    if (!classes || !text || (confidences && !sure)) {
+        free(classes); free(text); free(sure);
+        return NULL;
+    }
+    const char *space = strchr(model->charMap, ' ');
+    for (int c = 0; space && c < columns; c++) scores->data[(space - model->charMap) * columns + c] += SPACE_ADVANTAGE;
+    nameLoneShapes(scores->data, model, line, width, columns);
+    int length = ctcRead(scores->data, model->outputSize, columns, classes, sure);
+    for (int i = 0; i < length; i++) text[i] = model->charMap[classes[i]];
+    text[length] = '\0';
+    fixLookalikes(text);
+    free(classes);
+    if (confidences) *confidences = sure;
+    return text;
+}
+
+// Adds text and its confidences to the end of a line
+static int append(TextLine *line, char separator, const char *text, const float *sure) {
+    size_t length = line->text ? strlen(line->text) : 0, added = strlen(text), gap = length > 0;
+    char *grown = realloc(line->text, length + gap + added + 1);
+    if (!grown) return -1;
+    line->text = grown;
+    float *more = realloc(line->confidence, (length + gap + added + 1) * sizeof(float));
+    if (!more) return -1;
+    line->confidence = more;
+    if (gap) { grown[length] = separator; more[length] = 0.0f; }
+    memcpy(grown + length + gap, text, added + 1);
+    memcpy(more + length + gap, sure, added * sizeof(float));
+    return 0;
+}
+
+// A piece of text as read
+typedef struct {
+    GlyphBox box;
+    char *text;
+    float *sure, mean;
+    int kept;
+} Candidate;
+
+typedef struct {
+    Candidate *items;
+    int count, failed;
+} Candidates;
+
+static int areaOf(GlyphBox b) { return b.x1 < b.x0 || b.y1 < b.y0 ? 0 : (b.x1 - b.x0 + 1) * (b.y1 - b.y0 + 1); }
+
+static int sharedArea(GlyphBox a, GlyphBox b) {
+    GlyphBox both = { a.x0 > b.x0 ? a.x0 : b.x0, a.y0 > b.y0 ? a.y0 : b.y0, a.x1 < b.x1 ? a.x1 : b.x1, a.y1 < b.y1 ? a.y1 : b.y1 };
+    return areaOf(both);
+}
+
+// Whether two boxes share most of the smaller one
+static int cover(GlyphBox a, GlyphBox b) {
+    return sharedArea(a, b) * 2 > (areaOf(a) < areaOf(b) ? areaOf(a) : areaOf(b));
+}
+
+// Long pieces that look like text are more to be trusted than a letter or two, or half the line
+static float trust(const Candidate *c) {
+    int length = (int)strlen(c->text);
+    return powf(c->mean, 4.0f) * (float)(length < TRUSTED_LENGTH ? length + 2 : TRUSTED_LENGTH + 2);
+}
+
+// Reads an image of one line that stands at `box` on the page. Changes gray.
+static void readCrop(BaseModel *model, uint8_t *gray, int cols, int rows, GlyphBox box, Arena *scratch, Candidates *all) {
+    int lineWidth = 0;
+    Candidate *grown = realloc(all->items, (size_t)(all->count + 1) * sizeof(Candidate));
+    if (!grown) { all->failed = 1; return; }
+    all->items = grown;
+    uint8_t *line = lineNormalize(gray, cols, rows, &lineWidth);
+    if (!line) return;   // nothing but paper
+
+    Candidate c = { .box = box };
+    c.text = lineReaderRead(model, line, lineWidth, scratch, &c.sure);
+    free(line);
+    if (!c.text) { all->failed = 1; return; }
+    int length = (int)strlen(c.text);
+    for (int k = 0; k < length; k++) c.mean += c.sure[k] / (float)length;
+    all->items[all->count++] = c;
+}
+
+// Reads one piece of a page that is dark on light
+static void readPiece(BaseModel *model, const uint8_t *page, int width, int height, GlyphBox box, Arena *scratch, Candidates *all) {
+    // Some paper around the letters
+    GlyphBox b = { box.x0 > 2 ? box.x0 - 2 : 0, box.y0 > 1 ? box.y0 - 1 : 0,
+                   box.x1 + 2 < width ? box.x1 + 2 : width - 1, box.y1 + 1 < height ? box.y1 + 1 : height - 1 };
+    int rows = b.y1 - b.y0 + 1, cols = b.x1 - b.x0 + 1;
+    uint8_t *part = malloc((size_t)rows * (size_t)cols);
+    if (!part) { all->failed = 1; return; }
+    for (int y = 0; y < rows; y++)
+        memcpy(part + (size_t)y * cols, page + (size_t)(b.y0 + y) * width + b.x0, (size_t)cols);
+    readCrop(model, part, cols, rows, box, scratch, all);
+    free(part);
+}
+
+// Text on plain backgrounds, or the lines of an image that has none
+static void readPlain(BaseModel *model, uint8_t *gray, int width, int height, Arena *scratch, Candidates *all) {
+    int count = 0;
+    if (flattenBackgrounds(gray, width, height) == 0) {
+        TextPiece *pieces = findTextPieces(gray, width, height, &count);
+        if (!pieces) all->failed = 1;
+        for (int i = 0; i < count && !all->failed; i++) readPiece(model, gray, width, height, pieces[i].box, scratch, all);
+        free(pieces);
+    } else {
+        GlyphBox *lines = findTextLines(gray, width, height, &count);
+        if (!lines) all->failed = 1;
+        for (int i = 0; i < count && !all->failed; i++) readPiece(model, gray, width, height, lines[i], scratch, all);
+        free(lines);
+    }
+}
+
+// Light or dark text on photographs, where nothing was read with confidence before
+static void readMarks(BaseModel *model, const uint8_t *gray, int width, int height, int light, Arena *scratch, Candidates *all) {
+    int count = 0, before = all->count;
+    uint8_t *marks = malloc((size_t)width * (size_t)height);
+    TextPiece *pieces = marks && isolateMarks(gray, width, height, light, marks) == 0 ? findTextPieces(marks, width, height, &count) : NULL;
+    if (!pieces) all->failed = 1;
+    for (int i = 0; i < count && !all->failed; i++) {
+        GlyphBox b = pieces[i].box;
+        int known = b.x1 - b.x0 < 2 * (b.y1 - b.y0);   // a letter or two: too little to go by
+        for (int k = 0; k < before && !known; k++)
+            known = all->items[k].mean >= MARK_MIN_CONFIDENCE && sharedArea(b, all->items[k].box) * 5 > areaOf(b) * 4;
+        if (known) continue;
+        int n = all->count;
+        readPiece(model, marks, width, height, b, scratch, all);
+        if (all->count > n && all->items[n].mean < MARK_MIN_CONFIDENCE) all->items[n].mean = 0.0f;
+    }
+    free(pieces);
+    free(marks);
+}
+
+// Keeps text, and where readings overlap the most trusted
+static int choose(Candidates *all, float least) {
+    int kept = 0;
+    for (;;) {
+        int best = -1;
+        for (int i = 0; i < all->count; i++) {
+            Candidate *c = &all->items[i];
+            if (c->kept || c->mean < least || (best >= 0 && trust(c) <= trust(&all->items[best]))) continue;
+            best = i;
+        }
+        if (best < 0) return kept;
+        all->items[best].kept = 1;
+        kept++;
+        for (int i = 0; i < all->count; i++)
+            if (!all->items[i].kept && cover(all->items[i].box, all->items[best].box)) all->items[i].mean = 0.0f;
+    }
+}
+
+// Turns the readings of a page into lines in reading order, and frees them. Returns NULL on failure.
+static TextLine* composeLines(Candidates *all, int width, int height, int *count) {
+    int n = 0;
+    TextPiece *order = NULL;
+    TextLine *lines = NULL;
+    *count = 0;
+    if (!all->failed) {
+        order = malloc(((size_t)all->count + 1) * sizeof(TextPiece));
+        lines = calloc((size_t)all->count + 1, sizeof(TextLine));
+    }
+    if (!order || !lines) all->failed = 1;
+    for (int i = 0; i < all->count && !all->failed; i++)
+        if (all->items[i].kept && all->items[i].text[0]) order[n++] = (TextPiece){ .box = all->items[i].box, .id = i };
+    if (!all->failed && n > 0) all->failed = orderPieces(order, n, width, height) != 0;
+    for (int i = 0; i < n && !all->failed; i++) {
+        const Candidate *c = &all->items[order[i].id];
+        if (i == 0 || order[i].line != order[i - 1].line) lines[(*count)++].box = c->box;
+        TextLine *line = &lines[*count - 1];
+        if (c->box.x0 < line->box.x0) line->box.x0 = c->box.x0;
+        if (c->box.y0 < line->box.y0) line->box.y0 = c->box.y0;
+        if (c->box.x1 > line->box.x1) line->box.x1 = c->box.x1;
+        if (c->box.y1 > line->box.y1) line->box.y1 = c->box.y1;
+        all->failed = append(line, ' ', c->text, c->sure) != 0;
+    }
+    for (int i = 0; i < all->count; i++) { free(all->items[i].text); free(all->items[i].sure); }
+    free(all->items);
+    free(order);
+    if (all->failed) { textLinesFree(lines, *count); *count = 0; return NULL; }
+    return lines;
+}
+
+TextLine* lineReaderReadLines(BaseModel *model, RawImage *img, Arena *scratch, int *count) {
+    int width = img->width, height = img->height, plain = 0;
+    size_t total = (size_t)width * (size_t)height;
+    Candidates all = {0};
+    uint8_t *gray = convertToGrayscale(img), *flat = malloc(total);
+    if (!gray || !flat) all.failed = 1;
+    if (!all.failed) {
+        memcpy(flat, gray, total);
+        readPlain(model, flat, width, height, scratch, &all);
+        plain = all.count;
+    }
+    for (int light = 0; light < 2 && !all.failed; light++) readMarks(model, gray, width, height, light, scratch, &all);
+    if (!all.failed && choose(&all, PIECE_MIN_CONFIDENCE) == 0 && plain == 1) all.items[0].kept = 1;   // an image of one line, hard to read
+    free(gray);
+    free(flat);
+    return composeLines(&all, width, height, count);
+}
+
+void textLinesFree(TextLine *lines, int count) {
+    for (int i = 0; lines && i < count; i++) { free(lines[i].text); free(lines[i].confidence); }
+    free(lines);
+}
+
+char* lineReaderReadImage(BaseModel *model, RawImage *img, Arena *scratch, float **confidences) {
+    int count = 0, failed = 0;
+    TextLine page = { .text = calloc(1, 1) };
+    TextLine *lines = page.text ? lineReaderReadLines(model, img, scratch, &count) : NULL;
+    for (int i = 0; i < count && !failed; i++) failed = append(&page, '\n', lines[i].text, lines[i].confidence) != 0;
+    if (!lines || failed) { free(page.text); free(page.confidence); page.text = NULL; page.confidence = NULL; }
+    textLinesFree(lines, count);
+    if (confidences) *confidences = page.confidence;
+    else free(page.confidence);
+    return page.text;
+}
+
+char* lineReaderReadPhoto(BaseModel *model, const RawImage *img, Arena *scratch) {
+    Page page;
+    if (pageFromPhoto(img, &page) != 0) return NULL;
+    int count = 0, pieces = 0, width = page.width, height = page.height;
+    Candidates all = {0};
+    // Lines followed as they bend, and pieces of text as on a screen: each finds what the other misses
+    TextPiece *flat = findTextPieces(page.gray, width, height, &pieces);
+    if (!flat) all.failed = 1;
+    for (int i = 0; i < pieces && !all.failed; i++) readPiece(model, page.gray, width, height, flat[i].box, scratch, &all);
+    free(flat);
+    for (int i = 0; i < all.count; i++) if (all.items[i].mean < PHOTO_FLAT_CONFIDENCE) all.items[i].mean = 0.0f;
+    PageText *texts = pageFindText(&page, &count);
+    if (!texts) all.failed = 1;
+    for (int i = 0; i < count && !all.failed; i++)
+        readCrop(model, texts[i].gray, texts[i].width, texts[i].height, texts[i].box, scratch, &all);
+    pageTextFree(texts, count);
+    pageFree(&page);
+
+    if (!all.failed) choose(&all, PHOTO_MIN_CONFIDENCE);
+    TextLine *lines = composeLines(&all, width, height, &count), whole = { .text = calloc(1, 1) };
+    int failed = !lines || !whole.text;
+    for (int i = 0; i < count && !failed; i++) failed = append(&whole, '\n', lines[i].text, lines[i].confidence) != 0;
+    textLinesFree(lines, count);
+    free(whole.confidence);
+    if (failed) { free(whole.text); return NULL; }
+    return whole.text;
+}
