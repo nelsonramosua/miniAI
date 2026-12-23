@@ -41,4 +41,8 @@ void textLinesFree(TextLine *lines, int count);
 // Reads every line of an image, separated by newlines. Returns malloc'd text, "" if there is none.
 char* lineReaderReadImage(BaseModel *model, RawImage *img, Arena *scratch, float **confidences);
 
+// A shape that stands alone must be some character. Where the scores (classes x columns) say there is
+// nothing new along all of it, the likeliest character is put forward, unless it is very unlikely.
+void nameLoneShapes(float *scores, const BaseModel *model, const uint8_t *line, int width, int columns);
+
 #endif // LINEREADER_H

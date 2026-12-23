@@ -11,6 +11,9 @@
 #define PIECE_MIN_CONFIDENCE 0.88f   // on average, for a piece of a page to be text
 #define MARK_MIN_CONFIDENCE 0.95f    // the same on photographs, which are full of marks
 #define TRUSTED_LENGTH 40            // characters
+#define LONE_INK 60                   // of 255; fainter columns separate shapes
+#define LONE_WIDTH 4                  // narrower ones may be specks
+#define LONE_DOUBT 5.0f               // how far behind "nothing new" its character may score
 #define SPACE_ADVANTAGE 2.0f          // added to its score: narrow spaces are missed more often than invented
 
 // Two columns of the image become one column of scores. The three residual blocks see
@@ -47,6 +50,32 @@ Tensor* lineReaderForward(SequentialModel *m, const uint8_t *line, int width, Ar
     return scores;
 }
 
+void nameLoneShapes(float *scores, const BaseModel *model, const uint8_t *line, int width, int columns) {
+    int blank = model->outputSize - 1;
+    for (int x = 0, start = -1; x <= width; x++) {
+        int ink = 0;
+        for (int y = 0; x < width && y < LINE_HEIGHT && !ink; y++) ink = line[y * width + x] > LONE_INK;
+        if (ink) { if (start < 0) start = x; continue; }
+        if (start < 0) continue;
+        int first = start / 2, last = (x - 1) / 2, wide = x - start, named = 0, at = -1;
+        start = -1;
+        if (wide < LONE_WIDTH) continue;
+        float least = -LONE_DOUBT;
+        for (int c = first > 0 ? first - 1 : 0; c <= last + 1 && c < columns && !named; c++)
+            for (int k = 0; k < blank && !named; k++) named = model->charMap[k] != ' ' && scores[k * columns + c] > scores[blank * columns + c];
+        for (int c = first; c <= last && c < columns && !named; c++)
+            for (int k = 0; k < blank; k++) {
+                float lead = scores[k * columns + c] - scores[blank * columns + c];
+                if (model->charMap[k] != ' ' && lead > least) { least = lead; at = k * columns + c; }
+            }
+        if (at >= 0) {
+            float top = scores[at];
+            for (int k = 0; k <= blank; k++) top = scores[k * columns + at % columns] > top ? scores[k * columns + at % columns] : top;
+            scores[at] = top + 0.01f;
+        }
+    }
+}
+
 char* lineReaderRead(BaseModel *model, const uint8_t *line, int width, Arena *scratch, float **confidences) {
     int columns = 0;
     arenaReset(scratch);
@@ -61,6 +90,7 @@ char* lineReaderRead(BaseModel *model, const uint8_t *line, int width, Arena *sc
     }
     const char *space = strchr(model->charMap, ' ');
     for (int c = 0; space && c < columns; c++) scores->data[(space - model->charMap) * columns + c] += SPACE_ADVANTAGE;
+    nameLoneShapes(scores->data, model, line, width, columns);
     int length = ctcRead(scores->data, model->outputSize, columns, classes, sure);
     for (int i = 0; i < length; i++) text[i] = model->charMap[classes[i]];
     text[length] = '\0';
