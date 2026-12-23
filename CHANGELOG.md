@@ -9,6 +9,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- Phrases use each letter's height and position in its line to tell upper from lower case (`lineLayoutRescore`).
 - Layer engine: Dense, Conv2D, MaxPool, ReLU and Dropout behind one `Layer` interface, and `Sequential`, which turns a list of layers into a model.
 - AdamW and SGD with momentum (`--optimizer adamw|sgd`).
 - `modelOpen()`: model files store their architecture, character map and preprocessing version.
@@ -46,6 +47,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `trainModel` progress output now includes total passes (`Pass 500/3000`).
 
 ### Fixed
+- `eval` without `--data` looked for the static model, which has no phrases to read. It now uses the PNG model.
 - `--seed` gives the same model on any number of threads.
 - **Critical:** Training used ink = 0 while phrase segmentation produced ink = 1, so `recognize` read negatives of what the model had learned. **PNG models must be retrained.**
 - `--static` with a `--grid` other than the built-in size read past the end of the data; it is now rejected.

@@ -3,6 +3,7 @@
 
 #include "ImageLoader.h"
 #include "ImagePreprocess.h"
+#include "Glyph.h"
 
 // Token types for character sequence
 #define SEG_TOKEN_CHAR    0
@@ -12,6 +13,7 @@
 // Represents a sequence of segmented characters from a phrase image
 typedef struct {
     float **chars;          // Array of character data (each is targetSize x targetSize floats)
+    GlyphBox *boxes;        // Where each character was in the image (unset for spaces and newlines)
     unsigned char *types;   // Token type for each entry (SEG_TOKEN_CHAR, SPACE, NEWLINE)
     int count;              // Number of characters found
     int capacity;           // Allocated capacity for chars array
@@ -59,6 +61,6 @@ int charSequenceIsNewline(CharSequence *seq, int idx);
 
 // Adds a character to the sequence
 // Returns 0 on success, -1 on failure
-int charSequenceAddChar(CharSequence *seq, float *charData, int charSize);
+int charSequenceAddChar(CharSequence *seq, float *charData, int charSize, GlyphBox box);
 
 #endif // SEGMENTER_H

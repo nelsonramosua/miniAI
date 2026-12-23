@@ -89,16 +89,16 @@ static int ensureCapacity(CharSequence *seq) {
     if (seq->count < seq->capacity) return 0;
     int newCapacity = seq->capacity * 2;
 
+    // Keep each array as soon as it moves, so freeCharSequence() stays valid if a later one fails
     float **newChars = (float**)realloc(seq->chars, (size_t)newCapacity * sizeof(float*));
-    unsigned char *newTypes = (unsigned char*)realloc(seq->types, (size_t)newCapacity * sizeof(unsigned char));
-    if (!newChars || !newTypes) {
-        free(newChars);
-        free(newTypes);
-        return -1;
-    }
-
+    if (!newChars) return -1;
     seq->chars = newChars;
+    unsigned char *newTypes = (unsigned char*)realloc(seq->types, (size_t)newCapacity * sizeof(unsigned char));
+    if (!newTypes) return -1;
     seq->types = newTypes;
+    GlyphBox *newBoxes = (GlyphBox*)realloc(seq->boxes, (size_t)newCapacity * sizeof(GlyphBox));
+    if (!newBoxes) return -1;
+    seq->boxes = newBoxes;
     seq->capacity = newCapacity;
     return 0;
 }
@@ -129,12 +129,13 @@ int charSequenceIsNewline(CharSequence *seq, int idx) {
     return seq->types[idx] == SEG_TOKEN_NEWLINE;
 }
 
-int charSequenceAddChar(CharSequence *seq, float *charData, int charSize) {
+int charSequenceAddChar(CharSequence *seq, float *charData, int charSize, GlyphBox box) {
     if (!charData) return -1;
     if (ensureCapacity(seq) != 0) return -1;
 
     seq->chars[seq->count] = charData;
     seq->types[seq->count] = SEG_TOKEN_CHAR;
+    seq->boxes[seq->count] = box;
     seq->count++;
     seq->charSize = charSize;
     return 0;
@@ -150,6 +151,7 @@ void freeCharSequence(CharSequence *seq) {
         free(seq->chars);
     }
     free(seq->types);
+    free(seq->boxes);
     free(seq);
 }
 
@@ -760,9 +762,11 @@ CharSequence* segmentPhrase(RawImage *img, SegmenterConfig cfg) {
 
     seq->chars = (float**)malloc((size_t)INITIAL_CAPACITY * sizeof(float*));
     seq->types = (unsigned char*)malloc((size_t)INITIAL_CAPACITY * sizeof(unsigned char));
-    if (!seq->chars || !seq->types) {
+    seq->boxes = (GlyphBox*)malloc((size_t)INITIAL_CAPACITY * sizeof(GlyphBox));
+    if (!seq->chars || !seq->types || !seq->boxes) {
         free(seq->chars);
         free(seq->types);
+        free(seq->boxes);
         free(seq);
         for (int i = 0; i < lineCount; i++) free(lines[i].indices);
         free(lines);
@@ -792,7 +796,7 @@ CharSequence* segmentPhrase(RawImage *img, SegmenterConfig cfg) {
 
             GlyphBox box = { comps[idx].x0, comps[idx].y0, comps[idx].x1, comps[idx].y1 };
             float *charData = glyphNormalize(gray, img->width, box, threshold, cfg.targetSize);
-            if (charData) charSequenceAddChar(seq, charData, cfg.targetSize * cfg.targetSize);
+            if (charData && charSequenceAddChar(seq, charData, cfg.targetSize * cfg.targetSize, box) != 0) free(charData);
         }
 
         if (li < lineCount - 1) charSequenceAddNewline(seq);

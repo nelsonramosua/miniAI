@@ -1,4 +1,5 @@
 #include "../../headers/dataset/Metrics.h"
+#include "../../headers/image/LineLayout.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -110,26 +111,53 @@ int editDistance(const char *a, const char *b, int ignoreCase) {
 
 char* recognizeSequence(BaseModel *model, CharSequence *seq, const char *charMap,
                         Arena *scratch, float *confidences) {
+    int classes = model->outputSize;
     char *text = malloc((size_t)seq->count + 1);
-    if (!text) return NULL;
+    float *probs = malloc((size_t)seq->count * (size_t)classes * sizeof(float));
+    GlyphBox *boxes = malloc((size_t)seq->count * sizeof(GlyphBox));
+    int *positions = malloc((size_t)seq->count * sizeof(int));
+    if (!text || !probs || !boxes || !positions) goto fail;
 
-    for (int i = 0; i < seq->count; i++) {
-        float conf = 0.0f;
-        if (charSequenceIsSpace(seq, i)) {
+    int n = 0;   // glyphs of the current line
+    for (int i = 0; i <= seq->count; i++) {
+        if (i == seq->count || charSequenceIsNewline(seq, i)) {
+            lineLayoutRescore(probs, boxes, n, charMap);
+            for (int k = 0; k < n; k++) {
+                const float *row = probs + k * classes;
+                int guess = 0;
+                for (int c = 1; c < classes; c++) if (row[c] > row[guess]) guess = c;
+                text[positions[k]] = charMap[guess];
+                if (confidences) confidences[positions[k]] = row[guess];
+            }
+            n = 0;
+            text[i] = i == seq->count ? '\0' : '\n';
+        } else if (charSequenceIsSpace(seq, i)) {
             text[i] = ' ';
-        } else if (charSequenceIsNewline(seq, i)) {
-            text[i] = '\n';
         } else {
             arenaReset(scratch);
             Tensor *input = tensorAlloc(scratch, model->inputSize, 1);
-            if (!input) { free(text); return NULL; }
+            Tensor *output = tensorAlloc(scratch, classes, 1);
+            if (!input || !output) goto fail;
             memcpy(input->data, seq->chars[i], (size_t)model->inputSize * sizeof(float));
-            int guess = modelPredict(model, input, scratch, &conf);
-            if (guess < 0) { free(text); return NULL; }
-            text[i] = charMap[guess];
+            Tensor *scores = modelForward(model, input, scratch);
+            if (!scores) goto fail;
+            tensorSoftmax(output, scores);
+            memcpy(probs + n * classes, output->data, (size_t)classes * sizeof(float));
+            boxes[n] = seq->boxes[i];
+            positions[n++] = i;
         }
-        if (confidences) confidences[i] = conf;
+        if (confidences && i < seq->count && seq->types[i] != SEG_TOKEN_CHAR) confidences[i] = 0.0f;
     }
-    text[seq->count] = '\0';
+
+    free(probs);
+    free(boxes);
+    free(positions);
     return text;
+
+fail:
+    free(text);
+    free(probs);
+    free(boxes);
+    free(positions);
+    return NULL;
 }

@@ -4,6 +4,7 @@
 #include "../../headers/core/Grad.h"
 #include "../../headers/core/ModelInterface.h"
 #include "../../headers/core/models/Sequential.h"
+#include "../../headers/image/LineLayout.h"
 #include "../../headers/image/ImagePreprocess.h"
 #include "../../headers/image/Segmenter.h"
 #include "../../headers/image/Glyph.h"
@@ -1140,6 +1141,60 @@ int testModelFile(void) {
 }
 
 // ============================================================
+//  14. Line layout
+// ============================================================
+
+// Rescores `text` as if the network gave its case only `share` of the probability, for letters whose
+// height tells the case. b/B, l/L and the like are equally tall: there the network is right.
+// Capitals are 20 px tall, on a baseline at y = 40.
+static void rescoreText(const char *text, float share, char *out) {
+    static const char map[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    int n = (int)strlen(text), classes = (int)strlen(map);
+    float probs[16 * 52] = {0};
+    GlyphBox boxes[16];
+    for (int i = 0; i < n; i++) {
+        char c = text[i];
+        int lower = c >= 'a', index = (int)(strchr(map, c) - map);
+        int isShort = strchr("acegmnopqrsuvwxyz", c) != NULL, descends = strchr("gjpqy", c) != NULL;
+        float p = strchr("acegmnopqrsuvwxyz", lower ? c : c + 32) ? share : 0.9f;
+        probs[i * classes + index] = p;
+        probs[i * classes + index + (lower ? -26 : 26)] = 1.0f - p;
+        boxes[i] = (GlyphBox){ i * 20, isShort ? 25 : 20, i * 20 + 12, descends ? 45 : 39 };
+    }
+    lineLayoutRescore(probs, boxes, n, map);
+    for (int i = 0; i < n; i++) {
+        int best = 0;
+        for (int c = 1; c < classes; c++) if (probs[i * classes + c] > probs[i * classes + best]) best = c;
+        out[i] = map[best];
+    }
+    out[n] = '\0';
+}
+
+int testLineLayout(void) {
+    suiteBegin("Line layout");
+    char out[17];
+    // The network leans towards the wrong case for every letter; heights have to correct it
+    rescoreText("Lisbow", 0.3f, out);
+    EXPECT(strcmp(out, "Lisbow") == 0, "mixed line: heights correct o, s and w");
+    rescoreText("windowsXp", 0.3f, out);
+    EXPECT(strcmp(out, "windowsXp") == 0, "a capital inside a word is kept");
+    rescoreText("PORTO", 0.6f, out);
+    EXPECT(strcmp(out, "PORTO") == 0, "all-capital line stays capital");
+    rescoreText("sox", 0.6f, out);
+    EXPECT(strcmp(out, "sox") == 0, "line of equal heights follows the network");
+
+    float digits[10] = { 0.6f, 0.4f };
+    GlyphBox box = { 0, 0, 10, 10 };
+    lineLayoutRescore(digits, &box, 1, "0123456789");
+    EXPECT(feq(digits[0], 0.6f) && feq(digits[1], 0.4f), "digit models are left alone");
+
+    float row[4] = { 0.7f, 0.1f, 0.1f, 0.1f };
+    lineLayoutRescore(row, &box, 1, "oO0x");
+    EXPECT(feq(row[0] + row[1] + row[2] + row[3], 1.0f), "probabilities still sum to 1");
+    return g_failed;
+}
+
+// ============================================================
 //  Entry point
 // ============================================================
 
@@ -1162,6 +1217,7 @@ int runAllTests(void) {
     testLayers();
     testOptimizers();
     testModelFile();
+    testLineLayout();
 
     printf("\n========================================\n");
     printf("  Results: %d passed, %d failed\n", g_passed, g_failed);

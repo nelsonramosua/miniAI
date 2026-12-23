@@ -157,6 +157,7 @@ miniAI/
 │   │   └── TestUtils.c        # Testing utilities
 │   ├── image/                 # Image processing implementations
 │   │   ├── Glyph.c            # Glyph normalization shared by training and recognition
+│   │   ├── LineLayout.c       # Upper/lower case from letter heights
 │   │   ├── ImageLoader.c      # PNG loader
 │   │   ├── ImagePreprocess.c  # Preprocessing
 │   │   └── Segmenter.c        # Character segmentation
@@ -1058,7 +1059,12 @@ CharSequence *seq = segmentPhrase(image, cfg);
 5. Split overly wide components using ink-valley detection.
 6. Sort components left-to-right within each line.
 7. Detect word spaces from inter-character gaps.
-8. Extract and normalize each character to a uniform grid.
+8. Extract and normalize each character to a uniform grid, and keep its box.
+
+**Upper and lower case:** normalization gives every glyph the same size, so the network cannot tell `w` from `W`.
+After prediction, `lineLayoutRescore()` finds the baseline and letter heights that explain the whole line best, and
+reweights the probabilities by how well each character fits. A line where all letters are equally tall, such as `sox`,
+stays ambiguous and follows the network.
 
 #### Phrase Recognition Dataflow
 
