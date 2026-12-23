@@ -582,7 +582,7 @@ rest is mostly punctuation read as letters and bits of photographs. Text on phot
 throughout.
 
 **In the browser:** the [demo page](https://nelsonramosua.github.io/miniAI/demo/) reads images without sending them anywhere,
-and compares this reader with the ones before it. `make web` compiles miniAI to WebAssembly (needs Emscripten); then serve
+and compares the three kinds of network, feed-forward, CNN and line reader, on the same image. `make web` compiles miniAI to WebAssembly (needs Emscripten); then serve
 `.github/workflows/website/demo` with any web server.
 
 **For other programs:** `--json` prints only JSON, with places in pixels:

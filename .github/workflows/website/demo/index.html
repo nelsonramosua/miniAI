@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>miniAI text reader</title>
-<meta name="claude:search" content="A page that reads the text in an image (OCR) with miniAI, a small neural network written in C that runs in the browser. Drop, paste or choose an image, pick one of three models, and compare what each one reads. Lines found are marked in yellow on the image, with the text beside it.">
+<meta name="claude:search" content="A page that reads the text in an image (OCR) with miniAI, a small neural network written in C that runs in the browser. Drop, paste or choose an image, pick one of three kinds of network (feed-forward, CNN, CTC line reader), and compare what each one reads. Lines found are marked in yellow on the image, with the text beside it.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&display=swap">
 <link rel="stylesheet" href="demo.css">
@@ -17,7 +17,7 @@
 <main>
   <section class="intro">
     <h1>Read the text in an image</h1>
-    <p>miniAI is a small neural network written from scratch in C. It runs inside this page, so your image never leaves your device.</p>
+    <p>miniAI is a set of small neural networks written from scratch in C. Compare three kinds on the same image. They run inside this page, so your image never leaves your device.</p>
   </section>
 
   <div class="tools">
@@ -28,8 +28,9 @@
     <label class="check"><input id="photo" type="checkbox"> It is a photo of paper</label>
   </div>
 
-  <fieldset id="models"><legend>Model</legend></fieldset>
+  <fieldset id="models"><legend>Kind of network</legend></fieldset>
   <p id="basis"></p>
+  <p class="fair">The kind of network is not the only difference: the line reader also learned from far more examples (480,000 drawn lines, against 9,300 letters), and only it knows punctuation and accents.</p>
 
   <div class="desk">
     <figure>

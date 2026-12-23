@@ -1,9 +1,9 @@
 // The page around miniAI: takes an image, has every model read it, and shows what each one found
 {
   const $ = id => document.getElementById(id);
-  const EXAMPLES = [['shop', 'Web shop'], ['noticias', 'Portuguese news'], ['phrase', 'Simple phrase']];
+  const EXAMPLES = [['phrase', 'Simple phrase'], ['touching', 'Touching letters'], ['shop', 'Web page'], ['noticias', 'Portuguese news']];
   const MAX_PIXELS = 12e6, TIME_LIMIT = 60000;
-  let models = [], truths = {}, chosen = 'marks', image = null, answers = {}, round = 0, worker = null, count = 0;
+  let models = [], truths = {}, chosen = 'ctc', image = null, answers = {}, round = 0, worker = null, count = 0;
   const files = {};
 
   const el = (tag, text, name) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (name) e.className = name; return e; };
@@ -137,16 +137,16 @@
       const [info, texts] = await Promise.all(['models.json', 'examples/texts.json'].map(f => fetch(f).then(r => r.json())));
       models = info.models;
       truths = texts;
-      $('basis').textContent = models.some(m => m.found) ? `${info.test}.` : '';
+      $('basis').textContent = models.some(m => m.right != null) ? `${info.test}.` : '';
       for (const m of models) {
         const card = el('label', null, 'model'), input = el('input'), meter = el('span', null, 'meter'), bar = el('i'), score = el('span', null, 'score'), here = el('span', null, 'here');
         Object.assign(input, { type: 'radio', name: 'model', id: 'model-' + m.id, value: m.id, checked: m.id === chosen });
         input.onchange = () => { chosen = m.id; show(); };
-        bar.style.width = m.found + '%';
+        bar.style.width = (m.right ?? 0) + '%';
         meter.append(bar);
-        score.append(el('b', m.found + '%'), ' of words on web pages');
+        score.append(el('b', m.right + '%'), ' of characters right');
         here.id = 'here-' + m.id;
-        card.append(input, el('strong', m.name), el('small', m.note), ...(m.found ? [meter, score] : []), here);
+        card.append(input, el('strong', m.name), el('small', m.size), el('p', m.note), ...(m.right != null ? [meter, score] : []), here);
         $('models').append(card);
       }
       for (const [id, name] of EXAMPLES) {

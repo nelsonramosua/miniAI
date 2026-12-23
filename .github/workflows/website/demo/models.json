@@ -1,8 +1,8 @@
 {
-  "test": "Words found on 24 web pages from sites never used in training or tuning",
+  "test": "Characters read correctly in lines of text cut out of web pages, on sites never used in training or tuning. All three get the same lines, so finding the text on a page does not count.",
   "models": [
-    { "id": "marks", "name": "Lines and punctuation", "note": "Newest. Whole lines, with punctuation and Portuguese accents.", "found": 0, "right": 0 },
-    { "id": "lines", "name": "Lines", "note": "Whole lines, but only English letters and digits.", "found": 0, "right": 0 },
-    { "id": "letters", "name": "Letter by letter", "note": "The first one. Cuts text into single letters, then names each.", "found": 0, "right": 0 }
+    { "id": "ctc", "name": "Line reader (CTC)", "size": "692,000 weights", "note": "Convolutions slide along a whole line. CTC turns what they see into text, so nothing has to be cut.", "right": null },
+    { "id": "cnn", "name": "CNN", "size": "50,000 weights", "note": "The text is cut into letters. Small filters look for strokes in each one, wherever they are.", "right": null },
+    { "id": "ff", "name": "Feed-forward", "size": "163,000 weights", "note": "The text is cut into letters. Each one is 256 separate numbers, with no idea of which pixels are neighbours.", "right": null }
   ]
 }
