@@ -46,9 +46,21 @@ docker run --rm nelsonramosua/miniai help
 
 ---
 
+## Read a Screenshot
+
+The browser demo's model is in the repository, so there is nothing to train:
+
+```bash
+./miniAI recognize --model .github/workflows/website/demo/models/ctc.bin --image screenshot.png
+```
+
+It reads English and Portuguese, on screenshots and on photographs of pages. Or [try it in your browser](demo/).
+
+---
+
 ## Your First Model
 
-### Train on digits (fast, ~5 seconds)
+### Train on digits (about a second)
 
 ```bash
 ./miniAI train --dataset digits --static
@@ -78,11 +90,13 @@ docker run --rm nelsonramosua/miniai help
 # Find best hyperparameters
 ./miniAI benchmark --dataset digits --static --reps 3
 
-# Test again with optimized config
-./miniAI test --dataset digits --static
+# Train again with the settings it found
+./miniAI train --dataset digits --static
 ```
 
 ### PNG workflow (realistic images)
+
+The images are not in git: create them once with `make fonts` and `make dataset` (Python 3 with Pillow).
 
 ```bash
 # Train
@@ -92,7 +106,7 @@ docker run --rm nelsonramosua/miniai help
 ./miniAI test --dataset digits --data
 
 # Test on a single image
-./miniAI test --image my_digit.png
+./miniAI test --dataset digits --image my_digit.png
 
 # Benchmark
 ./miniAI benchmark --dataset digits --data --reps 3
@@ -104,8 +118,22 @@ docker run --rm nelsonramosua/miniai help
 # Train alphanumeric PNG model
 ./miniAI train --dataset alpha --data
 
+# Accuracy on fonts it never saw, and errors on phrases
+./miniAI eval --data
+
 # Recognize a phrase in an image
 ./miniAI recognize --image IO/images/testPhrases/hello_world_train.png
+```
+
+### Train your own line reader
+
+About two hours on 16 cores.
+
+```bash
+make fonts          # about 400 free fonts
+make lines          # 480,000 labelled lines (4 GB)
+make train-lines    # saves IO/models/line_reader.bin
+make words          # optional: list of known words, to settle doubtful ones
 ```
 
 ---

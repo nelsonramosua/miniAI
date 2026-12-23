@@ -18,7 +18,7 @@ RUN make clean && \
 FROM ubuntu:26.04
 
 LABEL org.opencontainers.image.title="miniAI"
-LABEL org.opencontainers.image.description="Feed-forward neural network in pure C without ML libraries."
+LABEL org.opencontainers.image.description="Reads text in images with neural networks in pure C, without ML libraries."
 LABEL org.opencontainers.image.authors="Nelson Ramos"
 LABEL org.opencontainers.image.source="https://github.com/nelsonramosua/miniAI"
 

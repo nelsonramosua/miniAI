@@ -6,56 +6,58 @@ permalink: /diagrams.html
 
 # Architecture Diagrams
 
+The images in the README are drawn from this page. After changing a diagram here, run `make diagrams`.
+
 ---
 
 ## 1. System Architecture
 
-High-level components and their responsibilities.
+The parts of miniAI and what each one does. An arrow means "uses".
 
+<!-- image: sysArchitecture -->
 ```mermaid
-graph TB
-    subgraph CLI["CLI Layer"]
-        AP["ArgParse.c<br/>parse argv → CommandArgs"]
-        CD["Commands.c<br/>dispatch by CMD_*"]
-        TR["Train.c"]
-        TE["Test.c"]
-        BM["Benchmark.c"]
-        RC["Recognize.c"]
+flowchart TB
+    subgraph CLI["Command line (src/cli)"]
+        AP["ArgParse.c, Commands.c<br/>options, choice of command"]
+        CM["commands/<br/>train - test - eval - benchmark - recognize"]
+    end
+    WEB["src/web/WebApi.c<br/>the same code in the browser"]
+
+    subgraph DATA["Datasets (src/dataset)"]
+        DS["Dataset.c<br/>built-in or PNG letters, split by font"]
+        LD["LineDataset.c<br/>lines of text, training of the line reader"]
+        TU["TestUtils.c, Metrics.c<br/>training of letters, benchmark, accuracy, CER"]
     end
 
-    subgraph CORE["Core Layer"]
-        MI["ModelInterface.c<br/>polymorphic dispatch"]
-        FF["FeedForward.c<br/>forward - backprop - save/load"]
-        CNN["CNN.c<br/>conv - pool - fc layers"]
-        GR["Grad.c<br/>ReLU derivative"]
-        TE2["Tensor.c<br/>dot - add - ReLU - softmax - Xavier"]
-        AR["Arena.c<br/>slab allocator"]
+    subgraph CORE["Networks (src/core)"]
+        LR["models/LineReader.c<br/>reads whole lines, pages and photographs"]
+        WO["Ctc.c, Words.c<br/>columns to text, known words"]
+        SE["models/Sequential.c<br/>any list of layers: train, predict, save, open"]
+        FC["models/FeedForward.c, CNN.c<br/>lists of layers for single letters"]
+        LA["layers/<br/>dense - convolution - pooling - ReLU - dropout - residual"]
+        OP["Optim.c<br/>AdamW, SGD with momentum"]
+        TA["Tensor.c, Arena.c<br/>matrices and memory"]
     end
 
-    subgraph DATA["Dataset Layer"]
-        DS["Dataset.c<br/>MEMORY or PNG"]
-        TU["TestUtils.c<br/>trainModel - testPerfect - robustness - confusion"]
-        MD["MemoryDatasets.c<br/>hardcoded float arrays"]
+    subgraph IMAGE["Images (src/image)"]
+        ST["ScreenText.c, LineImage.c<br/>text on screens, columns, lines"]
+        PG["Page.c<br/>photographs of paper"]
+        SG["Segmenter.c, Glyph.c<br/>cut a phrase into letters"]
+        CX["LineLayout.c, WordContext.c<br/>upper and lower case, lookalikes"]
+        IP["ImageLoader.c, ImagePreprocess.c<br/>PNG, grey levels, threshold"]
     end
 
-    subgraph IMAGE["Image Layer"]
-        IL["ImageLoader.c<br/>stb_image PNG -> RawImage"]
-        IP["ImagePreprocess.c<br/>grayscale - Otsu - resize - normalize"]
-        SG["Segmenter.c<br/>vertical projection - <br> char bounds - space detection"]
-    end
-
-    AP --> CD
-    CD --> TR & TE & BM & RC
-    TR & TE & BM --> DS & TU
-    RC --> DS
-    TR & TE & BM & RC --> MI
-    TU --> MI
-    MI --> FF & CNN
-    FF & CNN --> GR & TE2 & AR
-    DS --> MD
-    DS --> IP & IL
-    RC --> SG
-    SG --> IP & IL
+    AP --> CM
+    CM --> DS & LD & TU & LR
+    WEB --> LR & SG
+    LD --> LR
+    TU --> SE & CX
+    LR --> SE & WO & ST & PG
+    FC --> SE
+    SE --> LA & OP
+    LA & OP --> TA
+    DS --> SG & IP
+    ST & PG & SG --> IP
 
     style CLI fill:#dbeafe,stroke:#3b82f6
     style CORE fill:#dcfce7,stroke:#22c55e
@@ -67,405 +69,304 @@ graph TB
 
 ## 2. Module Dependencies
 
-Actual `#include` relationships between `.c` files and headers.
+Which headers include which. Each `.c` file includes its own header; `AIHeader.h` holds the constants.
 
+<!-- image: moduleDependencies -->
 ```mermaid
 flowchart LR
-
-%% =====================
-%% IMAGE PIPELINE (Lowest Level)
-%% =====================
-subgraph IMAGE["Image Processing Pipeline"]
-    direction TB
-    hIL["ImageLoader.h"]
-    hIP["ImagePreprocess.h"]
-    hSG["Segmenter.h"]
-
-    Loader["ImageLoader.c"]
-    Preprocess["ImagePreprocess.c"]
-    Segmenter["Segmenter.c"]
-end
-
-%% =====================
-%% DATASET / TEST
-%% =====================
-subgraph DATASET["Dataset & Testing"]
-    direction TB
-    hDS["Dataset.h"]
-    hTU["TestUtils.h"]
-
-    Dataset["Dataset.c"]
-    TestUtils["TestUtils.c"]
-end
-
-%% =====================
-%% CORE ML ENGINE
-%% =====================
-subgraph CORE["Core ML Engine"]
-    direction TB
-    hAR["Arena.h"]
-    hTE["Tensor.h"]
-    hMI["ModelInterface.h"]
-    hGR["Grad.h"]
-
-    Arena["Arena.c"]
-    Tensor["Tensor.c"]
-    ModelInterface["ModelInterface.c"]
-    FeedForward["FeedForward.c"]
-    CNN["CNN.c"]
-    Grad["Grad.c"]
-end
-
-%% =====================
-%% CLI LAYER
-%% =====================
-subgraph CLI["CLI Layer"]
-    direction TB
-    hAP["ArgParse.h"]
-    hCD["Commands.h"]
-
-    subgraph COMMANDS["cli/commands"]
-        direction TB
-        cTRAIN["Train.c"]
-        cTEST["Test.c"]
-        cBENCH["Bench.c"]
-        cREC["Rec.c"]
+    subgraph CLI["cli"]
+        CMD["Commands.h"] --> ARG["ArgParse.h"]
+        COM["Common.h"] --> ARG
     end
-end
 
-%% =====================
-%% ENTRY POINT (Top Level)
-%% =====================
-subgraph ENTRY["Entry Point"]
-    main["miniAI.c"]
-end
+    subgraph DATASET["dataset"]
+        TU["TestUtils.h"] --> DS["Dataset.h"]
+        ME["Metrics.h"] --> DS
+        LD["LineDataset.h"]
+    end
 
-%% =====================
-%% GLOBAL CONFIG
-%% =====================
-hAI["AIHeader.h<br/>(TrainingConfig / Constants)"]
+    subgraph CORE["core"]
+        LR["LineReader.h"] --> SQ["Sequential.h"]
+        SQ --> MI["ModelInterface.h"]
+        SQ --> OP["Optim.h"]
+        WO["Words.h"] --> MI
+        OP --> LY["Layer.h"]
+        LS["Layers.h"] --> LY
+        LY --> TE["Tensor.h"]
+        MI --> TE
+        GR["Grad.h"] --> TE
+        TE --> AR["Arena.h"]
+        CT["Ctc.h"] --> AR
+    end
 
-%% =====================
-%% VERTICAL ORDER CONTROL (Invisible)
-%% =====================
-IMAGE -.-> DATASET
-DATASET -.-> CORE
-CORE -.-> CLI
-CLI -.-> ENTRY
+    subgraph IMAGE["image"]
+        SG["Segmenter.h"] --> IP["ImagePreprocess.h"]
+        IP --> IL["ImageLoader.h"]
+        PG["Page.h"] --> IL
+        LI["LineImage.h"] --> IL
+        PG --> GL["Glyph.h"]
+        LI --> GL
+        SG --> GL
+        ST["ScreenText.h"] --> GL
+        LL["LineLayout.h"] --> GL
+        WC["WordContext.h"]
+    end
 
-linkStyle 0 stroke-width:0px
-linkStyle 1 stroke-width:0px
-linkStyle 2 stroke-width:0px
-linkStyle 3 stroke-width:0px
+    ARG --> DS
+    ARG --> MI
+    COM --> DS
+    TU --> MI
+    ME --> MI
+    LD --> LR
+    DS --> SG
+    LR --> GL
+    LR --> IL
 
-%% =====================
-%% ENTRY DEPENDENCIES
-%% =====================
-main --> hAP
-main --> hCD
-main --> hAI
-main --> cTRAIN
-
-%% =====================
-%% CLI DEPENDENCIES
-%% =====================
-COMMANDS --> hCD
-COMMANDS --> hDS
-COMMANDS --> hAI
-
-cTRAIN --> hTU
-cTRAIN --> hMI
-
-cTEST --> hTU
-cTEST --> hMI
-
-cBENCH --> hTU
-cBENCH --> hMI
-
-cREC --> hMI
-
-%% =====================
-%% CORE IMPLEMENTATION
-%% =====================
-ModelInterface --> hMI
-ModelInterface --> hAI
-FeedForward --> hMI
-FeedForward --> hGR
-FeedForward --> hAI
-CNN --> hMI
-CNN --> hGR
-CNN --> hAI
-
-Grad --> hGR
-Tensor --> hTE
-Arena --> hAR
-
-%% =====================
-%% DATASET IMPLEMENTATION
-%% =====================
-Dataset --> hDS
-Dataset --> hIL
-Dataset --> hIP
-
-TestUtils --> hTU
-TestUtils --> hMI
-TestUtils --> hAI
-
-%% =====================
-%% IMAGE IMPLEMENTATION
-%% =====================
-Segmenter --> hSG
-Segmenter --> hIP
-
-Loader --> hIL
-Preprocess --> hIP
-
-%% =====================
-%% HEADER RELATIONSHIPS
-%% =====================
-hMI --> hTE
-hMI --> hAR
-
-hTU --> hMI
-hTU --> hDS
-
-hDS --> hIL
-hDS --> hIP
-
-hSG --> hIP
-
-%% =====================
-%% STYLING
-%% =====================
-style hAI fill:#fef3c7,stroke:#f59e0b
+    style CLI fill:#dbeafe,stroke:#3b82f6
+    style CORE fill:#dcfce7,stroke:#22c55e
+    style DATASET fill:#fef9c3,stroke:#eab308
+    style IMAGE fill:#fce7f3,stroke:#ec4899
 ```
 
 ---
 
 ## 3. Training Data Flow
 
-Exact sequence executed by `cmdTrain()` → `trainModel()`.
+What `./miniAI train` does for single letters: `cmdTrain()`, then `trainModel()`.
 
+<!-- image: trainingDataFlow -->
 ```mermaid
 flowchart TB
-    A(["`./miniAI train --dataset digits --data`"]) --> B["parseArgs()<br/>→ CommandArgs"]
-    B --> C{"useStatic?"}
+    A(["miniAI train --data"]) --> C{"--static?"}
+    C -- yes --> D["datasetCreateMemory()<br/>digits 5x5, alpha 8x8"]
+    C -- no --> E["datasetCreatePNG()<br/>digits 8x8, alpha 16x16"]
+    E --> S["datasetSplit()<br/>fonts for training, validation and test"]
+    D & S --> F["benchmark's best settings, if saved<br/>IO/configs/best_config_*.txt"]
+    F --> G["createModel(), or modelOpen()<br/>with --load or --resume"]
+    G --> I
 
-    C -- yes --> D["datasetCreateMemory()<br/>float* from MemoryDatasets.c<br/>digits: 5×5, alpha: 8×8"]
-    C -- no  --> E["datasetCreatePNG()<br/>load PNGs at startup<br/>digits: 8×8, alpha: 16×16"]
-
-    D & E --> F["loadBestConfig()<br/>IO/configs/best_config_*.txt<br/>→ g_trainConfig.hiddenSize/LR"]
-
-    F --> G["createFeedForwardModel(perm)<br/>Xavier init weights<br/>bias = 0"]
-
-    G --> H["trainModel() — 3000 passes"]
-
-    subgraph loop["Each pass (epoch)"]
-        H --> I["shuffle(indices)"]
-        I --> J["for each sample"]
-        J --> K["arenaReset(scratch)"]
-        K --> L["modelAccumulateGradients()<br/>forward + backward<br/>clip gradients, accumulate"]
-        L --> M{"batch full?<br/>or last sample?"}
-        M -- yes --> N["modelUpdateWeights()<br/>avg grad ÷ batchSize<br/>+ L2 regularization<br/>reset accumulators"]
-        N --> J
-        M -- no --> J
-        J --> O{"pass % 500 == 0?"}
-        O -- yes --> P["lr *= 0.7<br/>log loss"]
-        P --> H
+    subgraph loop["Repeat"]
+        I["shuffle the samples"] --> L["for each batch of 32:<br/>modelAccumulateBatch(), forward and backward<br/>modelUpdateWeights(), AdamW or SGD"]
+        L --> P["learning rate x 0.5 every 12 passes<br/>(built-in letters: every 300)"]
+        P --> K["every 5 passes: measure the validation fonts,<br/>save the model if it is the best so far"]
+        K --> V["again, until 15 passes bring nothing better<br/>or 1500 are done"]
     end
 
-    H --> Q["modelSaveBase()<br/>IO/models/*.bin"]
-    Q --> R["testPerfect() · testRobustness()<br/>visualDemo() · confusionMatrix()"]
-    R --> S["arenaFree(perm, scratch)"]
+    V --> Q["go back to the best saved weights"]
+    Q --> R["accuracy, confusions, noise test, demo"]
 
     style loop fill:#f0fdf4,stroke:#22c55e
 ```
+
+Built-in letters have no validation fonts: they train for all passes and are saved at the end. The line reader has its
+own loop, `trainLineReader()`: 64 lines per step, CTC loss, AdamW with a warm-up and a cosine learning rate, and a check
+of the validation lines every 1000 steps.
 
 ---
 
 ## 4. Inference Data Flow
 
-Sequence for `cmdTest()` with a single image (`--image`).
+What `./miniAI test --image` does with a picture of one letter.
 
+<!-- image: inferenceDataFlow -->
 ```mermaid
-flowchart TD
-    A(["`./miniAI test --image char.png`"]) --> B["parseArgs()<br/>useStatic=0, PNG mode"]
-    B --> C["loadBestConfig()<br/>hidden size from config"]
-    C --> D["createFeedForwardModel(perm)<br/>empty shell, correct dims"]
-    D --> E["modelLoadBase()<br/>verify layer dims<br/>read weights + biases"]
+flowchart TB
+    A(["miniAI test --image char.png"]) --> B["modelOpen()<br/>the file lists the layers, the characters<br/>and how images were prepared"]
+    B --> C["imageLoad()"]
 
-    E --> F["imageLoad() via stb_image<br/>→ RawImage width×height×channels"]
-    F --> G["convertToGrayscale()<br/>luminance: 0.299R + 0.587G + 0.114B"]
-    G --> H["calculateOtsuThreshold()<br/>maximize between-class variance"]
-    H --> I["binarize + resize to gridSize×gridSize<br/>normalize → float[0.0, 1.0]"]
-
-    I --> J["modelPredict(model, input, scratch)<br/>records scratch->used"]
-
-    subgraph fwd["modelForward()"]
-        J --> K["for each layer i:"]
-        K --> L["z = W·input + b<br/>tensorDot + tensorAdd"]
-        L --> M{"last layer?"}
-        M -- no  --> N["a = ReLU(z)"]
-        M -- yes --> O["a = z  (raw logits)"]
-        N & O --> K
+    subgraph prep["imagePreprocess()"]
+        D["grey levels<br/>0.299 R + 0.587 G + 0.114 B"] --> E["light text on dark? invert"]
+        E --> F["Otsu threshold<br/>box around the ink"]
+        F --> G["glyphNormalize()<br/>centre, shrink by area average, ink = 1"]
     end
 
-    O --> P["tensorSoftmax(probs, output)<br/>numerical stability: subtract max"]
-    P --> Q["argmax(probs) → predicted class"]
-    Q --> R["scratch->used = startPos<br/>(implicit free of temporaries)"]
-    R --> S[/"charMap[guess] + confidence%"/]
+    C --> D
+    G --> H["modelPredict()<br/>each layer's forward()"]
+    H --> I["softmax<br/>scores to probabilities"]
+    I --> J(["best five characters"])
 
-    style fwd fill:#eff6ff,stroke:#3b82f6
+    style prep fill:#fce7f3,stroke:#ec4899
 ```
 
 ---
 
 ## 5. Phrase Recognition Flow
 
-How `cmdRecognize()` processes a full phrase image.
+What `./miniAI recognize` does with a model for single letters. It cuts the text into letters first; the line reader
+below does not.
 
+<!-- image: phraseRecognitionFlow -->
 ```mermaid
-flowchart TD
-    A(["`./miniAI recognize --image phrase.png`"]) --> B["datasetCreatePhrase()<br/>calls segmentPhrase()"]
+flowchart TB
+    A(["miniAI recognize --image phrase.png"]) --> C
 
-    subgraph seg["Segmenter.c — segmentPhrase()"]
-        B --> C["imageLoad() → RawImage"]
-        C --> D["convertToGrayscale()"]
-        D --> E["shouldInvertColors()<br/>sample border pixels<br/>avgBorder > 128 → invert"]
-        E --> F["calculateOtsuThreshold()"]
-        F --> G["binarize → uint8_t binary[]"]
-        G --> H["computeVerticalProjection()<br/>sum foreground pixels per column"]
-        H --> I["findCharBoundaries()<br/>detect runs of non-zero columns<br/>record gap widths between chars"]
-        I --> J["detectSpaces()<br/>gaps > spaceThreshold → insert ' '"]
-        J --> K["for each character segment:<br/>crop → resize → normalize<br/>→ float[gridSize²]"]
+    subgraph seg["segmentPhrase()"]
+        C["grey levels, dark text on light,<br/>Otsu threshold"] --> D["remove specks and underlines<br/>enlarge small text"]
+        D --> E["findComponents()<br/>connected shapes"]
+        E --> F["join dots and accents to letters<br/>split shapes that are too wide"]
+        F --> G["lines, order from left to right,<br/>spaces from the gaps"]
+        G --> H["glyphNormalize() for each letter"]
     end
 
-    K --> L["Dataset with N character samples<br/>+ space flags"]
-
-    L --> M["loadBestConfig() auto-detect<br/>from model filename"]
-    M --> N["createFeedForwardModel() + modelLoadBase()"]
-
-    N --> O["for each character sample"]
-    O --> P["modelPredict() → class index"]
-    P --> Q["charMap[index] → character"]
-    Q --> R{"space flag?"}
-    R -- yes --> S["append ' '"]
-    R -- no  --> T["append char"]
-    S & T --> O
-
-    O --> U[/"Print assembled phrase<br/>+ per-character confidence"/]
+    H --> I["modelForward() and softmax<br/>for each letter"]
+    I --> J["lineLayoutRescore()<br/>upper or lower case from the letter's height"]
+    J --> K["wordContextRescore()<br/>l, I or 1 and O or 0 from the rest of the word"]
+    K --> L(["text and confidence of each letter"])
 
     style seg fill:#fdf4ff,stroke:#a855f7
 ```
 
 ---
 
-## 6. Memory Architecture
+## 6. Line Reader Flow
 
-How the two arenas are used during training.
+What `./miniAI recognize` and the browser demo do with a line reader: `lineReaderReadAny()`.
 
+<!-- image: lineReaderFlow -->
 ```mermaid
-block-beta
-    columns 3
+flowchart TB
+    A(["screenshot or photograph"]) --> S1
 
-    PERM_TITLE["<b>PERMANENT ARENA</b><br/>16 MB (Train) / 8 MB (Rec)"]:3
-    block:perm:3
-        columns 3
-        P1["Model struct"]
-        P2["Layer[0]:<br/>W, b, gradW, gradB"]
-        P3["Layer[1]:<br/>W, b, gradW, gradB"]
-        P_INFO["<i>Never reset during training lifecycle</i>"]:3
+    subgraph screen["Read as a screen"]
+        S1["flattenBackgrounds()<br/>panels and buttons become plain"] --> S2["findTextPieces(), findTextLines()<br/>pieces of text, columns"]
+        S2 --> S3["read each piece<br/>and light or dark marks on pictures"]
+        S3 --> S4["keep the readings to trust,<br/>put them in reading order"]
     end
 
-    space:3
+    S4 --> Q{"mean confidence<br/>at least 0.993?"}
+    Q -- yes --> Z(["lines: text, place, confidence"])
+    Q -- no --> P1
+    A -- "with --photo" --> P1
 
-    SCRATCH_TITLE["<b>SCRATCH ARENA</b><br/>4 MB (Train) / 2 MB (Rec)"]:3
-    block:scratch:3
-        columns 3
-        S1["Input Tensor<br/>(One Sample)"]
-        S2["Forward Cache:<br/>z, a (L0)"]
-        S3["Forward Cache:<br/>z, a (L1)"]
-        S4["Probs Tensor<br/>(Softmax)"]
-        S5["Delta / Upstream<br/>(Backprop)"]
-        S_INFO["<i>arenaReset() called per sample [O(1)]</i>"]:3
+    subgraph photo["Read as a photo"]
+        P1["even out the light<br/>remove what surrounds the sheet"] --> P2["straighten the page<br/>erase ruled lines"]
+        P2 --> P3["pageFindText()<br/>cut out each line and level it"]
+        P3 --> P4["read each line"]
     end
 
-    space:3
+    P4 --> K["if read both ways, keep the one<br/>that is surer of more text"]
+    K --> Z
 
-    NOTE_TITLE["<b>Memory Implementation Details</b>"]:3
-    N1["<b>arenaAlloc:</b><br/>Pointer bump + memset(0)"]:1
-    N2["<b>arenaReset:</b><br/>arenaReset = used = 0 (O(1))"]:1
-    N3["<b>arenaFree:</b><br/>free(buffer) + free(struct)"]:1
+    subgraph line["Each line"]
+        L1["lineNormalize()<br/>24 rows of ink"] --> L2["lineReaderRead(): the network gives<br/>a score per character for every two columns"]
+        L2 --> L3["ctcRead()<br/>columns to text"]
+        L3 --> L4["fixLookalikes(), wordsRepair()<br/>lookalikes, known words"]
+    end
 
-    style PERM_TITLE fill:#dcfce7,stroke:#16a34a
-    style SCRATCH_TITLE fill:#fee2e2,stroke:#dc2626
-    style NOTE_TITLE fill:#f1f5f9,stroke:#475569
-    style P_INFO fill:none,stroke:none
-    style S_INFO fill:none,stroke:none
+    S3 -.-> L1
+    P4 -.-> L1
+
+    style screen fill:#dbeafe,stroke:#3b82f6
+    style photo fill:#fce7f3,stroke:#ec4899
+    style line fill:#dcfce7,stroke:#22c55e
 ```
 
 ---
 
-## 7. Neural Network — Forward Pass
+## 7. Line Reader Network
 
-Exact operations in `modelForward()` for a FeedForward network (input → hidden → output).
+The layers of `createLineReader()`, 691,686 weights. Sizes are channels x rows x columns, for a line W pixels wide.
 
+<!-- image: lineReaderNetwork -->
 ```mermaid
 flowchart TB
-    IN["input<br>float[batch x inputSize]"]
+    A["line of text<br/>1 x 24 x W"] --> B["convolution 3x3, ReLU<br/>24 x 24 x W"]
+    B --> C["pooling 2x2<br/>24 x 12 x W/2"]
+    C --> D["convolution 3x3, ReLU<br/>48 x 12 x W/2"]
+    D --> E["pooling 2x1<br/>48 x 6 x W/2"]
+    E --> F["convolution 3x3, ReLU<br/>64 x 6 x W/2"]
+    F --> G["convolution over all 6 rows<br/>192 x 1 x W/2"]
+    G --> H["3 residual blocks, width 5, spread 1, 2 and 4<br/>each column sees about five letters either side"]
+    H --> I["ReLU, then a score for 133 characters<br/>and for nothing new: 134 x W/2"]
+    I --> J["training: ctcLoss()<br/>every way the columns can spell the right text"]
+    I --> K["reading: ctcRead()<br/>best score per column, repeats joined"]
 
-    subgraph L0["Layer 0 — hidden"]
-        W0["W₀ <br>  [input x hidden]"]
-        Z0["z₀ = input·W₀ + b₀<br>OpenMP parallel"]
-        A0["a₀ = ReLU(z₀)<br>max(0, x)"]
+    style J fill:#fef9c3,stroke:#eab308
+    style K fill:#dcfce7,stroke:#22c55e
+```
+
+---
+
+## 8. Memory Architecture
+
+Two arenas per command. `arenaAlloc()` moves a pointer and clears the memory; `arenaReset()` puts the pointer back.
+
+<!-- image: memoryArchitecture -->
+```mermaid
+flowchart TB
+    subgraph perm["Permanent arena: 64 MB"]
+        P1["model and its list of layers"]
+        P2["weights, biases and their gradients"]
+        P3["the optimizer's running averages"]
     end
 
-    subgraph L1["Layer 1 — output"]
-        W1["W₁<br>[hidden x output]"]
-        Z1["z₁ = a₀·W₁ + b₁"]
-        A1["a₁ = z₁<br>(raw logits)"]
+    subgraph scratch["Scratch arena: 16 MB, or 384 MB to read lines"]
+        S1["batch of inputs"]
+        S2["output of every layer,<br/>kept for the backward pass"]
+        S3["gradients passed between layers"]
     end
 
-    subgraph POST["Post-forward"]
-        SM["softmax(a₁)<br>subtract max for stability<br> -> probabilities"]
-        OUT["argmax -> predicted class<br>probs[guess] -> confidence"]
+    P0(["whole command"]) --> perm
+    S0(["one batch, or one line"]) --> scratch
+    scratch --> R["arenaReset()<br/>everything freed at once"]
+    R --> S0
+
+    style perm fill:#dcfce7,stroke:#16a34a
+    style scratch fill:#fee2e2,stroke:#dc2626
+```
+
+The line reader trains on several threads, and each has its own pair of arenas.
+
+---
+
+## 9. Forward Pass
+
+`modelForward()` for the feed-forward network. A batch has one sample per row.
+
+<!-- image: forwardPass -->
+```mermaid
+flowchart TB
+    IN["input X<br/>batch x inputs"] --> Z0
+
+    subgraph L0["Hidden layer"]
+        Z0["Dense: Z0 = X W0 + b0<br/>W0 is inputs x hidden"] --> A0["ReLU: A0 = max(0, Z0)"]
     end
 
-    IN --> W0 --> Z0 --> A0
-    A0 --> W1 --> Z1 --> A1
-    A1 --> SM --> OUT
+    subgraph L1["Output layer"]
+        Z1["Dense: Z1 = A0 W1 + b1<br/>W1 is hidden x classes"]
+    end
+
+    A0 --> Z1
+    Z1 --> SM["softmax<br/>less the largest score, to avoid overflow"]
+    SM --> OUT["most likely class and its probability"]
 
     style L0 fill:#dbeafe,stroke:#3b82f6
     style L1 fill:#dcfce7,stroke:#22c55e
-    style POST fill:#fef9c3,stroke:#eab308
 ```
 
 ---
 
-## 8. Backpropagation — One Batch
+## 10. Backpropagation of One Batch
 
-Algorithm of `modelAccumulateBatch()` and `modelUpdateWeights()`.
+`modelAccumulateBatch()`, then `modelUpdateWeights()`.
 
+<!-- image: backwardPass_Layer_i -->
 ```mermaid
-flowchart TD
-    A["samples[batch][inputSize]"] --> B["static datasets only:<br>flip 20% of pixels: val = 1 - val"]
-    B --> C["forward() of each layer<br>each caches what its backward needs"]
-    C --> D["softmax per row -> probs"]
-    D --> E["dOut[s][i] = probs[s][i] - target[s][i]<br>target = one-hot(label)"]
+flowchart TB
+    A["batch of samples"] --> B["built-in letters only:<br/>flip 20% of the pixels"]
+    B --> C["forward() of each layer<br/>each keeps what its backward() needs"]
+    C --> E["softmax, then<br/>gradient of the scores = probabilities - target"]
+    E --> F
 
-    subgraph back["Layers, last to first"]
-        E --> F["layer.backward(dOut)"]
-        F --> G["adds to the layer's gradients<br>(Dense, Conv2D)"]
-        G --> H{"first layer?"}
-        H -- no --> I["dOut = gradient for its input"]
-        I --> F
-        H -- yes --> L["done accumulating"]
+    subgraph back["From last layer to first"]
+        F["backward() of the layer<br/>adds to the gradients of its weights"] --> H["gradient of its input:<br/>what the layer before starts from"]
     end
 
-    subgraph update["modelUpdateWeights() - called after each batch"]
-        L --> M["average over the batch"]
-        M --> N["scale down if the norm of the<br>whole gradient > GRAD_CLIP_NORM"]
-        N --> O["AdamW or SGD step + weight decay<br>reset gradients to 0"]
+    H --> M
+
+    subgraph update["Update"]
+        M["average over the batch"] --> N["scale down if the norm of<br/>the whole gradient is above 5"]
+        N --> O["AdamW or SGD step, weight decay<br/>gradients back to 0"]
     end
 
     style back fill:#fdf4ff,stroke:#a855f7
@@ -474,40 +375,32 @@ flowchart TD
 
 ---
 
-## 9. Dataset Type Comparison
+## 11. Dataset Types
 
+<!-- image: datasetTypes -->
 ```mermaid
 flowchart LR
-    subgraph static_ds["DATASET_MEMORY (--static)"]
+    subgraph s["Built-in letters (--static)"]
         direction TB
-        SM1["MemoryDatasets.c<br>hardcoded float arrays"]
-        SM2["digits: 10 samples x 25 floats<br>(5×5 grid)"]
-        SM3["alpha: 62 samples x 64 floats<br>(8×8 grid)"]
-        SM4["datasetGetSample(ds, i)<br>= ds->memory.data + ixinputSize"]
-        SM1 --> SM2 & SM3 --> SM4
+        S1["IO/MemoryDatasets.c"] --> S2["digits: 10 samples, 5x5<br/>alpha: 62 samples, 8x8"]
+        S2 --> S3["no held-out fonts<br/>20% of pixels flipped in training"]
     end
 
-    subgraph png_ds["DATASET_PNG (--data)"]
+    subgraph p["PNG letters (--data)"]
         direction TB
-        PM1["PNGs loaded at datasetCreatePNG()"]
-        PM2["digits: 10 PNGs -> float[64]<br>(8×8 grid)"]
-        PM3["alpha: 62 PNGs -> float[256]<br>(16×16 grid)"]
-        PM4["datasetGetSample(ds, i)<br> = ds->png.samples[i]"]
-        PM5["filename pattern:<br>grid==16 -> 065_A.png<br>grid==8 -> A.png"]
-        PM1 --> PM2 & PM3 --> PM4
-        PM1 --> PM5
+        P1["make dataset<br/>IO/images/"] --> P2["digits: 10 classes, 8x8<br/>alpha: 62 classes, 9,300 images, 16x16"]
+        P2 --> P3["split by font:<br/>training, validation, test"]
     end
 
-    subgraph phrase_ds["DATASET_PHRASE (recognize)"]
+    subgraph l["Lines of text (--lines)"]
         direction TB
-        PH1["datasetCreatePhrase(imageFile)"]
-        PH2["segmentPhrase() -> CharSequence"]
-        PH3["N char segments -> float[gridSize^2] each"]
-        PH4["space flags array"]
-        PH1 --> PH2 --> PH3 & PH4
+        L1["make fonts, make lines<br/>IO/lines/"] --> L2["480,000 lines, 24 rows, any width<br/>133 characters, English and Portuguese"]
+        L2 --> L3["split by font:<br/>training, validation, test"]
     end
 
-    style static_ds fill:#fef9c3,stroke:#eab308
-    style png_ds fill:#dbeafe,stroke:#3b82f6
-    style phrase_ds fill:#fce7f3,stroke:#ec4899
+    s ~~~ p ~~~ l
+
+    style s fill:#fef9c3,stroke:#eab308
+    style p fill:#dbeafe,stroke:#3b82f6
+    style l fill:#dcfce7,stroke:#22c55e
 ```

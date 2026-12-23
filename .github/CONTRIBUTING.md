@@ -59,8 +59,8 @@ make clean && make
 ./miniAI train --dataset digits --static
 ./miniAI test --dataset digits --static
 
-# Verify all commands work
-./miniAI help
+# Unit tests
+make unit-tests
 ```
 
 ## Development Workflow
@@ -116,10 +116,10 @@ git commit -m "feat: add feature description"
 
 **Examples:**
 ```
-feat: add Adam optimizer support
+feat: add batch normalization layer
 
-Implemented Adam optimizer as an alternative to SGD.
-Includes adaptive learning rates and momentum.
+Implemented BatchNorm as a layer kind.
+Includes its gradient check.
 
 Closes #42
 ```
@@ -195,7 +195,7 @@ if (!abc) { fprintf(stderr, "Error: Failed to allocate memory for abc\n"); retur
 ```c
 // Functions: camelCase
 void tensorDot(Tensor *out, Tensor *a, Tensor *b);
-float calculateLoss(Model *m, Tensor *target);
+float modelComputeLoss(BaseModel *m, Tensor *output, int label, Arena *scratch);
 
 // Structs: PascalCase
 typedef struct {
@@ -248,7 +248,7 @@ void tensorDot(Tensor *out, Tensor *a, Tensor *b);
 
 ### Memory Management
 
-**Always use the arena allocator:**
+**Use the arena allocator for networks** (weights, activations, gradients). Image code uses `malloc`/`free`, since sizes depend on the image:
 
 ```c
 // CORRECT
@@ -257,7 +257,7 @@ float *data = (float*)arenaAlloc(arena, sizeof(float) * size);
 // ... use data ...
 arenaFree(arena);  // Free everything at once
 
-// WRONG - Don't use malloc/free
+// WRONG for tensors
 float *data = malloc(sizeof(float) * size);
 free(data);
 ```
@@ -265,8 +265,8 @@ free(data);
 **Arena best practices:**
 ```c
 // Separate permanent and temporary memory
-Arena *perm = arenaInit(16 * MB);    // For model weights
-Arena *scratch = arenaInit(4 * MB);  // For activations
+Arena *perm = arenaInit(MODEL_ARENA);  // For model weights
+Arena *scratch = arenaInit(16 * MB);   // For activations
 
 // Reset scratch between operations
 for (int epoch = 0; epoch < epochs; epoch++) {
@@ -320,11 +320,12 @@ src/
 ```
 
 **Categories:**
-- `core/` - Neural network core (tensors, models, gradients)
+- `core/` - Neural network core (tensors, `layers/`, `models/`, optimizers)
 - `cli/` - Command-line interface
 - `dataset/` - Dataset handling
 - `image/` - Image processing
 - `utils/` - Utility functions
+- `web/` - Functions for the browser demo
 
 ## Testing Guidelines
 
@@ -364,6 +365,9 @@ make dataset   # PNG images are not tracked in git
 
 #### 4. Memory Checks (Optional but highly recommended)
 ```bash
+# Unit tests with AddressSanitizer and UBSan
+make clean && make unit-tests CFLAGS="-g -O1 -fopenmp -fsanitize=address,undefined"
+
 # On Linux with Valgrind installed, something like:
 valgrind --leak-check=full ./miniAI train --dataset digits --static
 ```
@@ -372,32 +376,26 @@ valgrind --leak-check=full ./miniAI train --dataset digits --static
 
 When adding new features:
 
-1. **Add test cases** in the appropriate command.
+1. **Add test cases** to `src/tests/Tests.c` and declare new suites in `headers/tests/Tests.h`. New layers go in `testGradientCheck()`.
 2. **Test edge cases** (invalid inputs, boundary conditions).
 3. **Document test procedure** in your PR.
 
 Example:
 ```c
-// In Test.c or create new test file
-void testNewFeature() {
-    // Setup
+// In src/tests/Tests.c
+int testNewFeature(void) {
+    suiteBegin("New feature");
     Arena *arena = arenaInit(1 * MB);
-    
-    // Test normal case
+
+    // Normal case
     Result *result = yourNewFeature(arena, validInput);
-    assert(result != NULL);
-    assert(result->value == expectedValue);
-    
-    // Test edge case
-    result = yourNewFeature(arena, edgeCase);
-    assert(result != NULL);
-    
-    // Test error case
-    result = yourNewFeature(arena, invalidInput);
-    assert(result == NULL);  // Should fail gracefully
-    
-    // Cleanup
+    EXPECT(result && result->value == expectedValue, "gives the expected value");
+
+    // Invalid input fails gracefully
+    EXPECT(yourNewFeature(arena, invalidInput) == NULL, "refuses invalid input");
+
     arenaFree(arena);
+    return g_failed;
 }
 ```
 
@@ -518,22 +516,22 @@ Use the [feature request template](https://github.com/nelsonramosua/miniAI/issue
 
 **Example:**
 ```
-Title: Add Adam optimizer support
+Title: Add an EMNIST loader
 
 Description:
-Add Adam optimizer as an alternative to SGD for training.
+Load the EMNIST files directly for training and testing.
 
 Motivation:
-Adam often converges faster than SGD and requires less
-hyperparameter tuning, making it more beginner-friendly.
+Results could be compared with published ones, and it is a
+first step towards handwriting.
 
 Proposed implementation:
-- Add AdamOptimizer struct in core/
-- Maintain running averages of gradients
-- Add --optimizer flag to train command
+- Read the IDX files in dataset/
+- Reuse glyphNormalize() so images match the other datasets
+- Add an --emnist flag to the train command
 
 Example usage:
-./miniAI train --dataset digits --optimizer adam
+./miniAI train --dataset alpha --emnist path/to/files
 ```
 
 ## Community
@@ -567,9 +565,9 @@ Contributors are recognized through:
 
 ### Project Resources
 
-- [README](README.md) - Project overview
-- [Architecture](README.md#technical-architecture) - Code structure
-- [Examples](README.md#usage) - Usage examples
+- [README](https://github.com/nelsonramosua/miniAI/blob/main/README.md) - Project overview
+- [Architecture](https://nelsonramosua.github.io/miniAI/architecture.html) - Code structure
+- [Examples](https://github.com/nelsonramosua/miniAI/blob/main/README.md#usage) - Usage examples
 
 ## Questions?
 
@@ -584,4 +582,4 @@ Thank you for contributing to miniAI!
 ---
 
 **Last updated**: 2026
-**License**: [LICENSE](LICENSE)
+**License**: [LICENSE](https://github.com/nelsonramosua/miniAI/blob/main/LICENSE)

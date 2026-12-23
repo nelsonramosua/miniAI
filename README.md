@@ -5,7 +5,7 @@
 ![CI/CD Pipeline](https://github.com/nelsonramosua/miniAI/workflows/CI%2FCD%20Pipeline/badge.svg)
 [![Docker Hub](https://img.shields.io/docker/pulls/nelsonramosua/miniai.svg)](https://hub.docker.com/r/nelsonramosua/miniai)
 
-**miniAI** is an educational implementation of neural networks built entirely from scratch in pure C, with no external machine learning library dependencies. The project demonstrates the fundamentals of deep learning through multiple model architectures (FeedForward and CNN), including forward propagation, backpropagation, L2 regularization, gradient clipping, and hyperparameter optimization.
+**miniAI** is an educational implementation of neural networks built entirely from scratch in pure C, with no external machine learning library dependencies. It reads text in screenshots and photographs, in English and Portuguese, with a network trained from nothing: you can [try it in the browser](https://nelsonramosua.github.io/miniAI/demo/). Smaller networks for single letters (feed-forward and CNN) show the fundamentals: forward propagation, backpropagation, weight decay, gradient clipping and hyperparameter search.
 
 ## Table of Contents
 
@@ -32,10 +32,11 @@
 ## Key Features
 
 ### Neural Network Architecture
-- **Composable Layers**: Dense, Conv2D, MaxPool, ReLU and Dropout share one interface; a model is a list of layers.
-- **Polymorphic Model Interface**: Virtual table dispatch supporting multiple model types (FeedForward, CNN).
+- **Composable Layers**: dense, convolution, pooling, ReLU, dropout and residual layers share one interface; a model is a list of layers.
+- **Polymorphic Model Interface**: Virtual table dispatch supporting multiple model types (FeedForward, CNN, line reader).
 - **Feed-Forward Network**: Flexible architecture with configurable hidden layers.
 - **Convolutional Neural Network (CNN)**: Conv layers, max pooling, and fully connected layers for image recognition.
+- **Line Reader**: Convolutions along a whole line of text, trained with CTC, so letters need not be cut apart.
 - **Activation Functions**: ReLU for hidden layers, Softmax for output layer.
 - **Complete Backpropagation**: Full backpropagation implementation with ReLU derivatives.
 - **Optimizers**: AdamW and SGD with momentum, both with decoupled weight decay.
@@ -74,7 +75,9 @@
 - Full phrase support with alphanumeric characters.
 
 #### 4. Line Reader
-- Reads whole lines of web text at once, in fonts it has never seen (see [Line Reader](#4-line-reader)).
+- Reads whole lines of text at once, in fonts it has never seen, on screenshots and photographed pages (see [Line Reader](#4-line-reader)).
+- Punctuation, symbols and Portuguese accents; an optional list of known words.
+- Also runs in the browser, as WebAssembly.
 
 ### Unified Command-Line Interface
 - **Single executable** (`miniAI`) with multiple commands.
@@ -82,7 +85,7 @@
 - **test** - Test models on datasets or individual images.
 - **eval** - Measure accuracy on unseen fonts and character error rate on phrases.
 - **benchmark** - Run hyperparameter grid search.
-- **recognize** - Recognize phrases in images.
+- **recognize** - Read the text in an image: a phrase, a screenshot or a photographed page.
 
 ### Memory Management
 - **Arena Allocator**: Efficient and deterministic memory allocation system.
@@ -112,106 +115,70 @@
 
 ```
 miniAI/
-├── headers/                   # Organized headers by category
-│   ├── cli/                   # Command-line interface
-│   │   ├── ArgParse.h         # Argument parsing
-│   │   └── Commands.h         # Command execution
-│   ├── core/                  # Core neural network
-│   │   ├── Arena.h            # Memory management (arena allocator)
-│   │   ├── Tensor.h           # Matrix operations and activations
-│   │   ├── ModelInterface.h   # Polymorphic model interface (vtable)
-│   │   ├── Grad.h             # Gradients and derivatives
-│   │   └── models/            # Model implementations
-│   │       └── Sequential.h   # Model made of a list of layers
-│   ├── dataset/               # Dataset management
-│   │   ├── Dataset.h          # Unified dataset abstraction
-│   │   └── TestUtils.h        # Testing utilities
-│   ├── image/                 # Image processing
-│   │   ├── ImageLoader.h      # PNG image loading
-│   │   ├── ImagePreprocess.h  # Image preprocessing
-│   │   └── Segmenter.h        # Character segmentation
-│   ├── tests/                 # Unit test declarations
-│   │   └── Tests.h            # Test suite interface
-│   └── utils/                 # Utilities
-│       ├── Random.h           # Random seed utilities
-│       └── Utils.h            # Helper functions
+├── headers/                   # One header per file in src/, in the same folders
 │
-├── src/                       # Implementations (mirrors headers/)
-│   ├── cli/                   # CLI implementation
-│   │   ├── ArgParse.c         # Argument parsing
-│   │   ├── Commands.c         # Command dispatcher
-│   │   └── commands/          # Command implementations
-│   │       ├── Train.c        # Training command
-│   │       ├── Test.c         # Testing command
-│   │       ├── Benchmark.c    # Benchmarking command
-│   │       └── Recognize.c    # Phrase recognition command
-│   ├── core/                  # Core implementations
-│   │   ├── Arena.c            # Arena allocator
-│   │   ├── Tensor.c           # Tensor operations
-│   │   ├── ModelInterface.c   # Model factory and dispatch
-│   │   ├── Grad.c             # Gradient calculation
+├── src/
+│   ├── cli/                   # Command line
+│   │   ├── ArgParse.c         # Options
+│   │   ├── Commands.c         # Choice of command
+│   │   ├── Common.c           # Opening datasets, settings and models
+│   │   └── commands/          # Train.c, Test.c, Eval.c, Benchmark.c, Recognize.c
+│   ├── core/                  # Networks
+│   │   ├── Arena.c            # Memory (arena allocator)
+│   │   ├── Tensor.c           # Matrix operations and activations
+│   │   ├── Grad.c             # Derivatives of activations
+│   │   ├── Optim.c            # AdamW, SGD with momentum, gradient clipping
+│   │   ├── ModelInterface.c   # Makes a model by type
 │   │   ├── Ctc.c              # Loss and reading for lines without letter positions
-│   │   └── models/            # Model implementations
-│   │       ├── FeedForward.c  # Feed-forward model (forward, backprop, save/load)
-│   │       ├── CNN.c          # Layer list of the convolutional network
-│   │       ├── LineReader.c   # Reads whole lines of text
-│   │       └── Sequential.c   # Training, prediction and model files for any layer list
-│   ├── dataset/               # Dataset implementations
-│   │   ├── Dataset.c          # Dataset abstraction, split by font
+│   │   ├── Words.c            # Settles doubtful words with a list of known ones
+│   │   ├── layers/            # Dense.c, Conv2D.c, MaxPool.c, Activations.c, LineLayers.c; Layer.c
+│   │   └── models/
+│   │       ├── Sequential.c   # Training, prediction and model files for any list of layers
+│   │       ├── FeedForward.c  # Layers of the feed-forward network
+│   │       ├── CNN.c          # Layers of the convolutional network
+│   │       └── LineReader.c   # Reads lines, screenshots and photographed pages
+│   ├── dataset/               # Data and training
+│   │   ├── Dataset.c          # Letters, built in or from PNGs, split by font
 │   │   ├── LineDataset.c      # Lines of text and the line reader's training loop
-│   │   ├── Metrics.c          # Accuracy, confusions, edit distance
-│   │   └── TestUtils.c        # Testing utilities
-│   ├── image/                 # Image processing implementations
-│   │   ├── Glyph.c            # Glyph normalization shared by training and recognition
-│   │   ├── WordContext.c      # Lookalikes (l/I/1, O/0) from the rest of the word
-│   │   ├── LineLayout.c       # Upper/lower case from letter heights
-│   │   ├── LineImage.c        # Normalize lines of text; columns and reading order
-│   │   ├── ScreenText.c       # Find text among panels, buttons and pictures
+│   │   ├── Metrics.c          # Accuracy, confusions, edit distance; joins letters into text
+│   │   └── TestUtils.c        # Training loop for letters, noise test, benchmark, settings
+│   ├── image/                 # Images
 │   │   ├── ImageLoader.c      # PNG loader
-│   │   ├── ImagePreprocess.c  # Preprocessing
-│   │   └── Segmenter.c        # Character segmentation
-│   ├── tests/                 # Unit test implementations
-│   │   ├── Tests.c            # Full test suite (Arena, Tensor, Grad, Shuffle, Model, CNN, ImagePreprocess)
-│   │   └── UnitTestsConfig.c  # g_trainConfig definition for test binary
-│   └── utils/                 # Utility implementations
-│       ├── Random.c           # Random seed
-│       └── Utils.c            # Shuffle, printDigit
+│   │   ├── ImagePreprocess.c  # Grey levels, threshold, polarity
+│   │   ├── Glyph.c            # Letter normalization shared by training and recognition
+│   │   ├── Segmenter.c        # Cuts a phrase into letters
+│   │   ├── LineLayout.c       # Upper/lower case from letter heights
+│   │   ├── WordContext.c      # Lookalikes (l/I/1, O/0) from the rest of the word
+│   │   ├── LineImage.c        # Normalizes lines of text; columns and reading order
+│   │   ├── ScreenText.c       # Finds text among panels, buttons and pictures
+│   │   ├── Page.c             # Photographs of paper: light, straightening, ruled lines
+│   │   └── HOG.c              # Gradient histograms (not connected to any model yet)
+│   ├── utils/                 # Random.c, TextEncoding.c (UTF-8), Utils.c
+│   ├── web/WebApi.c           # Functions for the browser (make web)
+│   └── tests/                 # Tests.c, UnitTestsConfig.c (make unit-tests)
 │
-├── IO/                        # Input/Output and data
-│   ├── MemoryDatasets.c       # Static in-memory datasets
-│   ├── MemoryDatasets.h       # Dataset declarations
-│   ├── images/                # PNG datasets
-│   │   ├── digitsPNG/         # Digit images, not in git: make dataset
-│   │   ├── alphanumericPNG/   # Alphanumeric images, not in git: make dataset
-│   │   └── testPhrases/       # Test phrase images
-│   ├── models/                # Trained models (.bin)
-│   │   ├── digit_brain.bin         # Static digits (5×5)
-│   │   ├── digit_brain_png.bin     # PNG digits (8×8)
-│   │   ├── alpha_brain.bin         # Static alpha (8×8)
-│   │   └── alpha_brain_png.bin     # PNG alpha (16×16)
-│   ├── configs/               # Hyperparameter configs
-│   │   ├── best_config_digits_static.txt
-│   │   ├── best_config_digits_png.txt
-│   │   ├── best_config_alpha_static.txt
-│   │   └── best_config_alpha_png.txt
-│   └── external/              # External libraries
-│       └── stb_image.h        # Header-only PNG loader
+├── IO/                        # Input and output
+│   ├── MemoryDatasets.c/.h    # Built-in letters
+│   ├── images/                # digitsPNG/ and alphanumericPNG/ (make dataset, not in git), testPhrases/
+│   ├── fonts/, lines/         # Fonts (make fonts) and lines of text (make lines), not in git
+│   ├── models/                # Trained models (.bin) and words.txt (make words)
+│   ├── configs/               # Best settings found by benchmark
+│   └── external/stb_image.h   # PNG decoder
 │
-├── tools/                     # Development tools
-│   ├── generateChars.py       # Generate character PNGs (single font)
-│   ├── captureScreens.py      # Cut labelled text lines out of real web pages
-│   ├── screenPages.tsv        # Which pages
-│   ├── downloadFonts.py       # Download the training fonts (make fonts)
-│   ├── googleFonts.tsv        # Which fonts, with split and checksum
-│   ├── generateCharsMultiFont.py # Generate the PNG datasets (make dataset)
-│   ├── makeWords.py           # Make the list of known words (make words)
-│   ├── generateLines.py       # Draw labelled lines for the line reader (make lines)
-│   └── generatePhrases.py     # Generate phrase PNGs
+├── tools/                     # Python, only to prepare data and documentation
+│   ├── downloadFonts.py       # Fonts for training, listed in googleFonts.tsv (make fonts)
+│   ├── generateCharsMultiFont.py # PNG letters (make dataset)
+│   ├── generateLines.py       # Labelled lines for the line reader (make lines)
+│   ├── makeWords.py           # List of known words (make words)
+│   ├── captureScreens.py      # Labelled lines from real web pages, listed in screenPages.tsv
+│   ├── generatePhrases.py     # Test phrases
+│   ├── generateChars.py       # PNG letters in one font
+│   └── drawDiagrams.py        # The diagrams below (make diagrams)
 │
-├── AIHeader.h                 # Main unified header
-├── miniAI.c                   # Main entry point
-├── Makefile                   # Build system
-└── README.md                  # This file
+├── .github/workflows/         # CI, releases, documentation (docs/) and website with the demo (website/)
+├── AIHeader.h                 # Constants
+├── miniAI.c                   # Entry point
+└── Makefile
 ```
 
 ### Module Dependencies
@@ -339,7 +306,8 @@ miniAI currently supports two types of datasets, for flexibility and performance
 ```bash
 # Don't mix static model with PNG dataset!
 ./miniAI test --model IO/models/digit_brain.bin --dataset digits --data
-# Error: Layer 0 dimension mismatch! File: 1024x25, Expected: 1024x64
+# Error: IO/models/digit_brain.bin reads 25 inputs and 10 characters; this command needs 64 inputs and 10 characters.
+#        Check --dataset, --grid and --static.
 ```
 
 ## Usage
@@ -470,7 +438,7 @@ dark mode, one held-out font each. To measure real web pages, capture labelled l
 
 # The system automatically:
 # 1. Uses PNG mode when --image is provided.
-# 2. Loads correct config (hidden size, learning rate).
+# 2. Reads the network's layers and characters from the model file.
 # 3. Shows top-5 predictions with confidence.
 ```
 
@@ -609,9 +577,19 @@ see `.github/workflows/website/demo/words/LICENSES.txt`.
 
 `parts` are the stretches of text that make up the line, such as the columns of a table: x, y, width and height.
 
+<p align="center">
+    <b>Line Reader Flow</b><br>
+    <img src=".github/workflows/docs/diagrams/lineReaderFlow.png" alt="Line reader: from image to text" width="620">
+</p>
+
 **How it works:** `lineNormalize()` turns a line into 24 rows of ink. Convolutions slide along it and give, for every
 two columns, a score per character plus "nothing new here". `ctcLoss()` (`src/core/Ctc.c`) adds up every way those
 columns can spell the right text, so training needs only the text, not where each letter is.
+
+<p align="center">
+    <b>Line Reader Network</b><br>
+    <img src=".github/workflows/docs/diagrams/lineReaderNetwork.png" alt="Layers of the line reader" width="520">
+</p>
 
 #### Photographs of Paper (experimental)
 
@@ -720,10 +698,10 @@ Saved optimized config to IO/configs/best_config_digits_png.txt
 # Use without installing anything.
 docker pull nelsonramosua/miniai:latest
 
-# Treinar
+# Train
 docker run --rm -v $(pwd)/IO:/app/IO nelsonramosua/miniai train --dataset digits --static
 
-# Ajuda
+# Help
 docker run --rm nelsonramosua/miniai help
 ```
 
@@ -732,25 +710,34 @@ docker run --rm nelsonramosua/miniai help
 ### Global Options
 ```
 --dataset <type>    Dataset type: digits, alpha (default: alpha)
---data [path]       Use PNG dataset (optional path, defaults to IO/images/)
---static            Use static in-memory dataset
---model <path>      Path to model file (optional, can be inferred)
---image <path>      Path to image file
---grid <size>       Grid size: 5, 8, or 16 (default: auto)
+--data [path]       PNG dataset (optional path, defaults to IO/images/)
+--static            Built-in dataset
+--model <path>      Model file (optional for single letters, inferred from the dataset)
+--model-type <type> feedforward or cnn (default: cnn for alpha PNG, feedforward otherwise)
+--image <path>      Image file
+--photo             recognize: treat the image as a photograph of a page (default: decided from the image)
+--json              recognize, line reader: text, places and confidence as JSON
+--split <fonts>     Fonts for test and eval: train, val, test, all (default: val)
+--phrases <file>    eval: labelled lines to read
+--lines <folder>    train: a line reader, on lines from tools/generateLines.py
+--passes <n>        train --lines: times over the data (default: 10)
+--optimizer <name>  adamw or sgd (default: adamw, or the benchmark's choice)
+--grid <size>       Grid size: 8 or 16 (default: auto)
 --reps <n>          Benchmark repetitions (default: 3)
 --load              Load existing model instead of training
 --resume            Load existing model and continue training
 --seed <n>          Fixed random seed for reproducibility (default: random)
---verbose, -v       Verbose output (loss every 100 passes, hyperparameter summary)
+--verbose, -v       More detail
 ```
 
 ### Commands
 
 #### train
-Train a new model or continue training existing one.
+Train a new model or continue training an existing one.
 
 ```bash
-./miniAI train --dataset <digits|alpha> [--static|--data [path]] [--load]
+./miniAI train --dataset <digits|alpha> [--static|--data [path]] [--model-type <type>] [--resume]
+./miniAI train --lines <folder> [--passes <n>] [--resume]
 ```
 
 #### test
@@ -764,6 +751,14 @@ Test model on dataset or single image.
 ./miniAI test [--model <path>] --image <path>
 ```
 
+#### eval
+Measure accuracy on unseen fonts, and the character error rate on phrases.
+
+```bash
+./miniAI eval --data [--split <fonts>] [--phrases <file>]
+./miniAI eval --model IO/models/line_reader.bin
+```
+
 #### benchmark
 Run hyperparameter grid search.
 
@@ -772,10 +767,11 @@ Run hyperparameter grid search.
 ```
 
 #### recognize
-Recognize phrase in image.
+Read the text in an image. The line reader reads much better than the models for single letters.
 
 ```bash
 ./miniAI recognize [--dataset <type>] --image <path>
+./miniAI recognize --model IO/models/line_reader.bin --image <path> [--photo] [--json]
 ```
 
 #### help
@@ -801,21 +797,22 @@ miniAI includes a standalone unit test binary that verifies the correctness of a
 make unit-tests
 ```
 
-The suite currently covers **9 modules** with over 160 individual assertions:
+The suite has 355 checks:
 
-| Suite | What is tested |
+| Part | What is tested |
 |---|---|
-| **Arena** | Init, 8-byte alignment, zero-init, overflow protection, reset, two independent arenas |
-| **Tensor** | `tensorDot` (known values, identity matrix), `tensorAdd` (commutativity), `tensorSigmoid` (symmetry, monotonicity), `tensorSoftmax` (sum=1, ordering, uniform input, numeric stability), `tensorReLU`, `tensorFillXavier` (range, mean, variance) |
-| **Grad** | `sigmoidDerivative` (value at 0, saturation, symmetry, non-negativity, peak), `tensorSigmoidPrime` (element-wise match), `tensorReLUDerivative` (threshold at 0, upstream scaling) |
-| **Shuffle** | Element integrity, no duplicates, length-0/1 edge cases, statistical non-identity |
-| **FeedForward Model** | Structure validation, vtable presence, model type checking, save/load bit-identical round-trip, architecture mismatch detection, missing file detection |
-| **FeedForward Interface** | Forward pass shape and finiteness, `modelPredict` valid index and confidence range, `modelComputeLoss` positive and finite, backprop direction (loss decreases), convergence to correct label, correct-label loss < wrong-label loss, numeric stability across 10 random trials |
-| **CNN Model** | Structure validation, vtable presence, model type checking, save/load round-trip with weight verification, missing file detection |
-| **CNN Interface** | Forward pass shape and finiteness for 8×8 inputs, predict returns valid class with confidence, loss is positive and finite, backprop reduces loss, numeric stability across 10 random trials |
-| **ImagePreprocess** | `rgbToGray` ITU-R 601 coefficients (red≈76, green≈149, blue≈29), channel ordering, monotonicity; `calculateOtsuThreshold` bimodal, uniform, two-cluster, binary inputs |
+| **Arena, Tensor, Grad, Shuffle** | Alignment, overflow, reset; products, softmax and initialization against known values; derivatives |
+| **FeedForward, CNN** | Shapes, finite outputs, falling loss, saving and opening |
+| **Layers, Gradient check, Optimizers** | Each layer's backpropagation against finite differences; AdamW and SGD steps; gradient clipping |
+| **Model file, Training checkpoint** | Exact round trip; damaged, old and mismatched files are refused; the best weights are kept |
+| **Dataset split** | No font is in two of training, validation and test |
+| **CTC, Line layers** | Loss against adding up every path; gradients; reading |
+| **Image preprocessing, Contrast, Line layout** | Threshold, polarity, normalization; upper and lower case |
+| **Word context, Lookalikes, Known words, Lone shapes, Text encoding** | l/I/1 and O/0; doubtful words and digits inside them; UTF-8 |
+| **Text on screens, Line images, Lines and their places** | Panels, buttons, columns, reading order, JSON |
+| **Photographed pages** | Uneven light, slopes, ruled lines, text cut out without losing thin strokes or commas |
 
-The test binary compiles only core, image, and utility objects — it never links dataset, CLI, or `miniAI.o`. This guarantees no accidental contamination between the test binary and the main executable.
+`make unit-tests CFLAGS="-g -O1 -fopenmp -fsanitize=address,undefined"` also looks for memory errors.
 
 ## Technical Architecture
 
@@ -875,16 +872,16 @@ include it in `testGradientCheck()`, which compares backpropagation with finite 
 
 ### Model Interface
 
-miniAI uses a polymorphic model interface with virtual table dispatch, allowing different model architectures (FeedForward, CNN) to share a common API:
+miniAI uses a polymorphic model interface with virtual table dispatch, allowing different model architectures (FeedForward, CNN, line reader) to share a common API:
 
 ```c
 typedef struct BaseModel {
     const ModelVTable *vtable;   // Virtual function table
-    ModelType type;              // MODEL_FEEDFORWARD or MODEL_CNN
+    ModelType type;              // MODEL_FEEDFORWARD, MODEL_CNN or MODEL_LINE
     int inputSize;               // Input dimension
     int outputSize;              // Output classes
     int preprocess;              // Image preparation it was trained with
-    char charMap[128];           // Character of each class
+    char charMap[256];           // Character of each class
 } BaseModel;
 
 typedef struct {
@@ -909,6 +906,9 @@ BaseModel *ff = createFeedForwardModel(arena, inputSize, hiddenSize, outputSize)
 // Create a CNN model (for image inputs)
 BaseModel *cnn = createCNNModel(arena, inputSize, outputSize);
 
+// Create a line reader (24 rows, any width)
+BaseModel *reader = createLineReader(arena);
+
 // By type
 BaseModel *m = createModel(arena, MODEL_FEEDFORWARD, inputSize, hiddenSize, outputSize);
 
@@ -919,7 +919,7 @@ BaseModel *trained = modelOpen(arena, "IO/models/alpha_cnn_png.bin");
 ### Forward Propagation
 
 For each layer `i`:
-1. **Linear**: `z[i] = W[i] * a[i-1] + b[i]`
+1. **Linear**: `z[i] = a[i-1] * W[i] + b[i]`, one sample per row
 2. **Activation**: 
    - Hidden layers: `a[i] = ReLU(z[i])`
    - Output layer: Raw z[i] passed directly to the objective function (Softmax is applied during loss calculation).
@@ -928,7 +928,7 @@ For each layer `i`:
 // Polymorphic forward pass via vtable
 Tensor *output = modelForward(model, input, scratch);
 
-// Runs the layers in order (runLayers() in Sequential.c)
+// Runs the layers in order (sequentialForward() in Sequential.c)
 ```
 #### Forward Propagation Dataflow
 
@@ -964,13 +964,13 @@ The implemented backpropagation algorithm includes:
 
 5. **Error Propagation** (ReLU derivative):
    ```
-   delta_prev = (W^T * delta_current) .* ReLU'(z_prev)
+   delta_prev = (delta_current * W^T) .* ReLU'(z_prev)
    ```
    where `.*` is element-wise multiplication
 
-#### Backward Propagation Dataflow, on Layer i
+#### Backward Propagation Dataflow
 <p align="center">
-    <b>Backward Pass on Layer i</b><br>
+    <b>Backward Pass</b><br>
     <img src=".github/workflows/docs/diagrams/backwardPass_Layer_i.png" alt="Backward Pass">
 </p>
 
@@ -1105,12 +1105,11 @@ arenaFree(arena);
 Models can be saved and loaded in binary format using the polymorphic interface:
 
 ```c
-// Save model (works for FeedForward and CNN)
+// Save model (any type)
 modelSaveBase(model, "IO/models/digit_brain.bin");
 
-// Load model (model must be pre-created with matching architecture)
-BaseModel *model = createFeedForwardModel(arena, inputSize, hiddenSize, outputSize);
-modelLoadBase(model, "IO/models/digit_brain.bin");
+// Open a model: the file describes its layers and characters
+BaseModel *model = modelOpen(arena, "IO/models/digit_brain.bin");
 ```
 
 **Binary File Format:**
@@ -1156,6 +1155,8 @@ Automatic character segmentation algorithm:
 ```c
 typedef struct {
     float **chars;      // Character array.
+    GlyphBox *boxes;    // Where each character was in the image.
+    unsigned char *types; // Character, space or new line.
     int count;          // Number of characters.
     int capacity;       // Allocated capacity.
     int charSize;       // Size of each character.
@@ -1206,28 +1207,17 @@ for (int i = 0; i < a->rows; i++) {
 
 ### Common Issues
 
-#### 1. Dimension Mismatch Error
+#### 1. Model and Dataset Do Not Match
 
 ```
-Error: Layer 0 dimension mismatch! File: 128x64, Expected: 512x64
+Error: IO/models/digit_brain.bin reads 25 inputs and 10 characters; this command needs 64 inputs and 10 characters.
+Check --dataset, --grid and --static.
 ```
 
-**Causes:**
-- Using static model with PNG dataset (or vice-versa).
-- Model trained with different hidden size than current config.
+**Cause**: a model trained on built-in letters is used with PNG images, or a digits model with `--dataset alpha`.
 
-**Solutions:**
-```bash
-# Make sure model type matches dataset type
-# Static model -> Static dataset
-./miniAI test --model IO/models/digit_brain.bin --dataset digits --static
-
-# PNG model -> PNG dataset
-./miniAI test --model IO/models/digit_brain_png.bin --dataset digits --data
-
-# Or retrain with current config
-./miniAI train --dataset digits --data
-```
+**Solution**: use the options the model was trained with. `was trained on differently prepared images` and
+`of another miniAI version` mean that the model file is too old: train it again.
 
 #### 2. Model Load Fails
 
@@ -1261,15 +1251,11 @@ ls -la IO/models/
 # Uses found config automatically in subsequent training/testing
 ```
 
-#### 4. Segmentation Fault
+#### 4. Out of Memory in an Arena
 
-**Cause**: Arena too small for large models.
+**Cause**: the network or the image needs more than an arena holds.
 
-**Solution**: Increase arena capacity in source code.
-```c
-// In command file (e.g., Train.c)
-Arena *perm = arenaInit(32 * MB);  // Increase from 16 MB
-```
+**Solution**: increase `MODEL_ARENA` (weights) or `READ_ARENA` (reading lines) in `AIHeader.h`.
 
 #### 5. NaN in Loss
 
@@ -1281,20 +1267,17 @@ Arena *perm = arenaInit(32 * MB);  // Increase from 16 MB
 
 ### Advanced Debugging
 
-To do a more advanced debugging, add debug prints in forward pass, with, for example:
+To look inside a network, print what each layer gives, for example in `sequentialForward()`
+(`src/core/models/Sequential.c`):
 
 ```c
-void debugForward(Model *m, Tensor *input) {
-    for (int i = 0; i < m->count; i++) {
-        printf("Layer %d:\n", i);
-        printf("  Z min/max: %.4f / %.4f\n", 
-               minValue(m->layers[i].z), 
-               maxValue(m->layers[i].z));
-        printf("  A min/max: %.4f / %.4f\n", 
-               minValue(m->layers[i].a), 
-               maxValue(m->layers[i].a));
-    }
+// after the call to forward(), which leaves the layer's output in `in`
+float low = in->data[0], high = low;
+for (int k = 0; k < in->rows * in->cols; k++) {
+    low = fminf(low, in->data[k]);
+    high = fmaxf(high, in->data[k]);
 }
+fprintf(stderr, "%s: %.4f to %.4f\n", m->layers[i].vtable->name, low, high);
 ```
 
 ## Educational Concepts
@@ -1308,31 +1291,33 @@ A feed-forward network consists of:
 
 ### Gradient Descent
 
-Training uses Stochastic Gradient Descent (SGD) with:
+Training goes downhill on the loss, a small step at a time:
 - **Shuffle**: Random order of examples in each epoch.
-- **Mini-batch**: One example at a time (kind-of online learning).
-- **Learning rate decay**: Gradual LR reduction for fine convergence.
+- **Mini-batch**: One step per 32 letters, or per 64 lines.
+- **AdamW** (default): each weight gets its own step size from the recent gradients; `--optimizer sgd` uses momentum.
+- **Learning rate decay**: smaller steps towards the end, for fine convergence.
 
 ### Regularization
 
 Techniques to prevent overfitting:
 
-1. **L2 Regularization (Weight Decay)**
+1. **Weight Decay**
    ```
-   Loss_total = Loss_CE + lambda * ||W||²
+   W <- W * (1 - lr * decay)
    ```
-   Penalizes large weights, favoring simpler models
+   Pulls large weights towards zero, favoring simpler models. It is separate from the gradient (the W in AdamW).
 
 2. **Gradient Clipping**
    ```
-   if |grad(W)| > threshold:
-       grad(W) ← threshold * sign(grad(W))
+   if ||grad|| > limit:  grad <- grad * limit / ||grad||
    ```
-   Prevents gradient explosion
+   Prevents gradient explosion and keeps the gradient's direction
 
-3. **Data Augmentation**
-   - Random pixel flipping (salt & pepper noise)
-   - Increases model robustness
+3. **Early Stopping**: training ends when fonts it never saw are no longer read better.
+
+4. **Varied Data**
+   - Built-in letters: random pixels flipped (salt & pepper noise)
+   - PNG letters and lines: hundreds of fonts; lines also vary in size, colour and background
 
 ### Xavier/He Initialization
 
@@ -1361,30 +1346,24 @@ Maintains constant activation variance across layers, facilitating training.
 
 **Please, contribute**.
 
-1. **Advanced Architectures**
-   - Dropout layers.
-   - Batch Normalization.
+1. **Reading**
+   - Handwriting.
+   - Very small text, in icons and maps.
+   - More languages.
 
-2. **Optimizers**
-   - Adam optimizer.
-   - RMSprop.
-   - Momentum.
+2. **Networks**
+   - Batch or layer normalization.
+   - Weights in 8 bits, for smaller model files.
+   - HOG features: `src/image/HOG.c` exists, but `--features hog` has no effect yet.
 
-3. **Data Augmentation**
-   - Rotation.
-   - Scaling.
-   - Translation.
-   - Elastic deformation.
-
-4. **Visualization** \
+3. **Visualization** \
 For those of you who are Python masters, which I'm definitely not.
    - Loss curve plotting.
    - Filter visualization.
    - Feature t-SNE.
 
-5. **Dataset Loading**
-   - MNIST loader.
-   - CIFAR-10 loader.
+4. **Dataset Loading**
+   - MNIST and EMNIST loaders.
    - CSV/NPY format.
 
 ### How to Contribute
@@ -1395,8 +1374,8 @@ To add new features:
 1. Maintain zero-dependency philosophy.
 2. Use arena allocator for allocations.
 3. Document functions with comments.
-4. Add tests in appropriate command (or create a new one, if that is the case (also add usage in help, in that case)).
-5. Update this README.
+4. Add tests to `src/tests/Tests.c`; for a new command, also add its usage to the help.
+5. Update this README, the pages in `.github/workflows/docs/` and, if the flow changes, the diagrams (`make diagrams`).
 
 See Contributing section below for detailed guidelines.
 
@@ -1405,12 +1384,14 @@ See Contributing section below for detailed guidelines.
 ### Fundamental Concepts
 - [Neural Networks and Deep Learning](http://neuralnetworksanddeeplearning.com/) - Michael Nielsen.
 - [Deep Learning Book](https://www.deeplearningbook.org/) - Goodfellow, Bengio, Courville.
-- [CS231n: Convolutional Neural Networks](http://cs231n.stanford.edu/) (I did not use a CNN, but there were some pretty good ideas here, which I used!).
+- [CS231n: Convolutional Neural Networks](http://cs231n.stanford.edu/).
 
 ### Implementation Techniques
 - [Backpropagation Algorithm](http://yann.lecun.com/exdb/publis/pdf/lecun-98b.pdf) - Yann LeCun.
 - [Xavier Initialization](http://proceedings.mlr.press/v9/glorot10a.html) - Glorot & Bengio.
-- [Adam Optimizer](https://arxiv.org/abs/1412.6980) - Kingma & Ba (future implementation!).
+- [Adam Optimizer](https://arxiv.org/abs/1412.6980) - Kingma & Ba; [AdamW](https://arxiv.org/abs/1711.05101) - Loshchilov & Hutter.
+
+- [Connectionist Temporal Classification](https://www.cs.toronto.edu/~graves/icml_2006.pdf) - Graves et al., which trains the line reader.
 
 ### Regularization
 - [Dropout](https://jmlr.org/papers/v15/srivastava14a.html) - Srivastava et al (shoutout to Toronto Uni colleagues!).
@@ -1420,10 +1401,10 @@ See Contributing section below for detailed guidelines.
 
 ### Known Limitations
 
-1. **Scalability**: Current system designed for small datasets.
-2. **GPU**: No GPU acceleration support (CPU only).
-3. **Datasets**: Requires pre-segmented or preprocessed images. If we feed the AI non-segmented or non-preprocessed images, it will have a very hard time recognizing them.
-4. **Precision**: Uses float32 (may be limiting for deeper models).
+1. **GPU**: No GPU acceleration support (CPU only); training the line reader takes hours on 16 cores.
+2. **Text**: No handwriting. Letters out of focus, very small text and unusual lettering are often misread.
+3. **Languages**: The line reader knows the letters of English and Portuguese only.
+4. **Precision**: Uses float32.
 
 ### Design Decisions
 
@@ -1447,7 +1428,7 @@ Contributions are welcome! This project has automated CI/CD.
 - [Feature Requests](https://github.com/nelsonramosua/miniAI/issues/new?template=feature_request.md)
 - [Pull Requests](https://github.com/nelsonramosua/miniAI/pulls)
 
-For detailed guidelines, see [CONTRIBUTING.md](CONTRIBUTING.md).
+For detailed guidelines, see [CONTRIBUTING.md](.github/CONTRIBUTING.md).
 
 ## License
 

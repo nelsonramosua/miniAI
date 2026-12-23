@@ -5,7 +5,7 @@ on:
     branches: [ main ]
     paths:
       - 'README.md'
-      - 'CONTRIBUTING.md'
+      - '.github/CONTRIBUTING.md'
       - 'docs/**'
       - '.github/workflows/website/**'
       - '.github/workflows/docs/**'
@@ -70,9 +70,9 @@ jobs:
         sed 's|\.github/workflows/docs/diagrams|docs/diagrams|g' README.md >> _site_build/readme.md
 
         # 5. Generate CONTRIBUTING page if it exists
-        if [ -f CONTRIBUTING.md ]; then
+        if [ -f .github/CONTRIBUTING.md ]; then
           echo -e "---\nlayout: default\ntitle: Contributing\npermalink: /contributing.html\n---\n" > _site_build/contributing.md
-          cat CONTRIBUTING.md >> _site_build/contributing.md
+          cat .github/CONTRIBUTING.md >> _site_build/contributing.md
         fi
 
     - name: Build with Jekyll

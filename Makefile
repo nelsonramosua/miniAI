@@ -271,6 +271,10 @@ lines:
 words:
 	$(PYTHON) tools/makeWords.py --output $(IODIR)/models/words.txt
 
+# The README's images, from the text in diagrams.md (needs Playwright)
+diagrams:
+	$(PYTHON) tools/drawDiagrams.py
+
 train-lines: $(TARGET)
 	./$(TARGET) train --lines $(IODIR)/lines
 
@@ -387,7 +391,7 @@ help:
 	@echo "  ./miniAI recognize --model IO/models/alpha_brain_png.bin --image phrase.png"
 	@echo ""
 
-.PHONY: fonts lines words train-lines all clean clean-models clean-configs clean-all rebuild run unit-tests version \
+.PHONY: fonts lines words diagrams train-lines all clean clean-models clean-configs clean-all rebuild run unit-tests version \
 	train train-static-digits train-static train-png train-png-digits \
 	train-resume-static train-resume-static-digits train-resume-png train-resume-png-digits \
 	test test-static test-static-digits test-png test-png-digits test-image test-image-digits \
