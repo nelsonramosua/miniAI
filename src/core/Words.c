@@ -22,6 +22,8 @@ static size_t g_mask;
 static int isUpper(unsigned char c) { return (c >= 'A' && c <= 'Z') || (c >= 0xC0 && c <= 0xDE && c != 0xD7); }
 static int isLetter(unsigned char c) { return isUpper(c) || (c >= 'a' && c <= 'z') || (c >= 0xDF && c != 0xF7); }
 
+static int isDigit(unsigned char c) { return c >= '0' && c <= '9'; }
+
 static uint64_t hashWord(const char *word, int length) {
     uint64_t h = 1469598103934665603ULL;   // FNV-1a
     for (int i = 0; i < length; i++) {
@@ -111,8 +113,9 @@ static float fit(const float *logs, const int *classOf, int blank, int columns, 
 static int nearestWord(const float *logs, const BaseModel *model, const int *classOf, int columns, int from, int to,
                        const char *word, int length, char *best) {
     enum { REPLACE, REMOVE, INSERT };
-    int blank = model->outputSize - 1, bestLength = length, capitals = isUpper((unsigned char)word[1]), kept = 1;
-    int capital = isUpper((unsigned char)word[0]);
+    int blank = model->outputSize - 1, bestLength = length, kept = 1;
+    int capitals = isUpper((unsigned char)word[isDigit((unsigned char)word[1]) ? 2 : 1]);
+    int capital = isUpper((unsigned char)word[0]), either = isDigit((unsigned char)word[0]);   // 1 may be I or l
     float top = fit(logs, classOf, blank, columns, from, to, word, length);
     Spelling near[NEAR], found[NEAR];
     // No word fits better than its least likely letter does in its best column
@@ -130,11 +133,12 @@ static int nearestWord(const float *logs, const BaseModel *model, const int *cla
             for (int at = 0; at <= near[n].length; at++)
                 for (int change = REPLACE; change <= INSERT; change++) {
                     if (change != INSERT && at == near[n].length) continue;
-                    if (change == REMOVE && near[n].length <= SHORTEST) continue;
+                    if (change == REMOVE && (near[n].length <= SHORTEST || isDigit((unsigned char)near[n].word[at]))) continue;
                     for (int k = 0; k < (change == REMOVE ? 1 : blank); k++) {
                         char c = model->charMap[k];
                         if (change != REMOVE && seen[k] + WORD_BONUS <= top) continue;
-                        if (change != REMOVE && (!isLetter((unsigned char)c) || isUpper((unsigned char)c) != (capitals || (at == 0 && capital)))) continue;
+                        if (change != REMOVE && !isLetter((unsigned char)c)) continue;
+                        if (change != REMOVE && !(at == 0 && either) && isUpper((unsigned char)c) != (capitals || (at == 0 && capital))) continue;
                         Spelling s = { .length = near[n].length + (change == INSERT) - (change == REMOVE) };
                         int skip = change != INSERT;
                         memcpy(s.word, near[n].word, (size_t)at);
@@ -162,6 +166,23 @@ static int nearestWord(const float *logs, const BaseModel *model, const int *cla
     return bestLength;
 }
 
+// A digit drawn like a letter is one if that spells a listed word, however sure the reader was
+static int spellOut(const char *word, int length, int digit, char *best) {
+    static const char *const twins[] = { "0oO", "1lI", "5sS" };
+    memcpy(best, word, (size_t)length);
+    int capital = digit == 0 || isUpper((unsigned char)word[digit - 1]);
+    for (int t = 0; t < 3; t++) {
+        if (word[digit] != twins[t][0]) continue;
+        best[digit] = twins[t][1];
+        if (digit > 0 && !capital) return wordsKnow(best, length);
+        best[digit] = twins[t][2];
+        if (wordsKnow(best, length)) return 1;
+        best[digit] = twins[t][1];
+        return wordsKnow(best, length);
+    }
+    return 0;
+}
+
 int wordsRepair(const float *scores, const BaseModel *model, int columns, char **text, float **sure) {
     int length = (int)strlen(*text), classes = model->outputSize, blank = classes - 1, letters = 0, doubts = 0;
     for (int i = 0; i < length; i++) doubts += (*sure)[i] < DOUBT;
@@ -185,12 +206,21 @@ int wordsRepair(const float *scores, const BaseModel *model, int columns, char *
     int used = 0;
     for (int i = 0, end; i < length; i = end) {
         float least = 1.0f;
-        for (end = i; end < length && isLetter((unsigned char)(*text)[end]); end++) if ((*sure)[end] < least) least = (*sure)[end];
+        // A digit among letters may be a misread letter, so it belongs to the word
+        int digits = 0, clear = 0, digit = 0;
+        for (end = i; end < length && (isLetter((unsigned char)(*text)[end]) || isDigit((unsigned char)(*text)[end])); end++) {
+            if ((*sure)[end] < least) least = (*sure)[end];
+            if (!isDigit((unsigned char)(*text)[end])) continue;
+            digits++;
+            digit = end - i;
+            clear += (*sure)[end] >= DOUBT;
+        }
         if (end == i) end++;
         char best[LONGEST + 4];
         int old = end - i, now = old;
         const char *word = *text + i;
-        if (letters == length && old >= SHORTEST && old <= LONGEST && least < DOUBT && !wordsKnow(word, old)) {
+        if (digits == 1 && old >= SHORTEST && old <= LONGEST && spellOut(word, old, digit, best)) word = best;
+        else if (letters == length && old >= SHORTEST && old <= LONGEST && least < DOUBT && digits < 2 && !clear && !wordsKnow(word, old)) {
             int from = i > 0 ? start[i - 1] + 1 : 0, to = end < length ? start[end] : columns;
             now = nearestWord(logs, model, classOf, columns, from, to, word, old, best);
             word = best;

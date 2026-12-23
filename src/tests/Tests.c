@@ -1495,6 +1495,41 @@ int testWords(void) {
         free(text);
         free(sure);
     }
+    // b a 1 a b: the digit may be the c it resembles, and nothing of it is left over
+    for (int digitSure = 0; digitSure < 2; digitSure++) {
+        BaseModel digits = { .charMap = "abc1", .outputSize = CLASSES };
+        static const int shown[] = { 1, 0, 3, 0, 1 };
+        float s[CLASSES * COLUMNS] = {0};
+        for (int c = 0; c < COLUMNS; c++) s[(c % 2 ? 4 : shown[c / 2]) * COLUMNS + c] = 9.0f;
+        s[2 * COLUMNS + 4] = 8.0f;
+        char *text = calloc(COLUMNS + 1, 1);
+        float *sure = calloc(COLUMNS, sizeof(float));
+        if (text && sure) {
+            strcpy(text, "ba1ab");
+            for (int i = 0; i < 5; i++) sure[i] = i == 2 && !digitSure ? 0.7f : i == 1 ? 0.9f : 0.999f;
+            EXPECT(wordsRepair(s, &digits, COLUMNS, &text, &sure) == 0 && strcmp(text, digitSure ? "ba1ab" : "bacab") == 0,
+                   digitSure ? "a clear digit stays" : "a doubtful digit in a word becomes a letter");
+        }
+        free(text);
+        free(sure);
+    }
+    // A digit that looks like a letter gives way to a listed word, but only to one
+    f = fopen(path, "w");
+    if (f) { fputs("ideia\nmodelo\n", f); fclose(f); }
+    wordsLoad(path);
+    static const char *const twins[][2] = { { "1deia", "Ideia" }, { "MODEL0", "MODELO" }, { "mode1o", "modelo" }, { "mode1", "mode1" }, { "2deia", "2deia" } };
+    for (int i = 0; i < 5; i++) {
+        char *text = calloc(COLUMNS + 1, 1);
+        float *sure = calloc(COLUMNS, sizeof(float));
+        if (text && sure) {
+            strcpy(text, twins[i][0]);
+            for (int k = 0; k < COLUMNS; k++) sure[k] = 0.999f;
+            sure[2] = 0.9f;   // some doubt, or nothing is looked up
+            EXPECT(wordsRepair(scores, &model, COLUMNS, &text, &sure) == 0 && strcmp(text, twins[i][1]) == 0, twins[i][1]);
+        }
+        free(text);
+        free(sure);
+    }
     // No doubt: the word stays, listed or not
     scores[0 * COLUMNS + 6] = 0.0f;
     char *text = calloc(COLUMNS + 1, 1);
