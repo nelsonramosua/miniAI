@@ -262,7 +262,7 @@ dataset:
 	$(PYTHON) tools/generateCharsMultiFont.py --seed $(DATASET_SEED) --variants $(DATASET_VARIANTS) --digits-only
 
 # Lines of text for the line reader, and its training (about an hour on 16 cores)
-LINES ?= 300000
+LINES ?= 480000
 lines:
 	@ls $(IODIR)/fonts/*.ttf >/dev/null 2>&1 || echo "Tip: run 'make fonts' first; with system fonts only, unseen fonts are read much worse."
 	$(PYTHON) tools/generateLines.py --train $(LINES)

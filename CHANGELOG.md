@@ -11,6 +11,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 - **Line reader**: `train --lines` trains a network that reads whole lines of text without cutting them into letters (CTC). `recognize` and `eval` accept its models. `make lines`, `make train-lines`.
 - Demo page: miniAI reads images in the browser, marks the text found, and compares a feed-forward network with a CNN on single letters. `make web` compiles it to WebAssembly.
+- The line reader knows 133 characters: punctuation, symbols and Portuguese accents. Model files made by earlier versions, of any kind, no longer open and have to be trained again.
 - `recognize --json` prints the text, place and confidence of each line, for other programs.
 - The line reader takes whole screenshots: text on panels and buttons, beside and on pictures, and in columns.
 - Layers for images of any width: `LAYER_LINE_CONV`, `LAYER_LINE_POOL`, `LAYER_RESIDUAL`.

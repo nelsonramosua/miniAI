@@ -7,7 +7,7 @@ colours. Fonts held out for validation only appear in val.lines; those held out 
 neither. Portuguese words come from the dictionary of LibreOffice, downloaded once to IO/fonts.
 
     python3 tools/downloadFonts.py
-    python3 tools/generateLines.py --train 300000
+    python3 tools/generateLines.py --train 480000
     ./miniAI train --lines IO/lines
 """
 import argparse
@@ -386,7 +386,7 @@ def draw_chunk(job):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--output", default="IO/lines")
-    parser.add_argument("--train", type=int, default=300000, help="number of training lines")
+    parser.add_argument("--train", type=int, default=480000, help="number of training lines")
     parser.add_argument("--val", type=int, default=2000, help="number of validation lines")
     parser.add_argument("--jobs", type=int, default=os.cpu_count())
     parser.add_argument("--seed", type=int, default=1)
