@@ -10,13 +10,13 @@ For visual diagrams of every layer, see **[Diagrams](diagrams.html)** — system
 
 ## System Overview
 
-miniAI is organized into four layers that communicate top-down:
+miniAI has four parts, from top to bottom:
 
 ```
-CLI Layer          -> Parses commands and arguments.
-Dataset Layer      -> Loads and prepares training data.
-Core Layer         -> Neural network: forward pass, backprop, gradients.
-Image Layer        -> PNG loading, preprocessing, segmentation.
+Command line  -> Reads options and runs a command. The browser demo enters here too (src/web).
+Datasets      -> Letters and lines of text, training, measurements.
+Networks      -> Layers, models, optimizers, and the line reader.
+Images        -> Finds, cuts and normalizes text in screenshots and photographs.
 ```
 
 ---
@@ -25,31 +25,70 @@ Image Layer        -> PNG loading, preprocessing, segmentation.
 
 ```
 miniAI/
-├── headers/               # Public headers, mirroring src/
-│   ├── core/              # Arena, Tensor, Layer, Optim, ModelInterface, Grad
-│   │   ├── layers/        # Layers.h
-│   │   └── models/        # Sequential.h
-│   ├── cli/               # ArgParse, Commands
-│   ├── dataset/           # Dataset, Metrics, TestUtils
-│   ├── image/             # ImageLoader, ImagePreprocess, Glyph, Segmenter
-│   └── utils/
-├── src/                   # Implementations
-│   ├── core/
-│   │   ├── layers/        # Dense.c, Conv2D.c, MaxPool.c, Activations.c
-│   │   └── models/        # Sequential.c, FeedForward.c, CNN.c
-│   ├── cli/
-│   │   └── commands/      # Train.c, Test.c, Eval.c, Benchmark.c, Recognize.c
-│   ├── dataset/
-│   └── image/
-├── IO/
-│   ├── MemoryDatasets.c/h # Hardcoded static datasets
-│   ├── images/            # PNG training data
-│   ├── models/            # Trained .bin model files
-│   └── configs/           # Saved hyperparameter configs
-├── docs/                  # Documentation source (this site)
-├── tools/                 # Python scripts for PNG generation
-├── AIHeader.h             # Central include — all constants and types
-└── miniAI.c               # Entry point
+├── headers/                   # One header per file in src/, in the same folders
+│
+├── src/
+│   ├── cli/                   # Command line
+│   │   ├── ArgParse.c         # Options
+│   │   ├── Commands.c         # Choice of command
+│   │   ├── Common.c           # Opening datasets, settings and models
+│   │   └── commands/          # Train.c, Test.c, Eval.c, Benchmark.c, Recognize.c
+│   ├── core/                  # Networks
+│   │   ├── Arena.c            # Memory (arena allocator)
+│   │   ├── Tensor.c           # Matrix operations and activations
+│   │   ├── Grad.c             # Derivatives of activations
+│   │   ├── Optim.c            # AdamW, SGD with momentum, gradient clipping
+│   │   ├── ModelInterface.c   # Makes a model by type
+│   │   ├── Ctc.c              # Loss and reading for lines without letter positions
+│   │   ├── Words.c            # Settles doubtful words with a list of known ones
+│   │   ├── layers/            # Dense.c, Conv2D.c, MaxPool.c, Activations.c, LineLayers.c; Layer.c
+│   │   └── models/
+│   │       ├── Sequential.c   # Training, prediction and model files for any list of layers
+│   │       ├── FeedForward.c  # Layers of the feed-forward network
+│   │       ├── CNN.c          # Layers of the convolutional network
+│   │       └── LineReader.c   # Reads lines, screenshots and photographed pages
+│   ├── dataset/               # Data and training
+│   │   ├── Dataset.c          # Letters, built in or from PNGs, split by font
+│   │   ├── LineDataset.c      # Lines of text and the line reader's training loop
+│   │   ├── Metrics.c          # Accuracy, confusions, edit distance; joins letters into text
+│   │   └── TestUtils.c        # Training loop for letters, noise test, benchmark, settings
+│   ├── image/                 # Images
+│   │   ├── ImageLoader.c      # PNG loader
+│   │   ├── ImagePreprocess.c  # Grey levels, threshold, polarity
+│   │   ├── Glyph.c            # Letter normalization shared by training and recognition
+│   │   ├── Segmenter.c        # Cuts a phrase into letters
+│   │   ├── LineLayout.c       # Upper/lower case from letter heights
+│   │   ├── WordContext.c      # Lookalikes (l/I/1, O/0) from the rest of the word
+│   │   ├── LineImage.c        # Normalizes lines of text; columns and reading order
+│   │   ├── ScreenText.c       # Finds text among panels, buttons and pictures
+│   │   ├── Page.c             # Photographs of paper: light, straightening, ruled lines
+│   │   └── HOG.c              # Gradient histograms (not connected to any model yet)
+│   ├── utils/                 # Random.c, TextEncoding.c (UTF-8), Utils.c
+│   ├── web/WebApi.c           # Functions for the browser (make web)
+│   └── tests/                 # Tests.c, UnitTestsConfig.c (make unit-tests)
+│
+├── IO/                        # Input and output
+│   ├── MemoryDatasets.c/.h    # Built-in letters
+│   ├── images/                # digitsPNG/ and alphanumericPNG/ (make dataset, not in git), testPhrases/
+│   ├── fonts/, lines/         # Fonts (make fonts) and lines of text (make lines), not in git
+│   ├── models/                # Trained models (.bin) and words.txt (make words)
+│   ├── configs/               # Best settings found by benchmark
+│   └── external/stb_image.h   # PNG decoder
+│
+├── tools/                     # Python, only to prepare data and documentation
+│   ├── downloadFonts.py       # Fonts for training, listed in googleFonts.tsv (make fonts)
+│   ├── generateCharsMultiFont.py # PNG letters (make dataset)
+│   ├── generateLines.py       # Labelled lines for the line reader (make lines)
+│   ├── makeWords.py           # List of known words (make words)
+│   ├── captureScreens.py      # Labelled lines from real web pages, listed in screenPages.tsv
+│   ├── generatePhrases.py     # Test phrases
+│   ├── generateChars.py       # PNG letters in one font
+│   └── drawDiagrams.py        # The diagrams (make diagrams)
+│
+├── .github/workflows/         # CI, releases, documentation (docs/) and website with the demo (website/)
+├── AIHeader.h                 # Constants
+├── miniAI.c                   # Entry point
+└── Makefile
 ```
 
 ---
@@ -65,8 +104,8 @@ Two arenas are used at runtime:
 - **`scratch`** — temporary (activations per forward pass, reset between iterations)
 
 ```c
-Arena *perm    = arenaInit(16 * MB);
-Arena *scratch = arenaInit(4 * MB);
+Arena *perm    = arenaInit(MODEL_ARENA);   // 64 MB
+Arena *scratch = arenaInit(16 * MB);       // READ_ARENA, 384 MB, to read lines
 
 // ... training loop ...
 arenaReset(scratch);  // free all temporaries instantly
@@ -89,23 +128,32 @@ Inner loops are parallelized with `#pragma omp parallel for`.
 
 ### Model Interface (`src/core/ModelInterface.c`)
 
-Polymorphic model interface with virtual table dispatch. Supports multiple model types (FeedForward, CNN) through a common API.
+Polymorphic model interface with virtual table dispatch. Supports multiple model types (FeedForward, CNN, line reader) through a common API.
 
 ```c
 typedef struct BaseModel {
     const ModelVTable *vtable;   // Virtual function table
-    ModelType type;              // MODEL_FEEDFORWARD or MODEL_CNN
+    ModelType type;              // MODEL_FEEDFORWARD, MODEL_CNN or MODEL_LINE
     int inputSize, outputSize;
+    int preprocess;              // How its training images were prepared
+    char charMap[256];           // Character of each class
 } BaseModel;
 ```
 
 ### Layers (`src/core/layers/`)
 
-Dense, Conv2D, MaxPool, ReLU and Dropout. Each implements `forward` and `backward` on whole batches (`headers/core/Layer.h`). Threads split the work so that results do not depend on how many there are.
+Dense, Conv2D, MaxPool, ReLU and Dropout, and for lines of any width: LineConv, LinePool and Residual. Each implements `forward` and `backward` on whole batches (`headers/core/Layer.h`). Threads split the work so that results do not depend on how many there are.
 
 ### Sequential Model (`src/core/models/Sequential.c`)
 
 Runs a list of layers and implements the model interface: training step, prediction, and model files. `FeedForward.c` and `CNN.c` only list their layers. Files store the layer list, so `modelOpen()` needs nothing but the path.
+
+### Line Reader (`src/core/models/LineReader.c`)
+
+Reads whole lines without cutting them into letters. Convolutions give a score per character for every two columns, and
+`ctcRead()` (`src/core/Ctc.c`) turns the columns into text. The same file reads whole images: `lineReaderReadLines()` for
+screens, `lineReaderReadPhoto()` for photographed pages, and `lineReaderReadAny()`, which decides between them.
+`src/core/Words.c` settles doubtful words with an optional list.
 
 ### Optimizers (`src/core/Optim.c`)
 
@@ -113,7 +161,7 @@ AdamW and SGD with momentum, with clipping of the whole gradient's norm.
 
 ### Grad (`src/core/Grad.c`)
 
-- **`Grad.c`** — backpropagation helpers: delta propagation through ReLU derivative, gradient accumulation.
+Derivatives of activations, used by the unit tests. Backpropagation itself is in each layer.
 
 ---
 
@@ -146,7 +194,7 @@ Forward pass
 Top-1 prediction + confidence
 ```
 
-### Phrase Recognition
+### Phrase Recognition (models for single letters)
 
 ```
 Input PNG
@@ -156,8 +204,22 @@ Input PNG
 For each character segment:
   ↓  same glyph normalization as training
   ↓  forward pass
-  ↓  top-1 prediction
+  ↓  probabilities
+Upper/lower case from letter heights, lookalikes from the rest of the word
+  ↓
 Assemble string
+```
+
+### Line Reader
+
+```
+Screenshot                              Photograph of a page
+  ↓  make panels and buttons plain        ↓  even out the light, straighten
+  ↓  find pieces of text, columns         ↓  erase ruled lines, cut out each line
+        ↓                                       ↓
+        each line: 24 rows of ink  →  network  →  CTC  →  known words
+        ↓
+Lines in reading order, with places and confidence
 ```
 
 ---
@@ -189,7 +251,7 @@ All compile-time defaults live in `AIHeader.h`. Runtime overrides come from `IO/
 2. Add dispatch case in `src/cli/Commands.c`.
 3. Add flag parsing in `src/cli/ArgParse.c`.
 4. Update help text.
-5. Update `docs/api.md`.
+5. Update `.github/workflows/docs/api.md`.
 
 ### New layer or activation function
 
@@ -199,6 +261,6 @@ All compile-time defaults live in `AIHeader.h`. Runtime overrides come from `IO/
 
 ### New dataset type
 
-1. Add to `src/dataset/Dataset.c`.
+1. Add to `src/dataset/Dataset.c`. Lines of text are in `src/dataset/LineDataset.c`.
 2. Add static data in `IO/MemoryDatasets.c` (if static) or a new `IO/images/` subfolder (if PNG).
 3. Add dataset enum and string in `headers/dataset/Dataset.h`.

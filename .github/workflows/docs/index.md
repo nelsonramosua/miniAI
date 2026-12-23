@@ -10,8 +10,8 @@ Select a section from the sidebar to explore the documentation.
 
 <br>
 
-**miniAI** is a feed-forward neural network built entirely in pure C — no ML libraries, no dependencies.
+**miniAI** reads text in screenshots and photographs, in English and Portuguese, with neural networks built entirely in pure C: no ML libraries, no dependencies. **[Try it in your browser](demo/)**: images stay on your computer.
 
-Features backpropagation, custom arena memory management, PNG image processing, and automated hyperparameter optimization.
+Inside: layers with their own backpropagation, a feed-forward network and a CNN for single letters, a line reader trained with CTC, AdamW, arena memory management, and image processing.
 
-Also ships with a robust CI/CD system for multi-platform builds, automated releases, and Docker support.
+Also ships with a CI/CD system for multi-platform builds, automated releases, and Docker support.

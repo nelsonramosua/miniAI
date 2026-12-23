@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>miniAI text reader</title>
+<meta name="claude:search" content="A page that reads the text in an image (OCR) with miniAI, a small neural network written in C that runs in the browser. Drop, paste or choose an image: every line found is marked with a yellow highlighter on the picture and written out beside it. Lower down, a feed-forward network and a CNN name a letter you draw.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="demo.css">
+</head>
+<body>
+<header>
+  <a class="name" href="../index.html"><mark>mini</mark>AI</a>
+  <a href="https://github.com/nelsonramosua/miniAI">Source on GitHub</a>
+</header>
+
+<main>
+  <div class="head">
+    <div>
+      <h1>Read the text in an image</h1>
+      <p>A neural network written from scratch in C, running on your device. Drop, paste or choose a screenshot or a photo of a page; it is not uploaded.</p>
+    </div>
+    <div class="tools">
+      <input id="file" type="file" accept="image/*"><label class="main" for="file">Choose image</label>
+    </div>
+  </div>
+
+  <div class="desk">
+    <section class="well" aria-label="Image">
+      <div class="stage"><div id="sheet"><canvas id="canvas"></canvas><div id="marks"></div></div></div>
+      <div class="strip" id="examples" role="group" aria-label="Example images"></div>
+    </section>
+    <section class="text" aria-label="Text found">
+      <div class="bar"><h2 id="status" role="status">Loading</h2><button id="copy" type="button" disabled>Copy all</button></div>
+      <ol id="lines"></ol>
+    </section>
+  </div>
+
+  <section class="words" aria-labelledby="words-title">
+    <h2 id="words-title">Known words</h2>
+    <div class="lists" id="lists">
+      <label class="check"><input type="checkbox" value="words/en.txt" checked> English</label>
+      <label class="check"><input type="checkbox" value="words/pt.txt" checked> Portuguese</label>
+      <input id="list-file" type="file" accept=".txt,.dic,text/plain" aria-describedby="words-note"><label class="add" for="list-file">Add a word list</label>
+    </div>
+    <p id="words-note">A doubtful word becomes a listed one that also fits the image. Your list can be .txt with one word per line, or .dic, and stays on your device. The network has only learned the letters of English and Portuguese, so words with other letters are skipped.</p>
+    <p id="words-status" role="status"></p>
+    <p class="credit">English list: SCOWL, Kevin Atkinson. Portuguese list: José João de Almeida, Rui Vilela and Alberto Simões, Universidade do Minho, under GPL, LGPL or MPL. <a href="words/LICENSES.txt">Licences and sources</a></p>
+  </section>
+
+  <section class="why">
+    <div class="lead"><h2>Why it reads whole lines</h2>
+    <p>The first versions of miniAI cut text into letters and named them one by one. When letters touch, the cuts land in the wrong place, and no network can name half of two letters.</p></div>
+    <div class="pair">
+      <figure><div class="shot" id="cut"></div><figcaption><b>Cut into letters</b><span id="cut-text">Reading</span></figcaption></figure>
+      <figure><div class="shot" id="whole"></div><figcaption><b>Read as a line</b><span id="whole-text">Reading</span></figcaption></figure>
+    </div>
+  </section>
+
+  <section class="letters">
+    <div class="lead"><h2>Naming a single letter</h2>
+    <p>With one letter there is nothing to cut, so two kinds of network can be compared fairly. Both learned from the same 7,200 pictures.</p></div>
+    <div class="bench">
+      <div class="pad">
+        <canvas id="pad" width="280" height="280" aria-label="Drawing area for one letter"></canvas>
+        <div class="row"><label for="typed">Draw, or type one</label><input id="typed" maxlength="1" value="R" autocomplete="off" autocapitalize="off"><button id="clear" type="button">Clear</button></div>
+      </div>
+      <article data-net="ff"><h3>Feed-forward</h3><canvas class="seen" width="16" height="16" aria-label="What the network receives"></canvas><ol class="guesses"></ol>
+        <p>Takes 256 separate numbers and does not know which pixels are neighbours. 163,000 weights, 89.3% of letters right.</p></article>
+      <article data-net="cnn"><h3>Convolutional (CNN)</h3><canvas class="seen" width="16" height="16" aria-label="What the network receives"></canvas><ol class="guesses"></ol>
+        <p>Looks for strokes with small filters that slide over the picture. 50,000 weights, 91.4% of letters right.</p></article>
+    </div>
+    <p class="note">Measured on 1,381 letters in fonts neither network had seen. Printed letters only: handwriting is not part of what they learned.</p>
+  </section>
+</main>
+<script src="demo.js"></script>
+</body>
+</html>

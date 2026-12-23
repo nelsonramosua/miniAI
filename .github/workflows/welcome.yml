@@ -34,7 +34,7 @@ jobs:
             A maintainer will review your issue shortly.
             
             **Useful links:**
-            - [Contributing Guidelines](https://github.com/nelsonramosua/miniAI/blob/main/CONTRIBUTING.md)
+            - [Contributing Guidelines](https://github.com/nelsonramosua/miniAI/blob/main/.github/CONTRIBUTING.md)
             - [Documentation](https://nelsonramosua.github.io/miniAI/)
 
           pr_message: |
@@ -43,7 +43,7 @@ jobs:
             Thanks for your first Pull Request! We're excited to review your contribution.
 
             **Before merging, please ensure:**
-            - [ ] You've read our [Contributing Guidelines](https://github.com/nelsonramosua/miniAI/blob/main/CONTRIBUTING.md).
+            - [ ] You've read our [Contributing Guidelines](https://github.com/nelsonramosua/miniAI/blob/main/.github/CONTRIBUTING.md).
             - [ ] Your code follows our style guide (pex, 4 spaces, camelCase functions).
             - [ ] You've tested your changes locally.
             - [ ] Your commit messages are descriptive.

@@ -77,7 +77,7 @@ When using miniAI:
 
 ### Memory Management
 - miniAI uses custom arena allocators for performance.
-- Bounded by `ARENA_SIZE` to prevent excessive memory allocation.
+- Each arena has a fixed size (`MODEL_ARENA`, `READ_ARENA` in `AIHeader.h`), which bounds what a model or an image can use.
 - All allocations are checked for NULL returns.
 
 ### Input Processing
@@ -87,7 +87,7 @@ When using miniAI:
 
 ### Model Files
 - Binary format with version checking.
-- Dimension validation on load.
+- Header, layers and sizes are validated on load; damaged or old files are refused.
 - No executable code in model files.
 
 ---

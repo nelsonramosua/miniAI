@@ -344,14 +344,16 @@ static int straighten(Page *page) {
             *to = (uint8_t)((p[0] * (1 - fx) + p[1] * fx) * (1 - fy) + (p[width] * (1 - fx) + p[width + 1] * fx) * fy + 0.5f);
         }
     free(page->gray);
-    *page = (Page){ out, outW, outH, page->ink };
+    *page = (Page){ .gray = out, .width = outW, .height = outH, .ink = page->ink,
+                    .view = { .left = left, .top = top, .across = across, .acrossBend = acrossBend, .down = down, .downBend = downBend,
+                              .width = width, .height = height } };
     return 0;
 }
 
 // Paper also bends. Follows the slope of nearby rules across the page and moves every column up or
 // down until they are level.
 static int flatten(Page *page) {
-    enum { STEP = 32, PIECE = 64 };
+    enum { STEP = PAGE_RISE_STEP, PIECE = 64 };
     int width = page->width, height = page->height, side = maxI(width, height);
     int cols = width / STEP + 2, rows = height / STEP + 2;
     Strokes s;
@@ -401,8 +403,10 @@ static int flatten(Page *page) {
                 (uint8_t)(page->gray[(size_t)y0 * width + x] * (1 - f) + page->gray[(size_t)(y0 + 1) * width + x] * f + 0.5f);
         }
     free(slope);
-    free(weight);
-    if (!ok) { free(out); return -1; }
+    if (!ok) { free(weight); free(out); return -1; }
+    page->view.rise = weight;
+    page->view.riseCols = cols;
+    page->view.riseRows = rows;
     free(page->gray);
     page->gray = out;
     return 0;
@@ -494,7 +498,8 @@ static int inkLevel(const Page *page) {
 }
 
 int pageFromPhoto(const RawImage *img, Page *page) {
-    *page = (Page){ evenLight(img), img->width, img->height, INK };
+    *page = (Page){ .gray = evenLight(img), .width = img->width, .height = img->height, .ink = INK,
+                    .view = { .left = -(float)img->width / 2, .top = -(float)img->height / 2, .width = img->width, .height = img->height } };
     if (page->gray) page->ink = inkLevel(page);
     int side = maxI(img->width, img->height), ok = page->gray && straighten(page) == 0 && flatten(page) == 0;
     uint8_t *turned = ok ? transpose(page->gray, page->width, page->height) : NULL;
@@ -512,7 +517,22 @@ int pageFromPhoto(const RawImage *img, Page *page) {
 
 void pageFree(Page *page) {
     free(page->gray);
+    free(page->view.rise);
     *page = (Page){0};
+}
+
+void pageToPhoto(const Page *page, float x, float y, float *photoX, float *photoY) {
+    const PageView *v = &page->view;
+    if (v->rise) {
+        float gx = fminf(fmaxf(x / PAGE_RISE_STEP, 0.0f), (float)v->riseCols - 1.001f), gy = fminf(fmaxf(y / PAGE_RISE_STEP, 0.0f), (float)v->riseRows - 1.001f);
+        int c = (int)gx, r = (int)gy;
+        float fx = gx - (float)c, fy = gy - (float)r;
+        const float *a = v->rise + r * v->riseCols + c, *b = a + v->riseCols;
+        y += (a[0] * (1 - fx) + a[1] * fx) * (1 - fy) + (b[0] * (1 - fx) + b[1] * fx) * fy;
+    }
+    float X = v->left + x, Y = v->top + y, q = fmaxf(0.2f, 1 + v->acrossBend * X + v->downBend * Y);
+    *photoX = (X + v->down * Y) / q + (float)v->width / 2;
+    *photoY = (v->across * X + Y) / q + (float)v->height / 2;
 }
 
 // ---- Text ----
@@ -577,7 +597,7 @@ static int levelText(PageText *t, const Blob *blobs, const int *textOf, int kept
         for (int i = 0; i < kept; i++) {
             const GlyphBox *b = &blobs[i].box;
             if (textOf[i] != mine || (b->y1 - b->y0 + 1) * 2 < usual) continue;
-            double x = ((b->x0 + b->x1) / 2.0 - t->box.x0 - half) / half, y = b->y1 - t->box.y0;
+            double x = ((b->x0 + b->x1) / 2.0 - (t->box.x0 - t->margin) - half) / half, y = b->y1 - t->box.y0;
             // Tails of g, p and q hang below the line, so they count less far than what is above
             double off = y - (curve[0] + curve[1] * x + curve[2] * x * x);
             if (round && (off > limit * 0.6f || -off > limit)) continue;
@@ -608,9 +628,45 @@ static int levelText(PageText *t, const Blob *blobs, const int *textOf, int kept
             out[(size_t)y * t->width + x] = (uint8_t)((float)a * (1 - f) + (float)b * f + 0.5f);
         }
     }
+    // The letters now stand between two rows of the levelled text
+    int first = height, last = -1;
+    for (int y = 0; y < height; y++)
+        for (int x = 0; x < t->width; x++)
+            if (out[(size_t)y * t->width + x] < PALE_INK) { if (y < first) first = y; last = y; break; }
+    if (last >= first) {
+        t->top = (float)(t->box.y0 - t->margin - extra + first);
+        t->bottom = (float)(t->box.y0 - t->margin - extra + last);
+        double inner = (t->box.x1 - t->box.x0) / 2.0 / half;   // without the margin
+        t->slope = (float)(curve[1] * inner);
+        t->bend = (float)(curve[2] * inner * inner);
+    }
     free(t->gray);
     t->gray = out;
     t->height = height;
+    return 0;
+}
+
+// Gives every pixel within `reach` of a labelled one the label nearest to it; -1 is no label
+static int spreadLabels(int *label, int width, int height, int reach) {
+    size_t total = (size_t)width * height;
+    int *steps = malloc(total * sizeof(int));   // distance: 3 across, 4 diagonally
+    if (!steps) return -1;
+    for (size_t i = 0; i < total; i++) steps[i] = label[i] >= 0 ? 0 : 3 * reach + 1;
+    for (int pass = 0; pass < 2; pass++) {
+        int way = pass ? -1 : 1;
+        for (int row = 0; row < height; row++)
+            for (int col = 0; col < width; col++) {
+                int x = pass ? width - 1 - col : col, y = pass ? height - 1 - row : row, at = y * width + x;
+                const int from[4][3] = { { -way, 0, 3 }, { 0, -way, 3 }, { -way, -way, 4 }, { way, -way, 4 } };
+                for (int k = 0; k < 4; k++) {
+                    int nx = x + from[k][0], ny = y + from[k][1];
+                    if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+                    int d = steps[ny * width + nx] + from[k][2];
+                    if (d < steps[at]) { steps[at] = d; label[at] = label[ny * width + nx]; }
+                }
+            }
+    }
+    free(steps);
     return 0;
 }
 
@@ -678,26 +734,31 @@ PageText* pageFindText(const Page *page, int *count) {
         t->x0 = minI(t->x0, b->x0); t->x1 = maxI(t->x1, b->x1);
         t->y0 = minI(t->y0, b->y0); t->y1 = maxI(t->y1, b->y1);
     }
+    // Dots and commas can stand alone, and thin strokes are paler than ink. Each belongs to the text
+    // nearest to it. Texts lower than half a letter are such marks, or dirt.
+    int reach = maxI(2, usual / 2);
+    for (size_t i = 0; i < total; i++) {
+        int s = slot[label[i]];
+        label[i] = s >= 0 ? textOf[findRoot(blobs, s)] : -1;
+        if (label[i] >= 0 && texts[label[i]].box.y1 - texts[label[i]].box.y0 + 1 < usual / 2) label[i] = -1;
+    }
+    if (spreadLabels(label, width, height, reach) != 0) { pageTextFree(texts, found); texts = NULL; found = 0; goto cleanup; }
     for (int i = 0; i < found; i++) {
         PageText *t = &texts[i];
-        t->width = t->box.x1 - t->box.x0 + 5;
-        t->height = t->box.y1 - t->box.y0 + 5;
-        // Dashes and dirt: lower than half a letter
-        if (t->height - 4 < usual / 2) continue;
+        t->margin = reach + 1;
+        t->width = t->box.x1 - t->box.x0 + 1 + 2 * t->margin;
+        t->height = t->box.y1 - t->box.y0 + 1 + 2 * t->margin;
+        t->top = (float)t->box.y0;
+        t->bottom = (float)t->box.y1;
+        if (t->box.y1 - t->box.y0 + 1 < usual / 2) continue;
         t->gray = malloc((size_t)t->width * (size_t)t->height);
         if (!t->gray) { pageTextFree(texts, found); texts = NULL; found = 0; goto cleanup; }
-        memset(t->gray, 255, (size_t)t->width * (size_t)t->height);
-        for (int y = maxI(0, t->box.y0 - 1); y <= minI(height - 1, t->box.y1 + 1); y++)
-            for (int x = maxI(0, t->box.x0 - 1); x <= minI(width - 1, t->box.x1 + 1); x++) {
-                // The pale edge of a letter counts as part of it
-                int mine = 0;
-                for (int dy = -1; dy <= 1 && !mine; dy++)
-                    for (int dx = -1; dx <= 1 && !mine; dx++) {
-                        if (x + dx < 0 || x + dx >= width || y + dy < 0 || y + dy >= height) continue;
-                        int s = slot[label[(size_t)(y + dy) * width + x + dx]];
-                        mine = s >= 0 && textOf[findRoot(blobs, s)] == i;
-                    }
-                if (mine) t->gray[(size_t)(y - t->box.y0 + 2) * t->width + x - t->box.x0 + 2] = page->gray[(size_t)y * width + x];
+        int left = t->box.x0 - t->margin, top = t->box.y0 - t->margin;
+        for (int y = 0; y < t->height; y++)
+            for (int x = 0; x < t->width; x++) {
+                int px = left + x, py = top + y;
+                int mine = px >= 0 && px < width && py >= 0 && py < height && label[(size_t)py * width + px] == i;
+                t->gray[(size_t)y * t->width + x] = mine ? page->gray[(size_t)py * width + px] : 255;
             }
     }
     for (int i = 0; i < kept; i++) label[i] = textOf[findRoot(blobs, i)];   // label is done; now text of each blob

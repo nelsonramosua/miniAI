@@ -1,4 +1,5 @@
 #include "../../headers/tests/Tests.h"
+#include "../../headers/core/Words.h"
 #include "../../headers/core/Arena.h"
 #include "../../headers/core/Tensor.h"
 #include "../../headers/core/Grad.h"
@@ -1455,7 +1456,7 @@ int testLookalikes(void) {
         { "Artemis lll Short", "Artemis III Short" }, { "AP| Reference", "API Reference" }, { "Il", "II" },
         { "CONTROlS", "CONTROIS" }, { "he|lo", "hello" },
         { "we'll I'll", "we'll I'll" }, { "a | b || c", "a | b || c" }, { "getItem Illinois all", "getItem Illinois all" },
-        { "ls -l", "ls -l" }, { "Al", "Al" }, { "", "" },
+        { "ls -l", "ls -l" }, { "DECEMBER l, 2026", "DECEMBER 1, 2026" }, { "l'eau", "l'eau" }, { "Al", "Al" }, { "", "" },
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         char text[64];
@@ -1463,6 +1464,85 @@ int testLookalikes(void) {
         fixLookalikes(text);
         EXPECT(strcmp(text, cases[i][1]) == 0, cases[i][1]);
     }
+    return g_failed;
+}
+
+int testWords(void) {
+    suiteBegin("Known words");
+    const char *path = "/tmp/miniAI_words_test.txt";
+    FILE *f = fopen(path, "w");
+    if (f) { fputs("bacab\naç\n", f); fclose(f); }
+    EXPECT(wordsLoad(path) == 2 && wordsKnow("BaCab", 5) && wordsKnow("A\307", 2) && !wordsKnow("baca", 4), "a list is loaded, whatever the case");
+
+    // The image says b a c c b, with doubts about the second c: a is nearly as likely
+    enum { COLUMNS = 10, CLASSES = 5 };   // a, b, c, space and nothing new
+    BaseModel model = { .charMap = "abc ", .outputSize = CLASSES };
+    static const int seen[] = { 1, 0, 2, 2, 1 };
+    float scores[CLASSES * COLUMNS] = {0};
+    for (int c = 0; c < COLUMNS; c++) scores[(c % 2 ? 4 : seen[c / 2]) * COLUMNS + c] = 9.0f;
+    scores[0 * COLUMNS + 6] = 8.0f;
+    for (int listed = 0; listed < 2; listed++) {
+        int classes[COLUMNS];
+        char *text = calloc(COLUMNS + 1, 1);
+        float *sure = calloc(COLUMNS, sizeof(float));
+        if (!text || !sure) { free(text); free(sure); break; }
+        int length = ctcRead(scores, CLASSES, COLUMNS, classes, sure);
+        for (int i = 0; i < length; i++) text[i] = model.charMap[classes[i]];
+        if (!listed) wordsFree();
+        else wordsLoad(path);
+        EXPECT(wordsRepair(scores, &model, COLUMNS, &text, &sure) == 0 && strcmp(text, listed ? "bacab" : "baccb") == 0,
+               listed ? "a doubtful word becomes the listed one that fits" : "without a list the text stays as read");
+        free(text);
+        free(sure);
+    }
+    // b a 1 a b: the digit may be the c it resembles, and nothing of it is left over
+    for (int digitSure = 0; digitSure < 2; digitSure++) {
+        BaseModel digits = { .charMap = "abc1", .outputSize = CLASSES };
+        static const int shown[] = { 1, 0, 3, 0, 1 };
+        float s[CLASSES * COLUMNS] = {0};
+        for (int c = 0; c < COLUMNS; c++) s[(c % 2 ? 4 : shown[c / 2]) * COLUMNS + c] = 9.0f;
+        s[2 * COLUMNS + 4] = 8.0f;
+        char *text = calloc(COLUMNS + 1, 1);
+        float *sure = calloc(COLUMNS, sizeof(float));
+        if (text && sure) {
+            strcpy(text, "ba1ab");
+            for (int i = 0; i < 5; i++) sure[i] = i == 2 && !digitSure ? 0.7f : i == 1 ? 0.9f : 0.999f;
+            EXPECT(wordsRepair(s, &digits, COLUMNS, &text, &sure) == 0 && strcmp(text, digitSure ? "ba1ab" : "bacab") == 0,
+                   digitSure ? "a clear digit stays" : "a doubtful digit in a word becomes a letter");
+        }
+        free(text);
+        free(sure);
+    }
+    // A digit that looks like a letter gives way to a listed word, but only to one
+    f = fopen(path, "w");
+    if (f) { fputs("ideia\nmodelo\n", f); fclose(f); }
+    wordsLoad(path);
+    static const char *const twins[][2] = { { "1deia", "Ideia" }, { "MODEL0", "MODELO" }, { "mode1o", "modelo" }, { "mode1", "mode1" }, { "2deia", "2deia" } };
+    for (int i = 0; i < 5; i++) {
+        char *text = calloc(COLUMNS + 1, 1);
+        float *sure = calloc(COLUMNS, sizeof(float));
+        if (text && sure) {
+            strcpy(text, twins[i][0]);
+            for (int k = 0; k < COLUMNS; k++) sure[k] = 0.999f;
+            sure[2] = 0.9f;   // some doubt, or nothing is looked up
+            EXPECT(wordsRepair(scores, &model, COLUMNS, &text, &sure) == 0 && strcmp(text, twins[i][1]) == 0, twins[i][1]);
+        }
+        free(text);
+        free(sure);
+    }
+    // No doubt: the word stays, listed or not
+    scores[0 * COLUMNS + 6] = 0.0f;
+    char *text = calloc(COLUMNS + 1, 1);
+    float *sure = calloc(COLUMNS, sizeof(float));
+    if (text && sure) {
+        strcpy(text, "baccb");
+        for (int i = 0; i < 5; i++) sure[i] = 0.999f;
+        EXPECT(wordsRepair(scores, &model, COLUMNS, &text, &sure) == 0 && strcmp(text, "baccb") == 0, "a clear word stays as read");
+    }
+    free(text);
+    free(sure);
+    wordsFree();
+    remove(path);
     return g_failed;
 }
 
@@ -1614,6 +1694,10 @@ int testReadLines(void) {
             EXPECT(strcmp(lines[0].text, "A") == 0 && lines[0].confidence[0] > 0.99f, "each has its text and confidence");
             EXPECT(a.x0 == 20 && a.y0 == 20 && a.x1 == 96 && a.y1 == 31 && b.x0 == 20 && b.y0 == 70 && b.x1 == 76, "and its place on the image");
         }
+        char *json = lines ? textLinesToJson(lines, count, W, H) : NULL;
+        EXPECT(json && strstr(json, "{\"width\": 300, \"height\": 120, \"lines\": [") == json &&
+               strstr(json, "{\"text\": \"A\", \"x\": 20, \"y\": 70, \"width\": 57, \"height\": 12, \"confidence\": 1.000, \"parts\": [[20, 70, 57, 12]]}\n]}"), "and as JSON");
+        free(json);
         textLinesFree(lines, count);
         char *text = lineReaderReadImage(model, &img, scratch, NULL);
         EXPECT(text && strcmp(text, "A\nA") == 0, "as text there is one line per line");
@@ -1764,6 +1848,11 @@ int testPhotographedPage(void) {
             EXPECT(texts[1].box.y1 - texts[1].box.y0 < 27, "the page was straightened");
             int width = texts[0].box.x1 - texts[0].box.x0;
             EXPECT(width > 290 && width < 330 && texts[0].box.y1 - texts[0].box.y0 >= 20, "letters standing on a rule stay whole");
+            // The upper left corner of the second line is at (163, 250) on the sheet
+            float slope = turned ? 0.06f : 0.0f, u = 163.0f - 330.0f, v = 250.0f - 210.0f, x, y;
+            pageToPhoto(&page, (float)texts[1].box.x0, texts[1].top - texts[1].slope + texts[1].bend, &x, &y);
+            EXPECT(fabsf(x - (330.0f + (u - slope * v) / (1 + slope * slope))) < 4.0f && fabsf(y - (210.0f + (v + slope * u) / (1 + slope * slope))) < 4.0f,
+                   "a place on the page is found again on the photograph");
         }
         pageTextFree(texts, count);
         pageFree(&page);
@@ -1786,6 +1875,24 @@ int testPhotographedPage(void) {
         pageFree(&page);
     }
 
+    // A pale comma under the last letter of the first line, and a dot as dark as ink over the first
+    img = photographSheet(0.0f, 0);
+    for (int y = 0; y < 5; y++)
+        for (int x = 0; x < 4; x++)
+            for (int c = 0; c < 3; c++) {
+                img.data[3 * ((174 + y) * img.width + 480 + x) + c] = (unsigned char)(img.data[3 * ((174 + y) * img.width + 480 + x) + c] * 0.88f);
+                img.data[3 * ((143 + y) * img.width + 163 + x) + c] = 40;
+            }
+    if (pageFromPhoto(&img, &page) == 0) {
+        PageText *texts = pageFindText(&page, &count);
+        int first = 1000, last = 0;
+        for (int i = 0; texts && count == 2 && i < texts[0].width * texts[0].height; i++)
+            if (texts[0].gray[i] < 240) { int y = i / texts[0].width; if (y < first) first = y; if (y > last) last = y; }
+        EXPECT(last - first >= 32, "pale commas and loose dots stay with their line");
+        pageTextFree(texts, count);
+        pageFree(&page);
+    }
+
     // A deep shadow over the left half is not table
     img = photographSheet(0.0f, 0);
     for (int y = 0; y < img.height; y++)
@@ -1799,6 +1906,19 @@ int testPhotographedPage(void) {
         pageTextFree(texts, count);
         pageFree(&page);
     }
+
+    char word[] = "a";
+    float sure[] = { 1.0f };
+    GlyphBox part = { 1, 2, 30, 14 };
+    TextEdges edges = { .x = { 1 }, .top = { 2 }, .lowerX = { 3 }, .bottom = { 14 } };
+    TextLine line = { word, sure, part, &part, 1, &edges };
+    char *json = textLinesToJson(&line, 1, 40, 20);
+    EXPECT(json && strstr(json, "\"parts\": [[1, 2, 30, 13]], \"edges\": [[[1, 2, 3, 14], [0, 0, 0, 0],") && strstr(json, "[0, 0, 0, 0]]]}\n]}"), "edges of text on a photograph as JSON");
+    free(json);
+    for (int n = 0; n < EDGE_POINTS; n++) edges.x[n] = edges.top[n] = edges.lowerX[n] = edges.bottom[n] = -1e38f;
+    json = textLinesToJson(&line, 1, 40, 20);
+    EXPECT(json && strlen(json) > EDGE_POINTS * 4 * 39 && strstr(json, "]]]}\n]}"), "numbers of any length fit in the JSON");
+    free(json);
 
     unsigned char blank[3 * 20 * 20];
     memset(blank, 240, sizeof(blank));
@@ -1842,6 +1962,7 @@ int runAllTests(void) {
     testLineLayers();
     testTextEncoding();
     testLookalikes();
+    testWords();
     testLoneShapes();
     testLineImages();
     testScreenPieces();

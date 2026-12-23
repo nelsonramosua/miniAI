@@ -1,11 +1,14 @@
 #include "../../../headers/core/models/LineReader.h"
 #include "../../../headers/core/Ctc.h"
+#include "../../../headers/core/Words.h"
 #include "../../../headers/image/ImagePreprocess.h"
 #include "../../../headers/image/LineImage.h"
 #include "../../../headers/image/ScreenText.h"
 #include "../../../headers/image/WordContext.h"
+#include "../../../headers/utils/TextEncoding.h"
 #include "../../../headers/image/Page.h"
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +18,8 @@
 #define TRUSTED_LENGTH 40            // characters
 #define PHOTO_MIN_CONFIDENCE 0.75f   // on paper, for text followed along its line
 #define PHOTO_FLAT_CONFIDENCE 0.9f   // and for pieces found as on a screen
+#define SURE_OF_SCREEN 0.993f        // mean confidence above which an image is not tried as a photograph
+#define PHOTO_ADVANTAGE 1.1f         // how much more a photograph must give; screens gave at most 1.06
 #define LONE_INK 60                   // of 255; fainter columns separate shapes
 #define LONE_WIDTH 4                  // narrower ones may be specks
 #define LONE_DOUBT 5.0f               // how far behind "nothing new" its character may score
@@ -87,8 +92,8 @@ char* lineReaderRead(BaseModel *model, const uint8_t *line, int width, Arena *sc
     if (!scores) return NULL;
     int *classes = malloc((size_t)columns * sizeof(int));
     char *text = malloc((size_t)columns + 1);
-    float *sure = confidences ? malloc((size_t)columns * sizeof(float)) : NULL;
-    if (!classes || !text || (confidences && !sure)) {
+    float *sure = malloc((size_t)columns * sizeof(float));
+    if (!classes || !text || !sure) {
         free(classes); free(text); free(sure);
         return NULL;
     }
@@ -98,9 +103,11 @@ char* lineReaderRead(BaseModel *model, const uint8_t *line, int width, Arena *sc
     int length = ctcRead(scores->data, model->outputSize, columns, classes, sure);
     for (int i = 0; i < length; i++) text[i] = model->charMap[classes[i]];
     text[length] = '\0';
-    fixLookalikes(text);
     free(classes);
+    fixLookalikes(text);
+    if (wordsRepair(scores->data, model, columns, &text, &sure) != 0) { free(text); free(sure); return NULL; }
     if (confidences) *confidences = sure;
+    else free(sure);
     return text;
 }
 
@@ -258,6 +265,10 @@ static TextLine* composeLines(Candidates *all, int width, int height, int *count
         if (c->box.y0 < line->box.y0) line->box.y0 = c->box.y0;
         if (c->box.x1 > line->box.x1) line->box.x1 = c->box.x1;
         if (c->box.y1 > line->box.y1) line->box.y1 = c->box.y1;
+        GlyphBox *parts = realloc(line->parts, (size_t)(line->partCount + 1) * sizeof(GlyphBox));
+        if (!parts) { all->failed = 1; break; }
+        line->parts = parts;
+        line->parts[line->partCount++] = c->box;
         all->failed = append(line, ' ', c->text, c->sure) != 0;
     }
     for (int i = 0; i < all->count; i++) { free(all->items[i].text); free(all->items[i].sure); }
@@ -286,26 +297,120 @@ TextLine* lineReaderReadLines(BaseModel *model, RawImage *img, Arena *scratch, i
 }
 
 void textLinesFree(TextLine *lines, int count) {
-    for (int i = 0; lines && i < count; i++) { free(lines[i].text); free(lines[i].confidence); }
+    for (int i = 0; lines && i < count; i++) { free(lines[i].text); free(lines[i].confidence); free(lines[i].parts); free(lines[i].edges); }
     free(lines);
 }
 
-char* lineReaderReadImage(BaseModel *model, RawImage *img, Arena *scratch, float **confidences) {
-    int count = 0, failed = 0;
+// Text that grows as it is written; after a failure it stays NULL
+typedef struct { char *text; size_t used, size; int failed; } Writer;
+
+static void add(Writer *w, const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    int length = w->failed ? -1 : vsnprintf(NULL, 0, format, args);
+    va_end(args);
+    if (length < 0) { w->failed = 1; return; }
+    size_t needed = w->used + (size_t)length + 1;
+    if (needed > w->size) {
+        char *grown = realloc(w->text, needed * 2);
+        if (!grown) { w->failed = 1; return; }
+        w->text = grown;
+        w->size = needed * 2;
+    }
+    va_start(args, format);
+    vsnprintf(w->text + w->used, w->size - w->used, format, args);
+    va_end(args);
+    w->used = needed - 1;
+}
+
+char* textLinesToJson(const TextLine *lines, int count, int width, int height) {
+    Writer w = {0};
+    add(&w, "{\"width\": %d, \"height\": %d, \"lines\": [", width, height);
+    for (int i = 0; i < count && !w.failed; i++) {
+        GlyphBox b = lines[i].box;
+        int letters = 0;
+        float sum = 0.0f;
+        for (int k = 0; lines[i].text[k]; k++) if (lines[i].text[k] != ' ') { sum += lines[i].confidence[k]; letters++; }
+        char *text = textToJson(lines[i].text);
+        if (!text) { w.failed = 1; break; }
+        add(&w, "%s\n  {\"text\": %s, \"x\": %d, \"y\": %d, \"width\": %d, \"height\": %d, \"confidence\": %.3f, \"parts\": [",
+            i ? "," : "", text, b.x0, b.y0, b.x1 - b.x0 + 1, b.y1 - b.y0 + 1, letters ? sum / (float)letters : 0.0f);
+        free(text);
+        for (int k = 0; k < lines[i].partCount; k++) {
+            GlyphBox p = lines[i].parts[k];
+            add(&w, "%s[%d, %d, %d, %d]", k ? ", " : "", p.x0, p.y0, p.x1 - p.x0 + 1, p.y1 - p.y0 + 1);
+        }
+        add(&w, "]");
+        for (int k = 0; lines[i].edges && k < lines[i].partCount; k++) {
+            const TextEdges *e = &lines[i].edges[k];
+            add(&w, "%s", k ? "], [" : ", \"edges\": [[");
+            for (int n = 0; n < EDGE_POINTS; n++)
+                add(&w, "%s[%.0f, %.0f, %.0f, %.0f]", n ? ", " : "",
+                    (double)e->x[n], (double)e->top[n], (double)e->lowerX[n], (double)e->bottom[n]);
+        }
+        add(&w, "%s", lines[i].edges ? "]]}" : "}");
+    }
+    add(&w, "%s]}", count ? "\n" : "");
+    if (w.failed) { free(w.text); return NULL; }
+    return w.text;
+}
+
+char* textLinesToText(const TextLine *lines, int count, float **confidences) {
+    int failed = 0;
     TextLine page = { .text = calloc(1, 1) };
-    TextLine *lines = page.text ? lineReaderReadLines(model, img, scratch, &count) : NULL;
+    if (!page.text) return NULL;
     for (int i = 0; i < count && !failed; i++) failed = append(&page, '\n', lines[i].text, lines[i].confidence) != 0;
-    if (!lines || failed) { free(page.text); free(page.confidence); page.text = NULL; page.confidence = NULL; }
-    textLinesFree(lines, count);
+    if (failed) { free(page.text); free(page.confidence); page.text = NULL; page.confidence = NULL; }
     if (confidences) *confidences = page.confidence;
     else free(page.confidence);
     return page.text;
 }
 
-char* lineReaderReadPhoto(BaseModel *model, const RawImage *img, Arena *scratch) {
+char* lineReaderReadImage(BaseModel *model, RawImage *img, Arena *scratch, float **confidences) {
+    int count = 0;
+    if (confidences) *confidences = NULL;
+    TextLine *lines = lineReaderReadLines(model, img, scratch, &count);
+    char *text = lines ? textLinesToText(lines, count, confidences) : NULL;
+    textLinesFree(lines, count);
+    return text;
+}
+
+// Finds the edges of each part on the photograph, and turns its places from page to photograph
+static int placeOnPhoto(TextLine *line, const Page *page, const PageText *texts, int count, int width, int height) {
+    line->edges = calloc((size_t)line->partCount, sizeof(TextEdges));
+    if (!line->edges) return -1;
+    GlyphBox whole = { width - 1, height - 1, 0, 0 };
+    for (int p = 0; p < line->partCount; p++) {
+        GlyphBox *part = &line->parts[p], box = { width - 1, height - 1, 0, 0 };
+        TextEdges *e = &line->edges[p];
+        PageText flat = { .box = *part, .top = (float)part->y0, .bottom = (float)part->y1 };
+        for (int i = 0; i < count; i++)   // followed as it bends, if it was read that way
+            if (memcmp(&texts[i].box, part, sizeof(GlyphBox)) == 0) flat = texts[i];
+        for (int k = 0; k < EDGE_POINTS; k++) {
+            float u = 2.0f * (float)k / (EDGE_POINTS - 1) - 1.0f, shift = flat.slope * u + flat.bend * u * u;
+            float x = ((float)(part->x0 + part->x1) + u * (float)(part->x1 - part->x0)) / 2.0f;
+            pageToPhoto(page, x, flat.top + shift, &e->x[k], &e->top[k]);
+            pageToPhoto(page, x, flat.bottom + shift, &e->lowerX[k], &e->bottom[k]);
+            box.x0 = (int)fmaxf(0.0f, fminf((float)box.x0, fminf(e->x[k], e->lowerX[k])));
+            box.y0 = (int)fmaxf(0.0f, fminf((float)box.y0, fminf(e->top[k], e->bottom[k])));
+            box.x1 = (int)fminf((float)width - 1, fmaxf((float)box.x1, fmaxf(e->x[k], e->lowerX[k])));
+            box.y1 = (int)fminf((float)height - 1, fmaxf((float)box.y1, fmaxf(e->top[k], e->bottom[k])));
+        }
+        *part = box;
+        if (box.x0 < whole.x0) whole.x0 = box.x0;
+        if (box.y0 < whole.y0) whole.y0 = box.y0;
+        if (box.x1 > whole.x1) whole.x1 = box.x1;
+        if (box.y1 > whole.y1) whole.y1 = box.y1;
+    }
+    line->box = whole;
+    return 0;
+}
+
+TextLine* lineReaderReadPhoto(BaseModel *model, const RawImage *img, Arena *scratch, int *count) {
     Page page;
+    *count = 0;
     if (pageFromPhoto(img, &page) != 0) return NULL;
-    int count = 0, pieces = 0, width = page.width, height = page.height;
+    int found = 0, pieces = 0, width = page.width, height = page.height;
     Candidates all = {0};
     // Lines followed as they bend, and pieces of text as on a screen: each finds what the other misses
     TextPiece *flat = findTextPieces(page.gray, width, height, &pieces);
@@ -313,19 +418,48 @@ char* lineReaderReadPhoto(BaseModel *model, const RawImage *img, Arena *scratch)
     for (int i = 0; i < pieces && !all.failed; i++) readPiece(model, page.gray, width, height, flat[i].box, scratch, &all);
     free(flat);
     for (int i = 0; i < all.count; i++) if (all.items[i].mean < PHOTO_FLAT_CONFIDENCE) all.items[i].mean = 0.0f;
-    PageText *texts = pageFindText(&page, &count);
+    PageText *texts = pageFindText(&page, &found);
     if (!texts) all.failed = 1;
-    for (int i = 0; i < count && !all.failed; i++)
+    for (int i = 0; i < found && !all.failed; i++)
         readCrop(model, texts[i].gray, texts[i].width, texts[i].height, texts[i].box, scratch, &all);
-    pageTextFree(texts, count);
-    pageFree(&page);
 
     if (!all.failed) choose(&all, PHOTO_MIN_CONFIDENCE);
-    TextLine *lines = composeLines(&all, width, height, &count), whole = { .text = calloc(1, 1) };
-    int failed = !lines || !whole.text;
-    for (int i = 0; i < count && !failed; i++) failed = append(&whole, '\n', lines[i].text, lines[i].confidence) != 0;
-    textLinesFree(lines, count);
-    free(whole.confidence);
-    if (failed) { free(whole.text); return NULL; }
-    return whole.text;
+    TextLine *lines = composeLines(&all, width, height, count);
+    int failed = 0;
+    for (int i = 0; lines && i < *count && !failed; i++) failed = placeOnPhoto(&lines[i], &page, texts, found, img->width, img->height) != 0;
+    if (failed) { textLinesFree(lines, *count); lines = NULL; *count = 0; }
+    pageTextFree(texts, found);
+    pageFree(&page);
+    return lines;
+}
+
+// How much was read, counting doubtful lines for less. Also gives the mean confidence.
+static float surelyRead(const TextLine *lines, int count, float *mean) {
+    float total = 0.0f, sure = 0.0f;
+    int letters = 0;
+    for (int i = 0; i < count; i++) {
+        float sum = 0.0f;
+        int length = 0;
+        for (; lines[i].text[length]; length++) sum += lines[i].confidence[length];
+        total += sum;
+        letters += length;
+        if (length) sure += (float)length * powf(sum / (float)length, 8.0f);
+    }
+    *mean = letters ? total / (float)letters : 0.0f;
+    return sure;
+}
+
+TextLine* lineReaderReadAny(BaseModel *model, RawImage *img, Arena *scratch, int *count) {
+    float mean, ignored;
+    TextLine *lines = lineReaderReadLines(model, img, scratch, count);
+    if (!lines) return NULL;
+    float screen = surelyRead(lines, *count, &mean);
+    if (mean >= SURE_OF_SCREEN) return lines;
+    int found = 0;
+    TextLine *photo = lineReaderReadPhoto(model, img, scratch, &found);
+    if (!photo) return lines;   // still a reading
+    int better = surelyRead(photo, found, &ignored) > screen * PHOTO_ADVANTAGE;
+    textLinesFree(better ? lines : photo, better ? *count : found);
+    if (better) *count = found;
+    return better ? photo : lines;
 }

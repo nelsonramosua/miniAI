@@ -13,38 +13,31 @@
 #include <string.h>
 
 // Only JSON goes to the standard output, so other programs can read it
-static int recognizeJson(BaseModel *model, RawImage *img, Arena *scratch) {
+static int recognizeJson(BaseModel *model, RawImage *img, int photo, Arena *scratch) {
     int count = 0;
-    TextLine *lines = lineReaderReadLines(model, img, scratch, &count);
-    if (!lines) { fprintf(stderr, "Error: Could not read the image\n"); return 1; }
-    printf("{\"width\": %d, \"height\": %d, \"lines\": [", img->width, img->height);
-    for (int i = 0; i < count; i++) {
-        GlyphBox b = lines[i].box;
-        int letters = 0;
-        float sum = 0.0f;
-        for (int k = 0; lines[i].text[k]; k++) if (lines[i].text[k] != ' ') { sum += lines[i].confidence[k]; letters++; }
-        char *text = textToJson(lines[i].text);
-        printf("%s\n  {\"text\": %s", i ? "," : "", text ? text : "\"\"");
-        free(text);
-        printf(", \"x\": %d, \"y\": %d, \"width\": %d, \"height\": %d, \"confidence\": %.3f}",
-               b.x0, b.y0, b.x1 - b.x0 + 1, b.y1 - b.y0 + 1, letters ? sum / (float)letters : 0.0f);
-    }
-    printf("%s]}\n", count ? "\n" : "");
+    TextLine *lines = photo ? lineReaderReadPhoto(model, img, scratch, &count) : lineReaderReadAny(model, img, scratch, &count);
+    char *json = lines ? textLinesToJson(lines, count, img->width, img->height) : NULL;
+    if (json) printf("%s\n", json);
+    else fprintf(stderr, "Error: Could not read the image\n");
+    int failed = json == NULL;
+    free(json);
     textLinesFree(lines, count);
-    return 0;
+    return failed;
 }
 
 static int recognizeLines(const CommandArgs *args, BaseModel *model, Arena *scratch) {
     RawImage *img = imageLoad(args->imageFile);
     if (!img) { fprintf(stderr, "Error: Could not load %s\n", args->imageFile); return 1; }
     if (args->json) {
-        int failed = recognizeJson(model, img, scratch);
+        int failed = recognizeJson(model, img, args->photo, scratch);
         imageFree(img);
         return failed;
     }
     float *confidences = NULL;
-    char *text = args->photo ? lineReaderReadPhoto(model, img, scratch)
-                             : lineReaderReadImage(model, img, scratch, &confidences);
+    int count = 0;
+    TextLine *lines = args->photo ? lineReaderReadPhoto(model, img, scratch, &count) : lineReaderReadAny(model, img, scratch, &count);
+    char *text = lines ? textLinesToText(lines, count, &confidences) : NULL;
+    textLinesFree(lines, count);
     imageFree(img);
     if (!text) { fprintf(stderr, "Error: Could not read the image\n"); return 1; }
     char *shown = textToUtf8(text);

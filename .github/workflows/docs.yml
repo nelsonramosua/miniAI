@@ -5,12 +5,14 @@ on:
     branches: [ main ]
     paths:
       - 'README.md'
-      - 'CONTRIBUTING.md'
+      - '.github/CONTRIBUTING.md'
       - 'docs/**'
       - '.github/workflows/website/**'
       - '.github/workflows/docs/**'
       - '.github/workflows/docs/diagrams/**'
       - '.github/workflows/docs.yml'
+      - 'src/**'
+      - 'headers/**'
   workflow_dispatch:
 
 permissions:
@@ -34,6 +36,9 @@ jobs:
     - name: Setup Pages
       uses: actions/configure-pages@v6
     
+    - name: Build the browser version
+      run: docker run --rm -v "$PWD:/src" -w /src emscripten/emsdk:7.0.5 make web
+
     - name: Assemble site
       run: |
         mkdir -p _site_build/_layouts
@@ -51,6 +56,9 @@ jobs:
 
         cp -fr "$DOCS_DIR/diagrams/." _site_build/docs/diagrams/
 
+        # The demo: miniAI in the browser
+        cp -fr "$WEBSITE_DIR/demo" _site_build/demo
+
         # Pages from docs/
         cp -f "$DOCS_DIR/index.md"        _site_build/index.md
         cp -f "$DOCS_DIR/quickstart.md"   _site_build/quickstart.md
@@ -62,9 +70,9 @@ jobs:
         sed 's|\.github/workflows/docs/diagrams|docs/diagrams|g' README.md >> _site_build/readme.md
 
         # 5. Generate CONTRIBUTING page if it exists
-        if [ -f CONTRIBUTING.md ]; then
+        if [ -f .github/CONTRIBUTING.md ]; then
           echo -e "---\nlayout: default\ntitle: Contributing\npermalink: /contributing.html\n---\n" > _site_build/contributing.md
-          cat CONTRIBUTING.md >> _site_build/contributing.md
+          cat .github/CONTRIBUTING.md >> _site_build/contributing.md
         fi
 
     - name: Build with Jekyll

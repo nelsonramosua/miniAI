@@ -267,6 +267,14 @@ lines:
 	@ls $(IODIR)/fonts/*.ttf >/dev/null 2>&1 || echo "Tip: run 'make fonts' first; with system fonts only, unseen fonts are read much worse."
 	$(PYTHON) tools/generateLines.py --train $(LINES)
 
+# English and Portuguese words that settle doubtful readings; used if it is beside the line reader
+words:
+	$(PYTHON) tools/makeWords.py --output $(IODIR)/models/words.txt
+
+# The README's images, from the text in diagrams.md (needs Playwright)
+diagrams:
+	$(PYTHON) tools/drawDiagrams.py
+
 train-lines: $(TARGET)
 	./$(TARGET) train --lines $(IODIR)/lines
 
@@ -383,7 +391,7 @@ help:
 	@echo "  ./miniAI recognize --model IO/models/alpha_brain_png.bin --image phrase.png"
 	@echo ""
 
-.PHONY: fonts lines train-lines all clean clean-models clean-configs clean-all rebuild run unit-tests version \
+.PHONY: fonts lines words diagrams train-lines all clean clean-models clean-configs clean-all rebuild run unit-tests version \
 	train train-static-digits train-static train-png train-png-digits \
 	train-resume-static train-resume-static-digits train-resume-png train-resume-png-digits \
 	test test-static test-static-digits test-png test-png-digits test-image test-image-digits \
@@ -393,3 +401,17 @@ help:
 	structure loc help
 
 -include $(OBJ_ALL:.o=.d)
+
+# The reader for the browser (needs Emscripten): WebAssembly inside one script, used by the demo page
+WEB_OUT = .github/workflows/website/demo/miniai.js
+WEB_SRCS = $(SRCDIR)/web/WebApi.c $(SRC_CORE) $(SRC_CORE_MODELS) $(SRC_IMAGE) $(SRC_UTILS) $(SRCDIR)/dataset/Metrics.c
+
+web:
+	emcc -O3 -msimd128 -ffast-math -fno-finite-math-only -I./IO/external $(WEB_SRCS) -o $(WEB_OUT) \
+		-sMODULARIZE -sEXPORT_NAME=createMiniAI -sSINGLE_FILE -sENVIRONMENT=web,worker,node \
+		-sALLOW_MEMORY_GROWTH -sMAXIMUM_MEMORY=2GB -sSTACK_SIZE=1MB \
+		-sEXPORTED_FUNCTIONS=_webOpenModel,_webLoadWords,_webRead,_webNameLetter,_malloc,_free \
+		-sEXPORTED_RUNTIME_METHODS=FS,ccall,UTF8ToString,HEAPU8
+	@echo "Browser version in $(WEB_OUT)"
+
+.PHONY: web
