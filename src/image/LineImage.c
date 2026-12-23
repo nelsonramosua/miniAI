@@ -79,7 +79,7 @@ uint8_t* lineNormalize(uint8_t *gray, int imageWidth, int imageHeight, int *widt
 }
 
 GlyphBox* findTextLines(const uint8_t *gray, int width, int height, int *count) {
-    int total = width * height, n = 0, tallest = 0;
+    int total = width * height, n = 0, usual = 0;
     int darkOnLight = isDarkOnLight(gray, width, height), threshold = calculateOtsuThreshold(gray, total);
     GlyphBox *bands = malloc(((size_t)height / 2 + 1) * sizeof(GlyphBox));
     *count = 0;
@@ -92,12 +92,21 @@ GlyphBox* findTextLines(const uint8_t *gray, int width, int height, int *count) 
         if (inked) bands[n - 1].y1 = y;
         inside = inked;
     }
-    for (int i = 0; i < n; i++) if (bands[i].y1 - bands[i].y0 + 1 > tallest) tallest = bands[i].y1 - bands[i].y0 + 1;
+    // Usual height of a line: three quarters are lower, so neither dots nor a picture set it
+    for (int i = 0; i < n; i++) {
+        int size = bands[i].y1 - bands[i].y0 + 1, lower = 0, same = 0;
+        for (int k = 0; k < n; k++) {
+            int other = bands[k].y1 - bands[k].y0 + 1;
+            lower += other < size;
+            same += other == size;
+        }
+        if (lower <= n * 3 / 4 && lower + same > n * 3 / 4) usual = size;
+    }
 
     // Low bands are dots, accents or underlines: they join the nearest line
     for (int i = 0; i < n && n > 1; ) {
         int size = bands[i].y1 - bands[i].y0 + 1;
-        if (size * 5 >= tallest * 2) { i++; continue; }
+        if (size * 5 >= usual * 2) { i++; continue; }
         int above = i > 0 ? bands[i].y0 - bands[i - 1].y1 : height, below = i + 1 < n ? bands[i + 1].y0 - bands[i].y1 : height;
         int into = above < below ? i - 1 : i + 1;
         if (bands[i].y0 < bands[into].y0) bands[into].y0 = bands[i].y0;
