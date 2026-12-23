@@ -36,4 +36,10 @@ FeedForwardModel* ffCreate(Arena *arena, int *dims, int count);
 // Creates a 2-layer network: input -> hidden -> output
 BaseModel* createFeedForwardModel(Arena *arena, int inputSize, int hiddenSize, int outputSize);
 
+// Batched gradient accumulation: processes a whole mini-batch as matrix-matrix
+// multiplies instead of one matrix-vector multiply per sample. Overwrites (not +=)
+// gradW/gradB with the batch's summed gradient, ready for modelUpdateWeights().
+void ffAccumulateGradientsBatch(BaseModel *self, float **rawSamples, int *labels,
+                                 int batchSize, float noiseLevel, Arena *scratch);
+
 #endif // FEEDFORWARD_H

@@ -17,7 +17,8 @@ void printUsage(const char *progName) {
     printf("  version    Show version information\n\n");
     
     printf("Model Architecture Options:\n");
-    printf("  --model-type <type>  Model architecture: feedforward, cnn (default: feedforward)\n");
+    printf("  --model-type <type>  Model architecture: feedforward, cnn\n");
+    printf("                       (default: cnn for alpha+PNG, feedforward otherwise)\n");
     printf("  --features <mode>    Feature extraction: raw, hog (default: raw)\n\n");
     
     printf("Dataset Options:\n");
@@ -87,7 +88,7 @@ void printUsage(const char *progName) {
     printf("  %s test --model-type cnn --model IO/models/alpha_cnn.bin --image test.png\n\n", progName);
 }
 
-void getDefaultPaths(DatasetSpec spec, int useStatic, const char **dataPath, 
+void getDefaultPaths(DatasetSpec spec, int useStatic, ModelType modelType, const char **dataPath,
                     const char **modelFile, int *gridSize) {
     switch(spec) {
         case DATASET_SPEC_DIGITS:
@@ -99,11 +100,11 @@ void getDefaultPaths(DatasetSpec spec, int useStatic, const char **dataPath,
             } else {
                 // PNG dataset (8x8)
                 if (dataPath) *dataPath = "IO/images/digitsPNG";
-                if (modelFile) *modelFile = "IO/models/digit_brain_png.bin";
+                if (modelFile) *modelFile = (modelType == MODEL_CNN) ? "IO/models/digit_cnn_png.bin" : "IO/models/digit_brain_png.bin";
                 if (gridSize) *gridSize = 8;
             }
             break;
-            
+
         case DATASET_SPEC_ALPHA:
             if (useStatic) {
                 // Static in-memory dataset (8x8)
@@ -113,7 +114,7 @@ void getDefaultPaths(DatasetSpec spec, int useStatic, const char **dataPath,
             } else {
                 // PNG dataset (16x16)
                 if (dataPath) *dataPath = "IO/images/alphanumericPNG";
-                if (modelFile) *modelFile = "IO/models/alpha_brain_png.bin";
+                if (modelFile) *modelFile = (modelType == MODEL_CNN) ? "IO/models/alpha_cnn_png.bin" : "IO/models/alpha_brain_png.bin";
                 if (gridSize) *gridSize = 16;
             }
             break;
@@ -172,6 +173,8 @@ CommandArgs parseArgs(int argc, char **argv) {
         return args;
     }
     
+    int modelTypeSpecified = 0;
+
     // Parse options
     int i = 2;
     while (i < argc) {
@@ -216,6 +219,7 @@ CommandArgs parseArgs(int argc, char **argv) {
             args.verbose = 1; i++;
         } else if (strcmp(argv[i], "--model-type") == 0 && i + 1 < argc) {
             i++;
+            modelTypeSpecified = 1;
             if (strcmp(argv[i], "cnn") == 0) {
                 args.modelType = MODEL_CNN;
             } else if (strcmp(argv[i], "feedforward") == 0 || strcmp(argv[i], "ff") == 0) {
@@ -257,14 +261,21 @@ CommandArgs parseArgs(int argc, char **argv) {
             args.useStatic = 1;  // Static by default for train/test/benchmark without images
         }
     }
-    
+
+    // Default to CNN for alpha + PNG: a plain FeedForward has no spatial weight
+    // sharing, so it generalizes poorly across fonts/sizes/positions compared
+    // to a CNN. Only applies when the user didn't explicitly pick a model type.
+    if (!modelTypeSpecified && args.dataset == DATASET_SPEC_ALPHA && !args.useStatic) {
+        args.modelType = MODEL_CNN;
+    }
+
     // Apply defaults if not specified
     // Empty dataPath ("") means use defaults for PNG
-    if (!args.modelFile || args.gridSize == 0 || 
+    if (!args.modelFile || args.gridSize == 0 ||
         (args.dataPath != NULL && args.dataPath[0] == '\0')) {
         const char *defaultData, *defaultModel;
         int defaultGrid;
-        getDefaultPaths(args.dataset, args.useStatic, &defaultData, &defaultModel, &defaultGrid);
+        getDefaultPaths(args.dataset, args.useStatic, args.modelType, &defaultData, &defaultModel, &defaultGrid);
         
         if (!args.modelFile) args.modelFile = defaultModel;
         if (args.gridSize == 0) args.gridSize = defaultGrid;

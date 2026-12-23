@@ -77,8 +77,8 @@ static int testSingleImage(const CommandArgs *args) {
     loadBestConfig(configFile);
     
     // Create model using new interface
-    printf("Model type: %s\n", modelTypeName(args.modelType));
-    BaseModel *model = createModel(perm, args.modelType, inputSize, g_trainConfig.hiddenSize, outputSize);
+    printf("Model type: %s\n", modelTypeName(args->modelType));
+    BaseModel *model = createModel(perm, args->modelType, inputSize, g_trainConfig.hiddenSize, outputSize);
     
     if (!model) {
         fprintf(stderr, "Error: Could not create model\n");
@@ -88,19 +88,14 @@ static int testSingleImage(const CommandArgs *args) {
     }
     
     // Load model
-<<<<<<< HEAD
-    printf("Loading model from %s\n", args.modelFile);
-    if (modelLoadBase(model, args.modelFile) != 0) {
-=======
     printf("Loading model from %s\n", args->modelFile);
-    if (modelLoad(model, args->modelFile) != 0) {
->>>>>>> b9a5f14e4518de7e05b7099a26e6588ee1628b32
+    if (modelLoadBase(model, args->modelFile) != 0) {
         fprintf(stderr, "Error: Could not load model\n");
         arenaFree(perm);
         arenaFree(scratch);
         return 1;
     }
-    
+
     // Load and preprocess image
     printf("Loading image: %s\n", args->imageFile);
     RawImage *img = imageLoad(args->imageFile);
@@ -243,8 +238,8 @@ static int testDataset(const CommandArgs *args) {
     loadBestConfig(configFile);
     
     // Create model using new interface
-    printf("Model type: %s\n", modelTypeName(args.modelType));
-    BaseModel *model = createModel(perm, args.modelType, ds->inputSize, g_trainConfig.hiddenSize, ds->outputSize);
+    printf("Model type: %s\n", modelTypeName(args->modelType));
+    BaseModel *model = createModel(perm, args->modelType, ds->inputSize, g_trainConfig.hiddenSize, ds->outputSize);
     
     if (!model) {
         fprintf(stderr, "Error: Could not create model\n");
@@ -254,19 +249,11 @@ static int testDataset(const CommandArgs *args) {
         return 1;
     }
     
-<<<<<<< HEAD
     printf("Input: %d, Hidden: %d, Output: %d\n", ds->inputSize, g_trainConfig.hiddenSize, ds->outputSize);
-    printf("Loading model from %s\n\n", args.modelFile);
-    
-    // Load model
-    if (modelLoadBase(model, args.modelFile) != 0) {
-=======
-    printf("Model: %d -> %d -> %d\n", dims[0], dims[1], dims[2]);
     printf("Loading model from %s\n\n", args->modelFile);
-    
+
     // Load model
-    if (modelLoad(model, args->modelFile) != 0) {
->>>>>>> b9a5f14e4518de7e05b7099a26e6588ee1628b32
+    if (modelLoadBase(model, args->modelFile) != 0) {
         fprintf(stderr, "Error: Could not load model\n");
         datasetFree(ds);
         arenaFree(perm);

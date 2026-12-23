@@ -84,56 +84,96 @@ Dataset* datasetCreatePNG(const char *dir, int gridSize,
     int classesLoaded = 0;
     
     for (int i = 0; i < numChars; i++) {
-        char filename[256];
+        char filename[1024];
         char c = charMap[i];
         int variantsForClass = 0;
         
-        // Try base format first (single sample per class): 048_0.png or 0.png
-        if (gridSize == 16) {
-            snprintf(filename, sizeof(filename), "%s/%03d_%c.png", dir, (int)c, c);
-        } else {
-            snprintf(filename, sizeof(filename), "%s/%c.png", dir, c);
-        }
+        // === NEW: Try directory-based format first (e.g., dir/e/*.png) ===
+        char charDir[512];
+        snprintf(charDir, sizeof(charDir), "%s/%c", dir, c);
         
         struct stat st;
-        if (stat(filename, &st) == 0) {
-            // Single sample format
-            float *processed = loadAndPreprocess(filename, cfg);
-            if (processed) {
-                // Grow arrays if needed
-                if (ds->png.numSamples >= ds->png.capacity) {
-                    ds->png.capacity *= 2;
-                    ds->png.samples = realloc(ds->png.samples, ds->png.capacity * sizeof(float*));
-                    ds->png.labels = realloc(ds->png.labels, ds->png.capacity * sizeof(int));
+        if (stat(charDir, &st) == 0 && S_ISDIR(st.st_mode)) {
+            // Scan directory for all PNG files
+            DIR *d = opendir(charDir);
+            if (d) {
+                struct dirent *entry;
+                while ((entry = readdir(d)) != NULL) {
+                    // Check for .png extension
+                    size_t len = strlen(entry->d_name);
+                    if (len < 5) continue;
+                    if (strcmp(entry->d_name + len - 4, ".png") != 0) continue;
+                    
+                    snprintf(filename, sizeof(filename), "%s/%s", charDir, entry->d_name);
+                    
+                    float *processed = loadAndPreprocess(filename, cfg);
+                    if (processed) {
+                        // Grow arrays if needed
+                        if (ds->png.numSamples >= ds->png.capacity) {
+                            ds->png.capacity *= 2;
+                            float **tmpS = realloc(ds->png.samples, ds->png.capacity * sizeof(float*));
+                            int   *tmpL  = realloc(ds->png.labels,  ds->png.capacity * sizeof(int));
+                            if (!tmpS || !tmpL) { free(processed); break; }
+                            ds->png.samples = tmpS;
+                            ds->png.labels  = tmpL;
+                        }
+                        ds->png.samples[ds->png.numSamples] = processed;
+                        ds->png.labels[ds->png.numSamples] = i;
+                        ds->png.numSamples++;
+                        variantsForClass++;
+                    }
                 }
-                ds->png.samples[ds->png.numSamples] = processed;
-                ds->png.labels[ds->png.numSamples] = i;
-                ds->png.numSamples++;
-                variantsForClass++;
+                closedir(d);
             }
         }
         
-        // Try variant format: 048_0_v1.png, 048_0_v2.png, etc.
-        if (gridSize == 16) {
-            for (int v = 1; v <= 50; v++) {  // Support up to 50 variants
-                snprintf(filename, sizeof(filename), "%s/%03d_%c_v%d.png", dir, (int)c, c, v);
-                
-                if (stat(filename, &st) != 0) {
-                    break;  // No more variants for this character
-                }
-                
+        // === OLD: Fall back to flat file format (048_0.png) ===
+        if (variantsForClass == 0) {
+            if (gridSize == 16) {
+                snprintf(filename, sizeof(filename), "%s/%03d_%c.png", dir, (int)c, c);
+            } else {
+                snprintf(filename, sizeof(filename), "%s/%c.png", dir, c);
+            }
+            
+            if (stat(filename, &st) == 0) {
                 float *processed = loadAndPreprocess(filename, cfg);
                 if (processed) {
-                    // Grow arrays if needed
                     if (ds->png.numSamples >= ds->png.capacity) {
                         ds->png.capacity *= 2;
-                        ds->png.samples = realloc(ds->png.samples, ds->png.capacity * sizeof(float*));
-                        ds->png.labels = realloc(ds->png.labels, ds->png.capacity * sizeof(int));
+                        float **tmpS = realloc(ds->png.samples, ds->png.capacity * sizeof(float*));
+                        int   *tmpL  = realloc(ds->png.labels,  ds->png.capacity * sizeof(int));
+                        if (!tmpS || !tmpL) { free(processed); break; }
+                        ds->png.samples = tmpS;
+                        ds->png.labels  = tmpL;
                     }
                     ds->png.samples[ds->png.numSamples] = processed;
                     ds->png.labels[ds->png.numSamples] = i;
                     ds->png.numSamples++;
                     variantsForClass++;
+                }
+            }
+            
+            // Try variant format: 048_0_v1.png, etc.
+            if (gridSize == 16) {
+                for (int v = 1; v <= 50; v++) {
+                    snprintf(filename, sizeof(filename), "%s/%03d_%c_v%d.png", dir, (int)c, c, v);
+                    if (stat(filename, &st) != 0) break;
+                    
+                    float *processed = loadAndPreprocess(filename, cfg);
+                    if (processed) {
+                        if (ds->png.numSamples >= ds->png.capacity) {
+                            ds->png.capacity *= 2;
+                            float **tmpS = realloc(ds->png.samples, ds->png.capacity * sizeof(float*));
+                            int   *tmpL  = realloc(ds->png.labels,  ds->png.capacity * sizeof(int));
+                            if (!tmpS || !tmpL) { free(processed); break; }
+                            ds->png.samples = tmpS;
+                            ds->png.labels  = tmpL;
+                        }
+                        ds->png.samples[ds->png.numSamples] = processed;
+                        ds->png.labels[ds->png.numSamples] = i;
+                        ds->png.numSamples++;
+                        variantsForClass++;
+                    }
                 }
             }
         }

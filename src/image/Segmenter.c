@@ -1,40 +1,58 @@
 #include "../../headers/image/Segmenter.h"
-#include "../../headers/image/ImagePreprocess.h"  // shared utility functions
+#include "../../headers/image/ImagePreprocess.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 #include <math.h>
 
-// init capacity for character sequence
 #define INITIAL_CAPACITY 32
-#define MAX_COMPONENTS 2048
-
-// Special marker for newlines (uses a specific address that won't be a valid malloc)
-#define NEWLINE_MARKER ((float*)(uintptr_t)0x1)
 
 typedef struct {
-    int left;
-    int right;
-} CharBounds;
+    int x0, y0, x1, y1;
+    int area;
+    int lineId;
+} Component;
 
 typedef struct {
-    int top;
-    int bottom;
-} LineBounds;
+    int yMin, yMax;
+    int *indices;
+    int count;
+    int capacity;
+} Line;
 
-// Connected component bounding box
-typedef struct {
-    int left, right, top, bottom;
-    int pixelCount;  // Number of pixels in this component
-    int label;       // Component label
-} ComponentBox;
+static int maxInt(int a, int b) { return a > b ? a : b; }
+static int minInt(int a, int b) { return a < b ? a : b; }
+static int clampInt(int v, int lo, int hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
 
-// check if background is light (should invert for dark-on-light text, i hope)
-static int shouldInvertColors(uint8_t *gray, int width, int height) {
-    float borderSum = 0;
+static int cmpCompY(const void *a, const void *b) {
+    const Component *ca = (const Component*)a;
+    const Component *cb = (const Component*)b;
+    if (ca->y0 != cb->y0) return (ca->y0 > cb->y0) - (ca->y0 < cb->y0);
+    return (ca->x0 > cb->x0) - (ca->x0 < cb->x0);
+}
+
+static void sortLineIndices(int *indices, int count, const Component *comps) {
+    for (int a = 0; a < count - 1; a++) {
+        for (int b = a + 1; b < count; b++) {
+            Component ca = comps[indices[a]];
+            Component cb = comps[indices[b]];
+            if (cb.x0 < ca.x0 || (cb.x0 == ca.x0 && cb.y0 < ca.y0)) {
+                int t = indices[a];
+                indices[a] = indices[b];
+                indices[b] = t;
+            }
+        }
+    }
+}
+
+static int shouldUseDarkForeground(const uint8_t *gray, int width, int height) {
+    float borderSum = 0.0f;
     int borderCount = 0;
 
-    // sample border pixels
     for (int x = 0; x < width; x++) {
         borderSum += gray[x];
         borderSum += gray[(height - 1) * width + x];
@@ -46,814 +64,99 @@ static int shouldInvertColors(uint8_t *gray, int width, int height) {
         borderCount += 2;
     }
 
-    float avgBorder = borderSum / borderCount;
-    return (avgBorder > 128) ? 1 : 0;
+    float avg = borderCount > 0 ? borderSum / (float)borderCount : 255.0f;
+    return avg > 128.0f;
 }
 
-// compute vertical projection (sum of foreground pixels per column)
-static int* computeVerticalProjection(uint8_t *binary, int width, int height) {
-    int *projection = (int*)calloc(width, sizeof(int));
-    if (!projection) { fprintf(stderr, "Error: Failed to allocate projection array\n"); return NULL; }
+static uint8_t* buildBinaryMask(const uint8_t *gray, int width, int height, uint8_t threshold, int darkForeground) {
+    int total = width * height;
+    uint8_t *bin = (uint8_t*)malloc((size_t)total);
+    if (!bin) return NULL;
 
-    for (int x = 0; x < width; x++) 
-        for (int y = 0; y < height; y++) 
-            if (binary[y * width + x] == 1) 
-                projection[x]++;
-
-    return projection;
-}
-
-// compute vertical projection for a specific row range (for line-by-line segmentation)
-static int* computeVerticalProjectionInRange(uint8_t *binary, int width, int startY, int endY) {
-    int *projection = (int*)calloc(width, sizeof(int));
-    if (!projection) { fprintf(stderr, "Error: Failed to allocate projection array\n"); return NULL; }
-
-    for (int x = 0; x < width; x++) 
-        for (int y = startY; y <= endY; y++) 
-            if (binary[y * width + x] == 1) 
-                projection[x]++;
-
-    return projection;
-}
-
-// compute horizontal projection (sum of foreground pixels per row)
-static int* computeHorizontalProjection(uint8_t *binary, int width, int height) {
-    int *projection = (int*)calloc(height, sizeof(int));
-    if (!projection) { fprintf(stderr, "Error: Failed to allocate horizontal projection array\n"); return NULL; }
-
-    for (int y = 0; y < height; y++) 
-        for (int x = 0; x < width; x++) 
-            if (binary[y * width + x] == 1) 
-                projection[y]++;
-
-    return projection;
-}
-
-// find line boundaries from horizontal projection
-// returns an array of LineBounds, sets *numLines
-static LineBounds* findLineBoundaries(int *projection, int height, int minLineHeight, int *numLines) {
-    int capacity = INITIAL_CAPACITY;
-    LineBounds *bounds = (LineBounds*)malloc(capacity * sizeof(LineBounds));
-    if (!bounds) { fprintf(stderr, "Error: Failed to allocate line bounds array\n"); return NULL; }
-
-    int count = 0;
-    int inLine = 0;
-    int lineStart = 0;
-
-    for (int y = 0; y < height; y++) {
-        if (projection[y] > 0) {
-            if (!inLine) {
-                // starting a new line
-                lineStart = y;
-                inLine = 1;
-            }
-        } else {
-            // empty row
-            if (inLine) {
-                // ending a line
-                int lineHeight = y - lineStart;
-                if (lineHeight >= minLineHeight) {
-                    // valid line
-                    if (count >= capacity) {
-                        capacity *= 2;
-                        LineBounds *newBounds = realloc(bounds, capacity * sizeof(LineBounds));
-                        if (!newBounds) { free(bounds); return NULL; }
-                        bounds = newBounds;
-                    }
-                    bounds[count].top = lineStart;
-                    bounds[count].bottom = y - 1;
-                    count++;
-                }
-                inLine = 0;
-            }
-        }
+    int effectiveThreshold = darkForeground
+        ? clampInt((int)threshold + 14, 0, 255)
+        : clampInt((int)threshold - 14, 0, 255);
+    for (int i = 0; i < total; i++) {
+        int fg = darkForeground ? (gray[i] <= effectiveThreshold) : (gray[i] >= effectiveThreshold);
+        bin[i] = fg ? 1u : 0u;
     }
 
-    // handle line that extends to bottom
-    if (inLine) {
-        int lineHeight = height - lineStart;
-        if (lineHeight >= minLineHeight) {
-            if (count >= capacity) {
-                capacity *= 2;
-                LineBounds *newBounds = realloc(bounds, capacity * sizeof(LineBounds));
-                if (!newBounds) { free(bounds); return NULL; }
-                bounds = newBounds;
-            }
-            bounds[count].top = lineStart;
-            bounds[count].bottom = height - 1;
-            count++;
-        }
-    }
-
-    *numLines = count;
-    return bounds;
+    return bin;
 }
 
-// ============================================================================
-// Connected Component Analysis (CCA) - more robust than projection-based
-// Uses Union-Find for efficient labeling
-// ============================================================================
+static void despeckleBinary(uint8_t *bin, int width, int height) {
+    uint8_t *tmp = (uint8_t*)malloc((size_t)width * (size_t)height);
+    if (!tmp) return;
+    memcpy(tmp, bin, (size_t)width * (size_t)height);
 
-// Union-Find parent array operations
-static int findRoot(int *parent, int i) {
-    while (parent[i] != i) {
-        parent[i] = parent[parent[i]];  // Path compression
-        i = parent[i];
-    }
-    return i;
-}
-
-static void unionLabels(int *parent, int a, int b) {
-    int rootA = findRoot(parent, a);
-    int rootB = findRoot(parent, b);
-    if (rootA != rootB) {
-        if (rootA < rootB) parent[rootB] = rootA;
-        else parent[rootA] = rootB;
-    }
-}
-
-// Comparator for sorting components by left edge
-static int compareComponentsByLeft(const void *a, const void *b) {
-    const ComponentBox *ca = (const ComponentBox *)a;
-    const ComponentBox *cb = (const ComponentBox *)b;
-    return ca->left - cb->left;
-}
-
-// Connected component labeling using two-pass algorithm
-// Returns array of ComponentBox, sets *numComponents
-// Only processes pixels within the specified line bounds (lineTop to lineBottom)
-static ComponentBox* findConnectedComponents(uint8_t *binary, int width, int height,
-                                              int lineTop, int lineBottom,
-                                              int minPixels, int *numComponents) {
-    int lineHeight = lineBottom - lineTop + 1;
-    int *labels = (int*)calloc((size_t)width * (size_t)lineHeight, sizeof(int));
-    int *parent = (int*)malloc(MAX_COMPONENTS * sizeof(int));
-    if (!labels || !parent) {
-        free(labels);
-        free(parent);
-        return NULL;
-    }
-    
-    for (int i = 0; i < MAX_COMPONENTS; i++) parent[i] = i;
-    
-    int nextLabel = 1;
-    
-    // First pass: assign temporary labels
-    for (int y = 0; y < lineHeight; y++) {
-        int imgY = lineTop + y;
-        for (int x = 0; x < width; x++) {
-            if (binary[imgY * width + x] != 1) continue;  // Skip background
-            
+    for (int y = 1; y < height - 1; y++) {
+        for (int x = 1; x < width - 1; x++) {
             int idx = y * width + x;
-            int leftLabel = (x > 0) ? labels[y * width + (x - 1)] : 0;
-            int topLabel = (y > 0) ? labels[(y - 1) * width + x] : 0;
-            int topLeftLabel = (x > 0 && y > 0) ? labels[(y - 1) * width + (x - 1)] : 0;
-            int topRightLabel = (x < width - 1 && y > 0) ? labels[(y - 1) * width + (x + 1)] : 0;
-            
-            // Find minimum non-zero neighbor label
-            int minLabel = 0;
-            if (leftLabel > 0) minLabel = leftLabel;
-            if (topLabel > 0 && (minLabel == 0 || topLabel < minLabel)) minLabel = topLabel;
-            if (topLeftLabel > 0 && (minLabel == 0 || topLeftLabel < minLabel)) minLabel = topLeftLabel;
-            if (topRightLabel > 0 && (minLabel == 0 || topRightLabel < minLabel)) minLabel = topRightLabel;
-            
-            if (minLabel == 0) {
-                // New component
-                if (nextLabel >= MAX_COMPONENTS) {
-                    fprintf(stderr, "Warning: Too many components, truncating\n");
-                    break;
+            if (!tmp[idx]) continue;
+
+            int neighbors = 0;
+            for (int oy = -1; oy <= 1; oy++) {
+                for (int ox = -1; ox <= 1; ox++) {
+                    if (ox == 0 && oy == 0) continue;
+                    neighbors += tmp[(y + oy) * width + (x + ox)] ? 1 : 0;
                 }
-                labels[idx] = nextLabel++;
-            } else {
-                labels[idx] = minLabel;
-                // Union with all connected neighbors
-                if (leftLabel > 0 && leftLabel != minLabel) unionLabels(parent, leftLabel, minLabel);
-                if (topLabel > 0 && topLabel != minLabel) unionLabels(parent, topLabel, minLabel);
-                if (topLeftLabel > 0 && topLeftLabel != minLabel) unionLabels(parent, topLeftLabel, minLabel);
-                if (topRightLabel > 0 && topRightLabel != minLabel) unionLabels(parent, topRightLabel, minLabel);
             }
+            if (neighbors <= 1) bin[idx] = 0;
         }
     }
-    
-    // Second pass: resolve equivalences and compute bounding boxes
-    ComponentBox *boxes = (ComponentBox*)calloc(nextLabel, sizeof(ComponentBox));
-    if (!boxes) {
-        free(labels);
-        free(parent);
-        return NULL;
-    }
-    
-    // Initialize boxes
-    for (int i = 0; i < nextLabel; i++) {
-        boxes[i].left = width;
-        boxes[i].right = -1;
-        boxes[i].top = height;
-        boxes[i].bottom = -1;
-        boxes[i].pixelCount = 0;
-        boxes[i].label = i;
-    }
-    
-    // Compute bounding boxes
-    for (int y = 0; y < lineHeight; y++) {
-        int imgY = lineTop + y;
-        for (int x = 0; x < width; x++) {
-            int lbl = labels[y * width + x];
-            if (lbl == 0) continue;
-            
-            int root = findRoot(parent, lbl);
-            if (x < boxes[root].left) boxes[root].left = x;
-            if (x > boxes[root].right) boxes[root].right = x;
-            if (imgY < boxes[root].top) boxes[root].top = imgY;
-            if (imgY > boxes[root].bottom) boxes[root].bottom = imgY;
-            boxes[root].pixelCount++;
-        }
-    }
-    
-    free(labels);
-    free(parent);
-    
-    // Filter and collect valid components
-    ComponentBox *result = (ComponentBox*)malloc(nextLabel * sizeof(ComponentBox));
-    if (!result) {
-        free(boxes);
-        return NULL;
-    }
-    
-    int count = 0;
-    for (int i = 1; i < nextLabel; i++) {
-        if (boxes[i].pixelCount >= minPixels && boxes[i].right >= boxes[i].left) {
-            result[count++] = boxes[i];
-        }
-    }
-    
-    free(boxes);
-    
-    // Sort by left edge (reading order)
-    qsort(result, count, sizeof(ComponentBox), compareComponentsByLeft);
-    
-    *numComponents = count;
-    return result;
+    free(tmp);
 }
 
-// Merge overlapping or very close components (handles broken characters like 'i', ':', ';')
-static void mergeCloseComponents(ComponentBox *components, int *numComponents, int maxGapY, int maxGapX) {
-    int n = *numComponents;
-    int *merged = (int*)calloc(n, sizeof(int));  // 0 = not merged, 1 = merged into another
-    
-    for (int i = 0; i < n; i++) {
-        if (merged[i]) continue;
-        
-        for (int j = i + 1; j < n; j++) {
-            if (merged[j]) continue;
-            
-            // Check if components should be merged (vertically aligned, close together)
-            int horizontalOverlap = !(components[i].right < components[j].left - maxGapX ||
-                                      components[j].right < components[i].left - maxGapX);
-            
-            int verticalGap = 0;
-            if (components[i].bottom < components[j].top) {
-                verticalGap = components[j].top - components[i].bottom;
-            } else if (components[j].bottom < components[i].top) {
-                verticalGap = components[i].top - components[j].bottom;
-            }
-            
-            // Merge if horizontally overlapping and vertically close
-            if (horizontalOverlap && verticalGap <= maxGapY) {
-                // Merge j into i
-                if (components[j].left < components[i].left) components[i].left = components[j].left;
-                if (components[j].right > components[i].right) components[i].right = components[j].right;
-                if (components[j].top < components[i].top) components[i].top = components[j].top;
-                if (components[j].bottom > components[i].bottom) components[i].bottom = components[j].bottom;
-                components[i].pixelCount += components[j].pixelCount;
-                merged[j] = 1;
-            }
-        }
-    }
-    
-    // Compact the array
-    int writeIdx = 0;
-    for (int i = 0; i < n; i++) {
-        if (!merged[i]) {
-            components[writeIdx++] = components[i];
-        }
-    }
-    
-    free(merged);
-    *numComponents = writeIdx;
-    
-    // Re-sort after merging
-    qsort(components, writeIdx, sizeof(ComponentBox), compareComponentsByLeft);
-}
+static int ensureCapacity(CharSequence *seq) {
+    if (seq->count < seq->capacity) return 0;
+    int newCapacity = seq->capacity * 2;
 
-// Split components that are too wide using vertical projection within the component
-// This handles cases where connected characters (like "Th") need to be separated
-static ComponentBox* splitWideComponents(ComponentBox *components, int *numComponents,
-                                          uint8_t *binary, int imgWidth, int imgHeight,
-                                          int expectedCharWidth, int *newCount) {
-    int n = *numComponents;
-    
-    // Calculate how many splits we might need (worst case: every component splits into 10)
-    int maxOutput = n * 10;
-    ComponentBox *result = (ComponentBox*)malloc(maxOutput * sizeof(ComponentBox));
-    if (!result) {
-        *newCount = n;
-        return components;  // Return original on failure
-    }
-    
-    int outIdx = 0;
-    
-    for (int i = 0; i < n && outIdx < maxOutput; i++) {
-        int compWidth = components[i].right - components[i].left + 1;
-        
-        // If component is not too wide, keep it as is
-        // Split if width > expected (catches touching character pairs)
-        int splitThreshold = expectedCharWidth;  // 1.0× expected - aggressive
-        if (compWidth <= splitThreshold) {
-            result[outIdx++] = components[i];
-            continue;
-        }
-        
-        // Component is too wide - try to split using vertical projection
-        int compLeft = components[i].left;
-        int compRight = components[i].right;
-        int compTop = components[i].top;
-        int compBottom = components[i].bottom;
-        
-        // Compute vertical projection within this component's bounds
-        int *vProj = (int*)calloc(compWidth, sizeof(int));
-        if (!vProj) {
-            result[outIdx++] = components[i];
-            continue;
-        }
-        
-        for (int y = compTop; y <= compBottom; y++) {
-            for (int x = compLeft; x <= compRight; x++) {
-                if (binary[y * imgWidth + x] == 1) {
-                    vProj[x - compLeft]++;
-                }
-            }
-        }
-        
-        // Find valleys (gaps or minima) in the projection to split at
-        int minProj = 9999;
-        for (int x = 0; x < compWidth; x++) {
-            if (vProj[x] < minProj) minProj = vProj[x];
-        }
-        
-        // Find split points (local minima that are close to overall minimum)
-        int threshold = minProj + (compBottom - compTop + 1) / 4;  // Allow some tolerance
-        
-        int *splitPoints = (int*)malloc((compWidth + 2) * sizeof(int));
-        int numSplits = 0;
-        splitPoints[numSplits++] = 0;  // Start
-        
-        int inValley = 0;
-        int valleyStart = 0;
-        
-        for (int x = 1; x < compWidth - 1; x++) {
-            if (vProj[x] <= threshold) {
-                if (!inValley) {
-                    valleyStart = x;
-                    inValley = 1;
-                }
-            } else {
-                if (inValley) {
-                    // End of valley - split at center of valley
-                    int valleyCenter = (valleyStart + x) / 2;
-                    // Only split if it creates segments of reasonable width
-                    int prevSplit = splitPoints[numSplits - 1];
-                    int segWidth = valleyCenter - prevSplit;
-                    if (segWidth >= expectedCharWidth / 2) {
-                        splitPoints[numSplits++] = valleyCenter;
-                    }
-                    inValley = 0;
-                }
-            }
-        }
-        splitPoints[numSplits++] = compWidth;  // End
-        
-        free(vProj);
-        
-        // Create sub-components from split points
-        if (numSplits <= 2) {
-            // No valid splits found, keep original
-            result[outIdx++] = components[i];
-            free(splitPoints);
-            continue;
-        }
-        
-        for (int s = 0; s < numSplits - 1 && outIdx < maxOutput; s++) {
-            int segLeft = compLeft + splitPoints[s];
-            int segRight = compLeft + splitPoints[s + 1] - 1;
-            int segWidth = segRight - segLeft + 1;
-            
-            if (segWidth < expectedCharWidth / 2) continue;  // Too narrow, skip
-            
-            // Find actual vertical bounds within this segment
-            int segTop = compBottom;
-            int segBottom = compTop;
-            int segPixels = 0;
-            
-            for (int y = compTop; y <= compBottom; y++) {
-                for (int x = segLeft; x <= segRight; x++) {
-                    if (binary[y * imgWidth + x] == 1) {
-                        if (y < segTop) segTop = y;
-                        if (y > segBottom) segBottom = y;
-                        segPixels++;
-                    }
-                }
-            }
-            
-            if (segPixels > 0) {
-                result[outIdx].left = segLeft;
-                result[outIdx].right = segRight;
-                result[outIdx].top = segTop;
-                result[outIdx].bottom = segBottom;
-                result[outIdx].pixelCount = segPixels;
-                result[outIdx].label = components[i].label;
-                outIdx++;
-            }
-        }
-        
-        free(splitPoints);
-    }
-    
-    (void)imgHeight;  // Suppress warning
-    
-    *newCount = outIdx;
-    return result;
-}
-
-// find character boundaries from the vertical projection
-// returns an array of CharBounds, sets *numChars
-static CharBounds* findCharBoundaries(int *projection, int width, int minCharWidth, int *numChars, int **gapWidths) {
-    // 1st pass: count characters and find gaps
-    int capacity = INITIAL_CAPACITY;
-    CharBounds *bounds = (CharBounds*)malloc(capacity * sizeof(CharBounds));
-    int *gaps = (int*)malloc(capacity * sizeof(int));
-    if (!bounds || !gaps) { free(bounds); free(gaps); fprintf(stderr, "Error: Failed to allocate bounds array\n"); return NULL; }
-
-    int count = 0;
-    int inChar = 0;
-    int charStart = 0;
-    int gapStart = 0;
-
-    for (int x = 0; x < width; x++) {
-        if (projection[x] > 0) {
-            if (!inChar) {
-                // starting a new character
-                if (count > 0) {
-                    // record gap width before this character
-                    gaps[count - 1] = x - gapStart;
-                }
-                charStart = x;
-                inChar = 1;
-            }
-        } else {
-            // background column
-            if (inChar) {
-                // ending a character
-                int charWidth = x - charStart;
-                if (charWidth >= minCharWidth) {
-                    // valid character
-                    if (count >= capacity) {
-                        capacity *= 2;
-                        CharBounds *newBounds = realloc(bounds, capacity * sizeof(CharBounds));
-                        int *newGaps = realloc(gaps, capacity * sizeof(int));
-                        if (!newBounds || !newGaps) {
-                            free(newBounds ? newBounds : bounds);
-                            free(newGaps   ? newGaps   : gaps);
-                            return NULL;
-                        }
-                        bounds = newBounds;
-                        gaps   = newGaps;
-                    }
-                    bounds[count].left = charStart;
-                    bounds[count].right = x - 1;
-                    gaps[count] = 0;  // will be filled when next char starts
-                    count++;
-                }
-                gapStart = x;
-                inChar = 0;
-            }
-        }
+    float **newChars = (float**)realloc(seq->chars, (size_t)newCapacity * sizeof(float*));
+    unsigned char *newTypes = (unsigned char*)realloc(seq->types, (size_t)newCapacity * sizeof(unsigned char));
+    if (!newChars || !newTypes) {
+        free(newChars);
+        free(newTypes);
+        return -1;
     }
 
-    // handle character that extends to edge
-    if (inChar) {
-        int charWidth = width - charStart;
-        if (charWidth >= minCharWidth) {
-            if (count >= capacity) {
-                capacity *= 2;
-                CharBounds *newBounds = realloc(bounds, capacity * sizeof(CharBounds));
-                int *newGaps = realloc(gaps, capacity * sizeof(int));
-                if (!newBounds || !newGaps) {
-                    free(newBounds ? newBounds : bounds);
-                    free(newGaps   ? newGaps   : gaps);
-                    return NULL;
-                }
-                bounds = newBounds;
-                gaps   = newGaps;
-            }
-            bounds[count].left = charStart;
-            bounds[count].right = width - 1;
-            gaps[count] = 0;
-            count++;
-        }
-    }
-
-    *numChars = count;
-    *gapWidths = gaps;
-    return bounds;
-}
-
-// find vertical bounding box for a character region
-static void findVerticalBounds(uint8_t *binary, int width, int height, int left, int right, int *top, int *bottom) {
-    *top = height;
-    *bottom = 0;
-
-    for (int y = 0; y < height; y++) 
-        for (int x = left; x <= right; x++) 
-            if (binary[y * width + x] == 1) {
-                if (y < *top) *top = y;
-                if (y > *bottom) *bottom = y;
-            }
-
-    // fallback if empty
-    if (*top > *bottom) {
-        *top = 0;
-        *bottom = height - 1;
-    }
-}
-
-// calc center of mass of foreground pixels
-static void calculateCenterOfMass(uint8_t *binary, int width, int height,
-                                   int left, int right, int top, int bottom,
-                                   float *comX, float *comY) {
-    float sumX = 0, sumY = 0;
-    int count = 0;
-    (void)height; // unused but passed, because original implementation required it, and it could still be used in the future.
-
-    for (int y = top; y <= bottom; y++) 
-        for (int x = left; x <= right; x++) 
-            if (binary[y * width + x] == 1) {
-                sumX += (x - left);  // relative to the bounding box
-                sumY += (y - top);
-                count++;
-            }
-
-    if (count > 0) {
-        *comX = sumX / count;
-        *comY = sumY / count;
-    } else {
-        // fallback to geom center
-        *comX = (right - left) / 2.0f;
-        *comY = (bottom - top) / 2.0f;
-    }
-}
-
-// extract and resize a single character to target size
-// uses center of mass for proper centering
-static float* extractCharacter(uint8_t *gray, uint8_t *binary, int imgWidth, int imgHeight,
-                               int left, int right, int targetSize, uint8_t threshold, int invert) {
-    // 1. find vertical bounds using binary image
-    int top, bottom;
-    findVerticalBounds(binary, imgWidth, imgHeight, left, right, &top, &bottom);
-
-    int charW = right - left + 1;
-    int charH = bottom - top + 1;
-
-    // 2. calculate center of mass using binary image
-    float comX, comY;
-    calculateCenterOfMass(binary, imgWidth, imgHeight, left, right, top, bottom, &comX, &comY);
-
-    // 3. create square canvas, size based on max dimension + padding
-    int maxDim = (charW > charH) ? charW : charH;
-    int margin = maxDim / 4;  // 25% margin for proper padding
-    if (margin < 2) margin = 2;
-    int squareSize = maxDim + 2 * margin;
-
-    uint8_t *square = (uint8_t*)malloc((size_t)squareSize * (size_t)squareSize);
-    if (!square) return NULL;
-    memset(square, 255, (size_t)squareSize * (size_t)squareSize);  // white bgr
-
-    // 4. center by center of mass (and not by bounding box center)
-    float squareCenter = squareSize / 2.0f;
-    int offsetX = (int)(squareCenter - comX);
-    int offsetY = (int)(squareCenter - comY);
-
-    // 5. copy grayscale pixels to square, centered by COM
-    for (int y = top; y <= bottom; y++) {
-        for (int x = left; x <= right; x++) {
-            int destX = (x - left) + offsetX;
-            int destY = (y - top) + offsetY;
-            if (destX >= 0 && destX < squareSize && destY >= 0 && destY < squareSize) 
-                square[destY * squareSize + destX] = gray[y * imgWidth + x];
-        }
-    }
-
-    // 6. resize to target size using bilinear interpolation (grayscale)
-    uint8_t *resizedGray = (uint8_t*)malloc((size_t)targetSize * (size_t)targetSize);
-    if (!resizedGray) { free(square); return NULL; }
-
-    float scaleX = (float)squareSize / targetSize;
-    float scaleY = (float)squareSize / targetSize;
-
-    for (int y = 0; y < targetSize; y++) {
-        for (int x = 0; x < targetSize; x++) {
-            float srcX = x * scaleX;
-            float srcY = y * scaleY;
-
-            int x0 = (int)srcX;
-            int y0 = (int)srcY;
-            int x1 = (x0 + 1 < squareSize) ? x0 + 1 : x0;
-            int y1 = (y0 + 1 < squareSize) ? y0 + 1 : y0;
-
-            float fx = srcX - x0;
-            float fy = srcY - y0;
-
-            float p00 = square[y0 * squareSize + x0];
-            float p01 = square[y0 * squareSize + x1];
-            float p10 = square[y1 * squareSize + x0];
-            float p11 = square[y1 * squareSize + x1];
-
-            float value = (1 - fx) * (1 - fy) * p00 +
-                          fx * (1 - fy) * p01 +
-                          (1 - fx) * fy * p10 +
-                          fx * fy * p11; // not legible... should have used different var names, sorry.
-
-            resizedGray[y * targetSize + x] = (uint8_t)value;
-        }
-    }
-    free(square);
-
-    // 7. binarize and normalize
-    float *normalized = (float*)malloc((size_t)targetSize * (size_t)targetSize * sizeof(float));
-    if (!normalized) { free(resizedGray); return NULL; }
-
-    (void)threshold; // unused but passed, because original implementation required it, and it could still be used in the future.
-    // use Otsu on the resized character
-    uint8_t charThreshold = calculateOtsuThreshold(resizedGray, targetSize * targetSize);
-
-    for (int i = 0; i < targetSize * targetSize; i++) {
-        // dark pixels = foreground (1.0f), light = background (0.0f)
-        float value = (resizedGray[i] < charThreshold) ? 1.0f : 0.0f;
-        // note:! NOT inverting here because training tipically uses invertColors=-1 (means auto-detect)
-        // and the phrase images have light backgrounds too, so same detection applies
-        // but we can alter this in the future...
-        (void)invert;  // suppress warning
-        normalized[i] = value;
-    }
-
-    free(resizedGray);
-    return normalized;
-}
-
-// Extract character using pre-computed component bounding box
-static float* extractCharacterFromBox(uint8_t *gray, uint8_t *binary, int imgWidth, int imgHeight,
-                                       ComponentBox *box, int targetSize, uint8_t threshold, int invert) {
-    int left = box->left;
-    int right = box->right;
-    int top = box->top;
-    int bottom = box->bottom;
-    
-    int charW = right - left + 1;
-    int charH = bottom - top + 1;
-
-    // Calculate center of mass using binary image
-    float comX, comY;
-    calculateCenterOfMass(binary, imgWidth, imgHeight, left, right, top, bottom, &comX, &comY);
-
-    // Create square canvas, size based on max dimension + padding
-    int maxDim = (charW > charH) ? charW : charH;
-    int margin = maxDim / 4;  // 25% margin for proper padding
-    if (margin < 2) margin = 2;
-    int squareSize = maxDim + 2 * margin;
-
-    uint8_t *square = (uint8_t*)malloc((size_t)squareSize * (size_t)squareSize);
-    if (!square) return NULL;
-    memset(square, 255, (size_t)squareSize * (size_t)squareSize);  // white background
-
-    // Center by center of mass
-    float squareCenter = squareSize / 2.0f;
-    int offsetX = (int)(squareCenter - comX);
-    int offsetY = (int)(squareCenter - comY);
-
-    // Copy grayscale pixels to square, centered by COM
-    for (int y = top; y <= bottom; y++) {
-        for (int x = left; x <= right; x++) {
-            int destX = (x - left) + offsetX;
-            int destY = (y - top) + offsetY;
-            if (destX >= 0 && destX < squareSize && destY >= 0 && destY < squareSize) 
-                square[destY * squareSize + destX] = gray[y * imgWidth + x];
-        }
-    }
-
-    // Resize to target size using bilinear interpolation
-    uint8_t *resizedGray = (uint8_t*)malloc((size_t)targetSize * (size_t)targetSize);
-    if (!resizedGray) { free(square); return NULL; }
-
-    float scaleX = (float)squareSize / targetSize;
-    float scaleY = (float)squareSize / targetSize;
-
-    for (int y = 0; y < targetSize; y++) {
-        for (int x = 0; x < targetSize; x++) {
-            float srcX = x * scaleX;
-            float srcY = y * scaleY;
-
-            int x0 = (int)srcX;
-            int y0 = (int)srcY;
-            int x1 = (x0 + 1 < squareSize) ? x0 + 1 : x0;
-            int y1 = (y0 + 1 < squareSize) ? y0 + 1 : y0;
-
-            float fx = srcX - x0;
-            float fy = srcY - y0;
-
-            float p00 = square[y0 * squareSize + x0];
-            float p01 = square[y0 * squareSize + x1];
-            float p10 = square[y1 * squareSize + x0];
-            float p11 = square[y1 * squareSize + x1];
-
-            float value = (1 - fx) * (1 - fy) * p00 +
-                          fx * (1 - fy) * p01 +
-                          (1 - fx) * fy * p10 +
-                          fx * fy * p11;
-
-            resizedGray[y * targetSize + x] = (uint8_t)value;
-        }
-    }
-    free(square);
-
-    // Binarize and normalize
-    float *normalized = (float*)malloc((size_t)targetSize * (size_t)targetSize * sizeof(float));
-    if (!normalized) { free(resizedGray); return NULL; }
-
-    (void)threshold;
-    uint8_t charThreshold = calculateOtsuThreshold(resizedGray, targetSize * targetSize);
-
-    for (int i = 0; i < targetSize * targetSize; i++) {
-        float value = (resizedGray[i] < charThreshold) ? 1.0f : 0.0f;
-        (void)invert;
-        normalized[i] = value;
-    }
-
-    free(resizedGray);
-    return normalized;
+    seq->chars = newChars;
+    seq->types = newTypes;
+    seq->capacity = newCapacity;
+    return 0;
 }
 
 int charSequenceAddSpace(CharSequence *seq) {
-    if (seq->count >= seq->capacity) {
-        int newCapacity = seq->capacity * 2;
-        float **newChars = realloc(seq->chars, newCapacity * sizeof(float*));
-        if (!newChars) { fprintf(stderr, "Error: Failed to expand CharSequence\n"); return -1; }
-
-        seq->chars = newChars;
-        seq->capacity = newCapacity;
-    }
-
-    seq->chars[seq->count] = NULL;  // NULL = space
+    if (ensureCapacity(seq) != 0) return -1;
+    seq->chars[seq->count] = NULL;
+    seq->types[seq->count] = SEG_TOKEN_SPACE;
     seq->count++;
     return 0;
 }
 
 int charSequenceAddNewline(CharSequence *seq) {
-    if (seq->count >= seq->capacity) {
-        int newCapacity = seq->capacity * 2;
-        float **newChars = realloc(seq->chars, newCapacity * sizeof(float*));
-        if (!newChars) { fprintf(stderr, "Error: Failed to expand CharSequence\n"); return -1; }
-
-        seq->chars = newChars;
-        seq->capacity = newCapacity;
-    }
-
-    seq->chars[seq->count] = NEWLINE_MARKER;  // Special marker for newline
+    if (ensureCapacity(seq) != 0) return -1;
+    seq->chars[seq->count] = NULL;
+    seq->types[seq->count] = SEG_TOKEN_NEWLINE;
     seq->count++;
     return 0;
 }
 
 int charSequenceIsSpace(CharSequence *seq, int idx) {
     if (!seq || idx < 0 || idx >= seq->count) return 0;
-    return seq->chars[idx] == NULL;
+    return seq->types[idx] == SEG_TOKEN_SPACE;
 }
 
 int charSequenceIsNewline(CharSequence *seq, int idx) {
     if (!seq || idx < 0 || idx >= seq->count) return 0;
-    return seq->chars[idx] == NEWLINE_MARKER;
+    return seq->types[idx] == SEG_TOKEN_NEWLINE;
 }
 
 int charSequenceAddChar(CharSequence *seq, float *charData, int charSize) {
     if (!charData) return -1;
-
-    if (seq->count >= seq->capacity) {
-        int newCapacity = seq->capacity * 2;
-        float **newChars = realloc(seq->chars, newCapacity * sizeof(float*));
-        if (!newChars) { fprintf(stderr, "Error: Failed to expand CharSequence\n"); return -1; }
-
-        seq->chars = newChars;
-        seq->capacity = newCapacity;
-    }
+    if (ensureCapacity(seq) != 0) return -1;
 
     seq->chars[seq->count] = charData;
+    seq->types[seq->count] = SEG_TOKEN_CHAR;
     seq->count++;
     seq->charSize = charSize;
     return 0;
@@ -863,191 +166,776 @@ void freeCharSequence(CharSequence *seq) {
     if (!seq) return;
 
     if (seq->chars) {
-        for (int i = 0; i < seq->count; i++) 
-            // Don't free NULL (space) or NEWLINE_MARKER
-            if (seq->chars[i] && seq->chars[i] != NEWLINE_MARKER) 
-                free(seq->chars[i]);
+        for (int i = 0; i < seq->count; i++) {
+            if (seq->types && seq->types[i] == SEG_TOKEN_CHAR && seq->chars[i]) free(seq->chars[i]);
+        }
         free(seq->chars);
     }
-
+    free(seq->types);
     free(seq);
 }
 
-CharSequence* segmentPhrase(RawImage *img, SegmenterConfig cfg) {
-    if (!img || !img->data) { fprintf(stderr, "Error: Invalid image passed to segmentPhrase\n"); return NULL; }
-
-    // 1. convert to grayscale
-    uint8_t *gray = convertToGrayscale(img);
-    if (!gray) return NULL;
-
-    // 2. determine if we need to invert colors
-    int invert = shouldInvertColors(gray, img->width, img->height);
-
-    // 3. binarize the image (for segmentation only!)
-    uint8_t threshold = calculateOtsuThreshold(gray, img->width * img->height);
-    uint8_t *binary = (uint8_t*)malloc((size_t)img->width * (size_t)img->height);
-    if (!binary) { free(gray); return NULL; }
-
-    for (int i = 0; i < img->width * img->height; i++) {
-        int isForeground;
-        if (invert) isForeground = (gray[i] < threshold);
-        else isForeground = (gray[i] >= threshold);
-        binary[i] = isForeground ? 1 : 0;
-    }
-    // NOTE: we keep gray for character extraction!
-
-    // 4. compute horizontal projection to find text lines
-    int *hProjection = computeHorizontalProjection(binary, img->width, img->height);
-    if (!hProjection) { free(binary); free(gray); return NULL; }
-
-    // 5. find line boundaries (minimum line height = half of minCharWidth to allow for single-pixel lines to merge)
-    int numLines = 0;
-    int minLineHeight = cfg.minCharWidth / 2;
-    if (minLineHeight < 2) minLineHeight = 2;
-    LineBounds *lines = findLineBoundaries(hProjection, img->height, minLineHeight, &numLines);
-    free(hProjection);
-
-    if (!lines || numLines == 0) { 
-        free(binary); free(gray); free(lines);
-        fprintf(stderr, "Warning: No text lines found in image\n"); 
+static Component* findComponents(const uint8_t *bin, int width, int height, int *outCount) {
+    int total = width * height;
+    uint8_t *visited = (uint8_t*)calloc((size_t)total, 1);
+    int *queue = (int*)malloc((size_t)total * sizeof(int));
+    if (!visited || !queue) {
+        free(visited);
+        free(queue);
         return NULL;
     }
 
-    printf("Found %d text line(s)\n", numLines);
-
-    // 6. create CharSequence
-    CharSequence *seq = (CharSequence*)malloc(sizeof(CharSequence));
-    if (!seq) { free(binary); free(gray); free(lines); 
-        fprintf(stderr, "Warning: Could not allocate space for CharSequence.\n"); return NULL; 
+    int cap = INITIAL_CAPACITY;
+    Component *comps = (Component*)malloc((size_t)cap * sizeof(Component));
+    if (!comps) {
+        free(visited);
+        free(queue);
+        return NULL;
     }
 
-    seq->chars = (float**)malloc(INITIAL_CAPACITY * sizeof(float*));
-    if (!seq->chars) { free(seq); free(binary); free(gray); free(lines); return NULL; }
+    int count = 0;
+    int minArea = maxInt(3, (width * height) / 20000);
+
+    for (int idx = 0; idx < total; idx++) {
+        if (!bin[idx] || visited[idx]) continue;
+
+        int qh = 0, qt = 0;
+        queue[qt++] = idx;
+        visited[idx] = 1;
+
+        int x0 = idx % width;
+        int y0 = idx / width;
+        int x1 = x0;
+        int y1 = y0;
+        int area = 0;
+
+        while (qh < qt) {
+            int cur = queue[qh++];
+            int x = cur % width;
+            int y = cur / width;
+            area++;
+
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+
+            for (int oy = -1; oy <= 1; oy++) {
+                for (int ox = -1; ox <= 1; ox++) {
+                    if (ox == 0 && oy == 0) continue;
+                    int nx = x + ox;
+                    int ny = y + oy;
+                    if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+                    int nidx = ny * width + nx;
+                    if (bin[nidx] && !visited[nidx]) {
+                        visited[nidx] = 1;
+                        queue[qt++] = nidx;
+                    }
+                }
+            }
+        }
+
+        if (area < minArea) continue;
+
+        if (count >= cap) {
+            cap *= 2;
+            Component *tmp = (Component*)realloc(comps, (size_t)cap * sizeof(Component));
+            if (!tmp) {
+                free(comps);
+                free(visited);
+                free(queue);
+                return NULL;
+            }
+            comps = tmp;
+        }
+
+        comps[count].x0 = x0;
+        comps[count].y0 = y0;
+        comps[count].x1 = x1;
+        comps[count].y1 = y1;
+        comps[count].area = area;
+        comps[count].lineId = -1;
+        count++;
+    }
+
+    free(visited);
+    free(queue);
+    *outCount = count;
+    return comps;
+}
+
+static int medianComponentHeight(const Component *comps, int count) {
+    if (!comps || count <= 0) return 0;
+    int *heights = (int*)malloc((size_t)count * sizeof(int));
+    if (!heights) return 0;
+
+    for (int i = 0; i < count; i++) {
+        heights[i] = comps[i].y1 - comps[i].y0 + 1;
+    }
+
+    for (int i = 0; i < count - 1; i++) {
+        for (int j = i + 1; j < count; j++) {
+            if (heights[j] < heights[i]) {
+                int t = heights[i];
+                heights[i] = heights[j];
+                heights[j] = t;
+            }
+        }
+    }
+
+    int median = heights[count / 2];
+    free(heights);
+    return median;
+}
+
+static void mergeDiacritics(Component *comps, int *count) {
+    int n = *count;
+    if (n <= 1) return;
+
+    int medianH = medianComponentHeight(comps, n);
+    if (medianH < 1) medianH = 12;
+    
+    // Pass 1: Only merge dots/accents that are DIRECTLY ABOVE a base glyph (for i, j, accents)
+    int accentMaxH = maxInt(4, medianH / 3);  // More restrictive: dots are tiny
+    for (int i = 0; i < n; i++) {
+        int hi = comps[i].y1 - comps[i].y0 + 1;
+        int wi = comps[i].x1 - comps[i].x0 + 1;
+        
+        // Only consider very small, roughly square components (dots)
+        if (hi > accentMaxH || wi > accentMaxH) continue;
+
+        int best = -1;
+        int bestScore = 999999;
+        int cxi = (comps[i].x0 + comps[i].x1) / 2;
+
+        for (int j = 0; j < n; j++) {
+            if (j == i) continue;
+
+            int wj = comps[j].x1 - comps[j].x0 + 1;
+            int hj = comps[j].y1 - comps[j].y0 + 1;
+            if (hj < maxInt(6, medianH / 2)) continue;
+
+            int cxj = (comps[j].x0 + comps[j].x1) / 2;
+            int dx = cxi - cxj;
+            if (dx < 0) dx = -dx;
+            
+            // Dot must be ABOVE the base (positive dy means gap below dot)
+            int dy = comps[j].y0 - comps[i].y1;
+            if (dy < 1 || dy > maxInt(4, medianH / 3)) continue;  // Must have gap, but not too much
+            
+            // Strict horizontal alignment: center of dot within half width of base
+            if (dx > wj / 2) continue;
+
+            int score = dy * 4 + dx;
+            if (score < bestScore) {
+                bestScore = score;
+                best = j;
+            }
+        }
+
+        if (best >= 0) {
+            comps[best].x0 = minInt(comps[best].x0, comps[i].x0);
+            comps[best].y0 = minInt(comps[best].y0, comps[i].y0);
+            comps[best].x1 = maxInt(comps[best].x1, comps[i].x1);
+            comps[best].y1 = maxInt(comps[best].y1, comps[i].y1);
+            comps[best].area += comps[i].area;
+
+            comps[i] = comps[n - 1];
+            n--;
+            i--;
+        }
+    }
+
+    // Pass 2: Merge only truly tiny fragments (anti-aliasing artifacts, < 8 pixels)
+    int tinyArea = maxInt(8, medianH);  // Much smaller threshold
+    for (int i = 0; i < n; i++) {
+        int wi = comps[i].x1 - comps[i].x0 + 1;
+        int hi = comps[i].y1 - comps[i].y0 + 1;
+        // Must be tiny in both area AND dimensions
+        if (comps[i].area > tinyArea || wi > 2 || hi > 2) continue;
+
+        int best = -1;
+        for (int j = 0; j < n; j++) {
+            if (j == i) continue;
+
+            // Must be touching or overlapping (gapX <= 0)
+            int gapX = 0;
+            if (comps[i].x1 < comps[j].x0) gapX = comps[j].x0 - comps[i].x1 - 1;
+            else if (comps[j].x1 < comps[i].x0) gapX = comps[i].x0 - comps[j].x1 - 1;
+            if (gapX > 0) continue;  // Must be touching
+
+            int overlapY = minInt(comps[i].y1, comps[j].y1) - maxInt(comps[i].y0, comps[j].y0) + 1;
+            if (overlapY < 1) continue;
+
+            best = j;
+            break;
+        }
+
+        if (best >= 0) {
+            comps[best].x0 = minInt(comps[best].x0, comps[i].x0);
+            comps[best].y0 = minInt(comps[best].y0, comps[i].y0);
+            comps[best].x1 = maxInt(comps[best].x1, comps[i].x1);
+            comps[best].y1 = maxInt(comps[best].y1, comps[i].y1);
+            comps[best].area += comps[i].area;
+
+            comps[i] = comps[n - 1];
+            n--;
+            i--;
+        }
+    }
+
+    // Pass 3: DISABLED - thin stroke merge was too aggressive
+    // Characters like 'l', 'i', '1' should not be merged
+
+    *count = n;
+}
+
+// Split components that are too wide (likely merged touching characters)
+static Component* splitWideComponents(Component *comps, int *count, const uint8_t *bin, int imgW, int imgH) {
+    int n = *count;
+    if (n <= 0) return comps;
+
+    int medianH = medianComponentHeight(comps, n);
+    if (medianH < 5) medianH = 12;
+
+    // Estimate median width from components with normal aspect ratio
+    int *widths = (int*)malloc((size_t)n * sizeof(int));
+    if (!widths) return comps;
+    int wCount = 0;
+    for (int i = 0; i < n; i++) {
+        int w = comps[i].x1 - comps[i].x0 + 1;
+        int h = comps[i].y1 - comps[i].y0 + 1;
+        // Only consider components with reasonable aspect ratio
+        if (h >= medianH / 2 && w <= h * 2) {
+            widths[wCount++] = w;
+        }
+    }
+    if (wCount == 0) {
+        free(widths);
+        return comps;
+    }
+    // Sort to find median
+    for (int i = 0; i < wCount - 1; i++) {
+        for (int j = i + 1; j < wCount; j++) {
+            if (widths[j] < widths[i]) {
+                int t = widths[i];
+                widths[i] = widths[j];
+                widths[j] = t;
+            }
+        }
+    }
+    int medianW = widths[wCount / 2];
+    free(widths);
+
+    // Only split components that are significantly wider than normal
+    // and have a clear ink valley between parts
+    int minWidthForSplit = maxInt(medianW * 3 / 2, medianH * 3 / 4);  // ~1.5× medianW
+
+    int cap = n + 64;  // Room for splits
+    Component *newComps = (Component*)malloc((size_t)cap * sizeof(Component));
+    if (!newComps) return comps;
+    int newCount = 0;
+
+    for (int i = 0; i < n; i++) {
+        int w = comps[i].x1 - comps[i].x0 + 1;
+        int h = comps[i].y1 - comps[i].y0 + 1;
+
+        // Determine number of expected parts based on width vs medianW
+        int numParts = (w + medianW / 2) / medianW;
+        if (numParts < 2 || w < minWidthForSplit || h < medianH / 2) {
+            // Keep as-is (single char or too short)
+            if (newCount >= cap) {
+                cap *= 2;
+                Component *tmp = (Component*)realloc(newComps, (size_t)cap * sizeof(Component));
+                if (!tmp) { free(newComps); return comps; }
+                newComps = tmp;
+            }
+            newComps[newCount++] = comps[i];
+            continue;
+        }
+
+        // Try to find valleys - only split if a clear valley exists
+        int x0 = comps[i].x0;
+        int y0 = comps[i].y0;
+        int y1 = comps[i].y1;
+        
+        // For 2 parts, search for a single valley near the middle
+        if (numParts == 2) {
+            int searchStart = x0 + w / 3;
+            int searchEnd = x0 + w * 2 / 3;
+            
+            int bestCut = -1;
+            int bestInk = h;  // Maximum possible ink in a column
+            int avgInk = 0;
+            
+            // Calculate average ink density first
+            for (int cx = searchStart; cx <= searchEnd; cx++) {
+                int ink = 0;
+                for (int cy = y0; cy <= y1; cy++) {
+                    if (cx >= 0 && cx < imgW && cy >= 0 && cy < imgH) {
+                        ink += bin[cy * imgW + cx] ? 1 : 0;
+                    }
+                }
+                avgInk += ink;
+                if (ink < bestInk) {
+                    bestInk = ink;
+                    bestCut = cx;
+                }
+            }
+            avgInk = (searchEnd > searchStart) ? avgInk / (searchEnd - searchStart + 1) : h;
+            
+            // Only split if the valley has near-zero ink (clear gap between chars)
+            // This prevents splitting wide letters like W, M
+            if (bestCut >= 0 && bestInk <= 2) {
+                // Split at bestCut
+                // Left part
+                if (newCount >= cap) {
+                    cap *= 2;
+                    Component *tmp = (Component*)realloc(newComps, (size_t)cap * sizeof(Component));
+                    if (!tmp) { free(newComps); return comps; }
+                    newComps = tmp;
+                }
+                newComps[newCount].x0 = x0;
+                newComps[newCount].y0 = y0;
+                newComps[newCount].x1 = bestCut;
+                newComps[newCount].y1 = y1;
+                newComps[newCount].area = comps[i].area / 2;
+                newComps[newCount].lineId = -1;
+                newCount++;
+                
+                // Right part
+                if (newCount >= cap) {
+                    cap *= 2;
+                    Component *tmp = (Component*)realloc(newComps, (size_t)cap * sizeof(Component));
+                    if (!tmp) { free(newComps); return comps; }
+                    newComps = tmp;
+                }
+                newComps[newCount].x0 = bestCut + 1;
+                newComps[newCount].y0 = y0;
+                newComps[newCount].x1 = comps[i].x1;
+                newComps[newCount].y1 = y1;
+                newComps[newCount].area = comps[i].area / 2;
+                newComps[newCount].lineId = -1;
+                newCount++;
+            } else {
+                // No clear valley - keep as single component (might be 'W', 'M', etc.)
+                if (newCount >= cap) {
+                    cap *= 2;
+                    Component *tmp = (Component*)realloc(newComps, (size_t)cap * sizeof(Component));
+                    if (!tmp) { free(newComps); return comps; }
+                    newComps = tmp;
+                }
+                newComps[newCount++] = comps[i];
+            }
+            continue;
+        }
+
+        // For 3+ parts, fall back to simpler splitting
+        int partWidth = w / numParts;
+        int px0 = comps[i].x0;
+        int py0 = comps[i].y0;
+        int py1 = comps[i].y1;
+
+        for (int p = 0; p < numParts; p++) {
+            int leftBound = px0 + p * partWidth;
+            int rightBound = (p == numParts - 1) ? comps[i].x1 : px0 + (p + 1) * partWidth - 1;
+
+            // Find best cut point in the boundary region (look for minimum ink)
+            if (p < numParts - 1) {
+                int searchStart = rightBound - partWidth / 4;
+                int searchEnd = rightBound + partWidth / 4;
+                searchStart = maxInt(searchStart, leftBound + 2);
+                searchEnd = minInt(searchEnd, comps[i].x1 - 2);
+
+                int bestCut = rightBound;
+                int bestInk = 999999;
+                for (int cx = searchStart; cx <= searchEnd; cx++) {
+                    int ink = 0;
+                    for (int cy = py0; cy <= py1; cy++) {
+                        if (cx >= 0 && cx < imgW && cy >= 0 && cy < imgH) {
+                            ink += bin[cy * imgW + cx] ? 1 : 0;
+                        }
+                    }
+                    if (ink < bestInk) {
+                        bestInk = ink;
+                        bestCut = cx;
+                    }
+                }
+                rightBound = bestCut;
+            }
+
+            // Calculate actual bounds by scanning for ink
+            int actualX0 = rightBound, actualX1 = leftBound;
+            int actualY0 = py1, actualY1 = py0;
+            int area = 0;
+            for (int cy = py0; cy <= py1; cy++) {
+                for (int cx = leftBound; cx <= rightBound; cx++) {
+                    if (cx >= 0 && cx < imgW && cy >= 0 && cy < imgH && bin[cy * imgW + cx]) {
+                        if (cx < actualX0) actualX0 = cx;
+                        if (cx > actualX1) actualX1 = cx;
+                        if (cy < actualY0) actualY0 = cy;
+                        if (cy > actualY1) actualY1 = cy;
+                        area++;
+                    }
+                }
+            }
+
+            if (area > 0 && actualX1 >= actualX0) {
+                if (newCount >= cap) {
+                    cap *= 2;
+                    Component *tmp = (Component*)realloc(newComps, (size_t)cap * sizeof(Component));
+                    if (!tmp) { free(newComps); return comps; }
+                    newComps = tmp;
+                }
+                newComps[newCount].x0 = actualX0;
+                newComps[newCount].y0 = actualY0;
+                newComps[newCount].x1 = actualX1;
+                newComps[newCount].y1 = actualY1;
+                newComps[newCount].area = area;
+                newComps[newCount].lineId = -1;
+                newCount++;
+            }
+
+            // Next part starts after cut
+            if (p < numParts - 1) {
+                leftBound = rightBound + 1;
+            }
+        }
+    }
+
+    free(comps);
+    *count = newCount;
+    return newComps;
+}
+
+static Line* assignLines(Component *comps, int count, int *outLineCount) {
+    if (count == 0) {
+        *outLineCount = 0;
+        return NULL;
+    }
+
+    qsort(comps, (size_t)count, sizeof(Component), cmpCompY);
+
+    int lineCap = INITIAL_CAPACITY;
+    Line *lines = (Line*)malloc((size_t)lineCap * sizeof(Line));
+    if (!lines) return NULL;
+    int lineCount = 0;
+
+    for (int i = 0; i < count; i++) {
+        int bestLine = -1;
+        int bestOverlap = -1;
+        int h = comps[i].y1 - comps[i].y0 + 1;
+
+        for (int l = 0; l < lineCount; l++) {
+            int overlap = minInt(comps[i].y1, lines[l].yMax) - maxInt(comps[i].y0, lines[l].yMin) + 1;
+            int lineH = lines[l].yMax - lines[l].yMin + 1;
+            int minReq = maxInt(1, minInt(h, lineH) / 3);
+            if (overlap >= minReq && overlap > bestOverlap) {
+                bestOverlap = overlap;
+                bestLine = l;
+            }
+        }
+
+        if (bestLine < 0) {
+            if (lineCount >= lineCap) {
+                lineCap *= 2;
+                Line *tmp = (Line*)realloc(lines, (size_t)lineCap * sizeof(Line));
+                if (!tmp) {
+                    for (int l = 0; l < lineCount; l++) free(lines[l].indices);
+                    free(lines);
+                    return NULL;
+                }
+                lines = tmp;
+            }
+            bestLine = lineCount++;
+            lines[bestLine].yMin = comps[i].y0;
+            lines[bestLine].yMax = comps[i].y1;
+            lines[bestLine].capacity = INITIAL_CAPACITY;
+            lines[bestLine].count = 0;
+            lines[bestLine].indices = (int*)malloc((size_t)INITIAL_CAPACITY * sizeof(int));
+            if (!lines[bestLine].indices) {
+                for (int l = 0; l < lineCount - 1; l++) free(lines[l].indices);
+                free(lines);
+                return NULL;
+            }
+        }
+
+        Line *line = &lines[bestLine];
+        if (line->count >= line->capacity) {
+            line->capacity *= 2;
+            int *tmp = (int*)realloc(line->indices, (size_t)line->capacity * sizeof(int));
+            if (!tmp) {
+                for (int l = 0; l < lineCount; l++) free(lines[l].indices);
+                free(lines);
+                return NULL;
+            }
+            line->indices = tmp;
+        }
+
+        line->indices[line->count++] = i;
+        line->yMin = minInt(line->yMin, comps[i].y0);
+        line->yMax = maxInt(line->yMax, comps[i].y1);
+        comps[i].lineId = bestLine;
+    }
+
+    // order lines by yMin
+    for (int a = 0; a < lineCount - 1; a++) {
+        for (int b = a + 1; b < lineCount; b++) {
+            if (lines[b].yMin < lines[a].yMin) {
+                Line tmp = lines[a];
+                lines[a] = lines[b];
+                lines[b] = tmp;
+            }
+        }
+    }
+
+    *outLineCount = lineCount;
+    return lines;
+}
+
+static int computeSpaceThreshold(Component *comps, const Line *line) {
+    if (line->count <= 1) return 999999;
+
+    int *gaps = (int*)malloc((size_t)(line->count - 1) * sizeof(int));
+    if (!gaps) return 999999;
+
+    int n = 0;
+    for (int i = 1; i < line->count; i++) {
+        Component prev = comps[line->indices[i - 1]];
+        Component cur = comps[line->indices[i]];
+        int gap = cur.x0 - prev.x1 - 1;
+        if (gap > 0) gaps[n++] = gap;
+    }
+    if (n == 0) {
+        free(gaps);
+        return 999999;
+    }
+
+    for (int i = 0; i < n - 1; i++) {
+        for (int j = i + 1; j < n; j++) {
+            if (gaps[j] < gaps[i]) {
+                int t = gaps[i];
+                gaps[i] = gaps[j];
+                gaps[j] = t;
+            }
+        }
+    }
+
+    int median = gaps[n / 2];
+    free(gaps);
+    return maxInt(2, (median * 18) / 10);
+}
+
+static float* extractFromComponent(const uint8_t *gray, int imgW, int imgH,
+                                   const Component *c, int targetSize, int darkForeground) {
+    int charW = c->x1 - c->x0 + 1;
+    int charH = c->y1 - c->y0 + 1;
+    int maxDim = maxInt(charW, charH);
+    int margin = maxInt(2, maxDim / 4);
+    int square = maxDim + 2 * margin;
+
+    uint8_t *canvas = (uint8_t*)malloc((size_t)square * (size_t)square);
+    if (!canvas) return NULL;
+    memset(canvas, 255, (size_t)square * (size_t)square);
+
+    // Calculate center of mass (same as ImagePreprocess.c)
+    uint8_t threshold = calculateOtsuThreshold(gray, imgW * imgH);
+    float sumX = 0, sumY = 0;
+    int count = 0;
+    for (int y = c->y0; y <= c->y1; y++) {
+        for (int x = c->x0; x <= c->x1; x++) {
+            uint8_t pix = gray[y * imgW + x];
+            int isForeground = darkForeground ? (pix < threshold) : (pix > threshold);
+            if (isForeground) {
+                sumX += (x - c->x0);
+                sumY += (y - c->y0);
+                count++;
+            }
+        }
+    }
+    
+    float comX, comY;
+    if (count > 0) {
+        comX = sumX / count;
+        comY = sumY / count;
+    } else {
+        comX = charW / 2.0f;
+        comY = charH / 2.0f;
+    }
+    
+    // Center by center of mass
+    float squareCenter = square / 2.0f;
+    int offX = (int)(squareCenter - comX);
+    int offY = (int)(squareCenter - comY);
+
+    for (int y = c->y0; y <= c->y1; y++) {
+        for (int x = c->x0; x <= c->x1; x++) {
+            int dx = offX + (x - c->x0);
+            int dy = offY + (y - c->y0);
+            if (dx >= 0 && dx < square && dy >= 0 && dy < square) {
+                canvas[dy * square + dx] = gray[y * imgW + x];
+            }
+        }
+    }
+
+    uint8_t *resized = (uint8_t*)malloc((size_t)targetSize * (size_t)targetSize);
+    if (!resized) {
+        free(canvas);
+        return NULL;
+    }
+
+    float scaleX = (float)square / (float)targetSize;
+    float scaleY = (float)square / (float)targetSize;
+    for (int y = 0; y < targetSize; y++) {
+        for (int x = 0; x < targetSize; x++) {
+            float sx = x * scaleX;
+            float sy = y * scaleY;
+            int x0 = (int)sx;
+            int y0 = (int)sy;
+            int x1 = (x0 + 1 < square) ? x0 + 1 : x0;
+            int y1 = (y0 + 1 < square) ? y0 + 1 : y0;
+            float fx = sx - x0;
+            float fy = sy - y0;
+
+            float p00 = canvas[y0 * square + x0];
+            float p01 = canvas[y0 * square + x1];
+            float p10 = canvas[y1 * square + x0];
+            float p11 = canvas[y1 * square + x1];
+
+            float v = (1 - fx) * (1 - fy) * p00 + fx * (1 - fy) * p01 +
+                      (1 - fx) * fy * p10 + fx * fy * p11;
+            resized[y * targetSize + x] = (uint8_t)v;
+        }
+    }
+
+    free(canvas);
+
+    float *out = (float*)malloc((size_t)targetSize * (size_t)targetSize * sizeof(float));
+    if (!out) {
+        free(resized);
+        return NULL;
+    }
+
+    for (int i = 0; i < targetSize * targetSize; i++) {
+        float v = (float)resized[i] / 255.0f;
+        if (darkForeground) v = 1.0f - v;
+        
+        // Same normalization as ImagePreprocess.c normalizeAndEnhance()
+        v = (v - 0.15f) / 0.75f;
+        if (v < 0.0f) v = 0.0f;
+        if (v > 1.0f) v = 1.0f;
+        out[i] = powf(v, 0.85f);  // Gamma curve
+    }
+
+    free(resized);
+    (void)imgH;
+    return out;
+}
+
+CharSequence* segmentPhrase(RawImage *img, SegmenterConfig cfg) {
+    if (!img || !img->data) {
+        fprintf(stderr, "Error: Invalid image passed to segmentPhrase\n");
+        return NULL;
+    }
+
+    uint8_t *gray = convertToGrayscale(img);
+    if (!gray) return NULL;
+
+    int darkForeground = shouldUseDarkForeground(gray, img->width, img->height);
+    uint8_t threshold = calculateOtsuThreshold(gray, img->width * img->height);
+    uint8_t *bin = buildBinaryMask(gray, img->width, img->height, threshold, darkForeground);
+    if (!bin) {
+        free(gray);
+        return NULL;
+    }
+
+    despeckleBinary(bin, img->width, img->height);
+
+    int compCount = 0;
+    Component *comps = findComponents(bin, img->width, img->height, &compCount);
+    if (!comps || compCount == 0) {
+        fprintf(stderr, "Warning: No components found in image\n");
+        free(comps);
+        free(bin);
+        free(gray);
+        return NULL;
+    }
+
+    mergeDiacritics(comps, &compCount);
+    comps = splitWideComponents(comps, &compCount, bin, img->width, img->height);
+
+    int lineCount = 0;
+    Line *lines = assignLines(comps, compCount, &lineCount);
+    if (!lines || lineCount == 0) {
+        fprintf(stderr, "Warning: No text lines found in image\n");
+        free(lines);
+        free(comps);
+        free(bin);
+        free(gray);
+        return NULL;
+    }
+
+    CharSequence *seq = (CharSequence*)malloc(sizeof(CharSequence));
+    if (!seq) {
+        for (int i = 0; i < lineCount; i++) free(lines[i].indices);
+        free(lines);
+        free(comps);
+        free(bin);
+        free(gray);
+        return NULL;
+    }
+
+    seq->chars = (float**)malloc((size_t)INITIAL_CAPACITY * sizeof(float*));
+    seq->types = (unsigned char*)malloc((size_t)INITIAL_CAPACITY * sizeof(unsigned char));
+    if (!seq->chars || !seq->types) {
+        free(seq->chars);
+        free(seq->types);
+        free(seq);
+        for (int i = 0; i < lineCount; i++) free(lines[i].indices);
+        free(lines);
+        free(comps);
+        free(bin);
+        free(gray);
+        return NULL;
+    }
 
     seq->count = 0;
     seq->capacity = INITIAL_CAPACITY;
     seq->charSize = cfg.targetSize * cfg.targetSize;
 
-    // 7. process each line using Connected Component Analysis
-    for (int lineIdx = 0; lineIdx < numLines; lineIdx++) {
-        int lineTop = lines[lineIdx].top;
-        int lineBottom = lines[lineIdx].bottom;
-        int lineHeight = lineBottom - lineTop + 1;
+    for (int li = 0; li < lineCount; li++) {
+        sortLineIndices(lines[li].indices, lines[li].count, comps);
 
-        // Add newline marker before this line (except for the first line)
-        if (lineIdx > 0) {
-            charSequenceAddNewline(seq);
-        }
+        int spaceThreshold = cfg.spaceThreshold > 0 ? cfg.spaceThreshold : computeSpaceThreshold(comps, &lines[li]);
 
-        // Find connected components in this line
-        int numComponents = 0;
-        int minPixels = cfg.minCharWidth * 2;  // Minimum pixel count to be a valid character
-        ComponentBox *components = findConnectedComponents(binary, img->width, img->height,
-                                                            lineTop, lineBottom,
-                                                            minPixels, &numComponents);
-        
-        if (!components || numComponents == 0) {
-            free(components);
-            continue;
-        }
-
-        // Merge vertically-aligned close components (handles 'i', 'j', ':', etc.)
-        // Only merge if horizontally overlapping (for dots/diacritics)
-        // Max vertical gap = 1/4 of line height, horizontal overlap required
-        int maxVerticalGap = lineHeight / 4;
-        if (maxVerticalGap < 2) maxVerticalGap = 2;
-        mergeCloseComponents(components, &numComponents, maxVerticalGap, 0);  // 0 = require overlap
-
-        // Split components that are too wide (merged characters)
-        // Expected char width = 0.6 × line height (balance between under/over split)
-        int expectedCharWidth = (lineHeight * 6) / 10;  // ~0.6 * lineHeight
-        if (expectedCharWidth < cfg.minCharWidth) expectedCharWidth = cfg.minCharWidth;
-        
-        int newNumComponents = 0;
-        ComponentBox *splitComponents = splitWideComponents(components, &numComponents,
-                                                             binary, img->width, img->height,
-                                                             expectedCharWidth, &newNumComponents);
-        
-        // If splitting created a new array, free the old one and use the new
-        if (splitComponents != components) {
-            free(components);
-            components = splitComponents;
-            numComponents = newNumComponents;
-        }
-
-        // Calculate space threshold based on gaps between components
-        int maxGap = 0;
-        int totalGap = 0;
-        int gapCount = 0;
-        
-        for (int i = 0; i < numComponents - 1; i++) {
-            int gap = components[i+1].left - components[i].right - 1;
-            if (gap > 0) {
-                if (gap > maxGap) maxGap = gap;
-                totalGap += gap;
-                gapCount++;
-            }
-        }
-        
-        int avgGap = (gapCount > 0) ? totalGap / gapCount : 0;
-        int spaceThreshold;
-        if (cfg.spaceThreshold > 0) {
-            spaceThreshold = cfg.spaceThreshold;
-        } else {
-            // Space gaps are typically 1.5-2x the average inter-character gap
-            spaceThreshold = (avgGap * 3) / 2;  // 1.5 * avgGap
-            if (spaceThreshold < avgGap + 2) spaceThreshold = avgGap + 2;
-        }
-
-        // Extract each character using component bounding boxes
-        for (int i = 0; i < numComponents; i++) {
-            // Filter: Skip components that are too small (noise)
-            int compWidth = components[i].right - components[i].left + 1;
-            int compHeight = components[i].bottom - components[i].top + 1;
-            
-            // Allow short horizontal chars (hyphens) and thin vertical chars (l, i)
-            int minHeight = lineHeight / 6;
-            if (minHeight < 2) minHeight = 2;
-            if (compHeight < minHeight || compWidth < 1) {
-                continue;  // Skip noise
-            }
-            
-            // Check for space before this character (except first in line)
+        for (int i = 0; i < lines[li].count; i++) {
+            int idx = lines[li].indices[i];
             if (i > 0) {
-                int gap = components[i].left - components[i-1].right - 1;
-                if (gap > spaceThreshold) {
-                    charSequenceAddSpace(seq);
-                }
+                Component prev = comps[lines[li].indices[i - 1]];
+                Component cur = comps[idx];
+                int gap = cur.x0 - prev.x1 - 1;
+                if (gap > spaceThreshold) charSequenceAddSpace(seq);
             }
 
-            // Extract character using component bounds
-            float *charData = extractCharacterFromBox(gray, binary, img->width, img->height,
-                                                       &components[i],
-                                                       cfg.targetSize, threshold, invert);
-
-            if (charData) {
-                // Filter: Check pixel density - reject if too sparse (noise)
-                int pixelCount = 0;
-                int totalPixels = cfg.targetSize * cfg.targetSize;
-                for (int p = 0; p < totalPixels; p++) {
-                    if (charData[p] > 0.5f) pixelCount++;
-                }
-                
-                // Require at least 3% pixel density for a valid character
-                if (pixelCount >= totalPixels / 33) {
-                    charSequenceAddChar(seq, charData, totalPixels);
-                } else {
-                    free(charData);  // Discard sparse/noise character
-                }
-            }
+            float *charData = extractFromComponent(gray, img->width, img->height,
+                                                   &comps[idx], cfg.targetSize,
+                                                   darkForeground);
+            if (charData) charSequenceAddChar(seq, charData, cfg.targetSize * cfg.targetSize);
         }
 
-        free(components);
+        if (li < lineCount - 1) charSequenceAddNewline(seq);
     }
 
-    free(binary);
-    free(gray);
+    for (int i = 0; i < lineCount; i++) free(lines[i].indices);
     free(lines);
+    free(comps);
+    free(bin);
+    free(gray);
+
+    if (seq->count == 0) {
+        freeCharSequence(seq);
+        return NULL;
+    }
 
     printf("Segmented %d elements (chars + spaces + newlines)\n", seq->count);
     return seq;

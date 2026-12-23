@@ -329,7 +329,7 @@ help:
 	train-resume-static train-resume-static-digits train-resume-png train-resume-png-digits \
 	test test-static test-static-digits test-png test-png-digits test-image test-image-digits \
 	benchmark benchmark-static benchmark-static-digits benchmark-png benchmark-png-digits \
-	recognize recognize-phrase \\
+	recognize recognize-phrase \
 	structure loc help
 
 -include $(OBJ_ALL:.o=.d)

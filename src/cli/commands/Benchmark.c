@@ -65,18 +65,11 @@ int cmdBenchmark(const CommandArgs *args) {
     
     printf("Grid: %dx%d (%d inputs)\n", args->gridSize, args->gridSize, ds->inputSize);
     printf("Classes: %d\n", ds->outputSize);
-<<<<<<< HEAD
-    printf("Model type: %s\n", modelTypeName(args.modelType));
-    printf("Repetitions: %d\n\n", args.benchmarkReps);
-    
-    // Run benchmark
-    runBenchmark(ds, perm, scratch, args.benchmarkReps, args.modelType);
-=======
+    printf("Model type: %s\n", modelTypeName(args->modelType));
     printf("Repetitions: %d\n\n", args->benchmarkReps);
-    
+
     // Run benchmark
-    runBenchmark(ds, perm, scratch, args->benchmarkReps);
->>>>>>> b9a5f14e4518de7e05b7099a26e6588ee1628b32
+    runBenchmark(ds, perm, scratch, args->benchmarkReps, args->modelType);
     
     // Cleanup
     datasetFree(ds);

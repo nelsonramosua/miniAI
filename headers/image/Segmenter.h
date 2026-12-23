@@ -4,19 +4,25 @@
 #include "ImageLoader.h"
 #include "ImagePreprocess.h"
 
+// Token types for character sequence
+#define SEG_TOKEN_CHAR    0
+#define SEG_TOKEN_SPACE   1
+#define SEG_TOKEN_NEWLINE 2
+
 // Represents a sequence of segmented characters from a phrase image
 typedef struct {
-    float **chars;      // Array of character data (each is targetSize x targetSize floats)
-    int count;          // Number of characters found
-    int capacity;       // Allocated capacity for chars array
-    int charSize;       // Size of each character (targetSize x targetSize)
+    float **chars;          // Array of character data (each is targetSize x targetSize floats)
+    unsigned char *types;   // Token type for each entry (SEG_TOKEN_CHAR, SPACE, NEWLINE)
+    int count;              // Number of characters found
+    int capacity;           // Allocated capacity for chars array
+    int charSize;           // Size of each character (targetSize x targetSize)
 } CharSequence;
 
 // Configuration for phrase segmentation
 typedef struct {
     int targetSize;         // Target grid size for each char (pex, 8 for 8x8, 16 for 16x16)
-    float binarizeThreshold;// Threshold for binarization (0.0-1.0)
-    int minCharWidth;       // Minimum character width in pixels (to filter noise)
+    float binarizeThreshold;// UNUSED: Otsu is computed internally. Kept for ABI compatibility.
+    int minCharWidth;       // UNUSED: filtering done by connected components. Kept for ABI.
     int spaceThreshold;     // Gap width (in pixels) to consider as word space
 } SegmenterConfig;
 

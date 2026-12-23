@@ -1,5 +1,7 @@
 #include "../../headers/dataset/TestUtils.h"
 #include "../../headers/core/ModelInterface.h"
+#include "../../headers/core/models/FeedForward.h"
+#include "../../headers/core/models/CNN.h"
 #include "../../headers/utils/Utils.h"
 #include "../../AIHeader.h"
 #include <stdio.h>
@@ -27,31 +29,90 @@ void trainModel(BaseModel *model, Dataset *ds, Arena *scratch) {
     int numSamples = datasetGetNumSamples(ds);
     int *indices = (int*)malloc(numSamples * sizeof(int));
     if (!indices) { fprintf(stderr, "Error: Could not allocate indices array\n"); return; }
-    
+
     for(int i = 0; i < numSamples; i++) indices[i] = i;
+
+    // FeedForward trains via batched GEMM (whole mini-batch as one matrix-matrix
+    // multiply). CNN trains data-parallel across the batch (one thread per
+    // sample, reusing the unchanged per-sample forward/backward). Other model
+    // types still accumulate gradients per sample, sequentially.
+    float *batchSamples[BATCH_SIZE];
+    int batchLabels[BATCH_SIZE];
+
+    Arena *cnnSlotScratch[BATCH_SIZE];
+    if (model->type == MODEL_CNN) {
+        for (int b = 0; b < BATCH_SIZE; b++) cnnSlotScratch[b] = arenaInit(MB);
+    }
 
     for (int pass = 0; pass < TOTAL_PASSES; pass++) {
         shuffle(indices, numSamples);
 
-        int currentBatchSize = 0;
-        
-        for (int i = 0; i < numSamples; i++) {
-            arenaReset(scratch);
-            int idx = indices[i];
-            int label = datasetGetLabel(ds, idx);
-            
-            float *sample = datasetGetSample(ds, idx);
+        if (model->type == MODEL_FEEDFORWARD) {
+            int count = 0;
 
-            if (sample && label >= 0) {
-                // Use model interface - it handles noise internally
-                modelAccumulateGradients(model, sample, label, (float)TRAIN_NOISE, scratch);
-                currentBatchSize++;
+            for (int i = 0; i < numSamples; i++) {
+                int idx = indices[i];
+                int label = datasetGetLabel(ds, idx);
+                float *sample = datasetGetSample(ds, idx);
+
+                if (sample && label >= 0) {
+                    batchSamples[count] = sample;
+                    batchLabels[count] = label;
+                    count++;
+                }
+
+                if (count == BATCH_SIZE || i == numSamples - 1) {
+                    if (count > 0) {
+                        arenaReset(scratch);
+                        ffAccumulateGradientsBatch(model, batchSamples, batchLabels, count, (float)TRAIN_NOISE, scratch);
+                        modelUpdateWeights(model, lr, count);
+                        count = 0;
+                    }
+                }
             }
-            
-            if (currentBatchSize == BATCH_SIZE || i == numSamples - 1) {
-                if (currentBatchSize > 0) {
-                    modelUpdateWeights(model, lr, currentBatchSize);
-                    currentBatchSize = 0;
+        } else if (model->type == MODEL_CNN) {
+            int count = 0;
+
+            for (int i = 0; i < numSamples; i++) {
+                int idx = indices[i];
+                int label = datasetGetLabel(ds, idx);
+                float *sample = datasetGetSample(ds, idx);
+
+                if (sample && label >= 0) {
+                    batchSamples[count] = sample;
+                    batchLabels[count] = label;
+                    count++;
+                }
+
+                if (count == BATCH_SIZE || i == numSamples - 1) {
+                    if (count > 0) {
+                        cnnAccumulateGradientsBatch(model, batchSamples, batchLabels, count, (float)TRAIN_NOISE, cnnSlotScratch);
+                        modelUpdateWeights(model, lr, count);
+                        count = 0;
+                    }
+                }
+            }
+        } else {
+            int currentBatchSize = 0;
+
+            for (int i = 0; i < numSamples; i++) {
+                arenaReset(scratch);
+                int idx = indices[i];
+                int label = datasetGetLabel(ds, idx);
+
+                float *sample = datasetGetSample(ds, idx);
+
+                if (sample && label >= 0) {
+                    // Use model interface - it handles noise internally
+                    modelAccumulateGradients(model, sample, label, (float)TRAIN_NOISE, scratch);
+                    currentBatchSize++;
+                }
+
+                if (currentBatchSize == BATCH_SIZE || i == numSamples - 1) {
+                    if (currentBatchSize > 0) {
+                        modelUpdateWeights(model, lr, currentBatchSize);
+                        currentBatchSize = 0;
+                    }
                 }
             }
         }
@@ -60,36 +121,51 @@ void trainModel(BaseModel *model, Dataset *ds, Arena *scratch) {
         if (pass > 0 && pass % (DECAY_STEP) == 0) {
             lr *= DECAY_RATE;
             
-            // Compute diagnostic loss on a random sample
-            arenaReset(scratch);
-            int testIdx = rand() % numSamples;
-            int testLabel = datasetGetLabel(ds, testIdx);
-            Tensor *input = tensorAlloc(scratch, ds->inputSize, 1);
-            
-            float *sample = datasetGetSample(ds, testIdx);
-            if (sample && testLabel >= 0) {
-                memcpy(input->data, sample, ds->inputSize * sizeof(float));
-                Tensor *output = modelForward(model, input, scratch);
-                float loss = modelComputeLoss(model, output, testLabel, scratch);
-                printf("Pass %d | Loss: %.6f | LR: %f\n", pass, loss, lr);
+            // Compute diagnostic loss averaged over 50 samples
+            float totalLoss = 0;
+            int lossCount = 0;
+            for (int k = 0; k < 50; k++) {
+                arenaReset(scratch);
+                int testIdx = rand() % numSamples;
+                int testLabel = datasetGetLabel(ds, testIdx);
+                Tensor *input = tensorAlloc(scratch, ds->inputSize, 1);
+                float *sample = datasetGetSample(ds, testIdx);
+                if (sample && testLabel >= 0) {
+                    memcpy(input->data, sample, ds->inputSize * sizeof(float));
+                    Tensor *output = modelForward(model, input, scratch);
+                    totalLoss += modelComputeLoss(model, output, testLabel, scratch);
+                    lossCount++;
+                }
+            }
+            if (lossCount > 0) {
+                printf("Pass %d | Avg Loss: %.6f | LR: %f\n", pass, totalLoss / lossCount, lr);
             }
         } else if (g_trainConfig.verbose && pass % 100 == 0 && pass > 0) {
-            arenaReset(scratch);
-            int testIdx = rand() % numSamples;
-            int testLabel = datasetGetLabel(ds, testIdx);
-            Tensor *input = tensorAlloc(scratch, ds->inputSize, 1);
-            
-            float *sample = datasetGetSample(ds, testIdx);
-            if (sample && testLabel >= 0) {
-                memcpy(input->data, sample, ds->inputSize * sizeof(float));
-                Tensor *output = modelForward(model, input, scratch);
-                float loss = modelComputeLoss(model, output, testLabel, scratch);
-                printf("Pass %d/%d | Loss: %.6f | LR: %.6f\n", pass, TOTAL_PASSES, loss, lr);
+            float totalLoss = 0;
+            int lossCount = 0;
+            for (int k = 0; k < 50; k++) {
+                arenaReset(scratch);
+                int testIdx = rand() % numSamples;
+                int testLabel = datasetGetLabel(ds, testIdx);
+                Tensor *input = tensorAlloc(scratch, ds->inputSize, 1);
+                float *sample = datasetGetSample(ds, testIdx);
+                if (sample && testLabel >= 0) {
+                    memcpy(input->data, sample, ds->inputSize * sizeof(float));
+                    Tensor *output = modelForward(model, input, scratch);
+                    totalLoss += modelComputeLoss(model, output, testLabel, scratch);
+                    lossCount++;
+                }
+            }
+            if (lossCount > 0) {
+                printf("Pass %d/%d | Avg Loss: %.6f | LR: %.6f\n", pass, TOTAL_PASSES, totalLoss / lossCount, lr);
             }
         }
     }
     
     free(indices);
+    if (model->type == MODEL_CNN) {
+        for (int b = 0; b < BATCH_SIZE; b++) arenaFree(cnnSlotScratch[b]);
+    }
     modelSaveBase(model, ds->saveFile);
 }
 

@@ -1,5 +1,6 @@
 #include "../../../headers/cli/Commands.h"
 #include "../../../headers/dataset/Dataset.h"
+#include "../../../headers/dataset/TestUtils.h"
 #include "../../../headers/core/ModelInterface.h"
 #include "../../../headers/image/Segmenter.h"
 #include "../../../AIHeader.h"
@@ -57,12 +58,8 @@ int cmdRecognize(const CommandArgs *args) {
         return 1;
     }
     
-<<<<<<< HEAD
-    printf("Grid: %dx%d (%d inputs per character)\n", args.gridSize, args.gridSize, inputSize);
-    printf("Model type: %s\n\n", modelTypeName(args.modelType));
-=======
-    printf("Grid: %dx%d (%d inputs per character)\n\n", args->gridSize, args->gridSize, inputSize);
->>>>>>> b9a5f14e4518de7e05b7099a26e6588ee1628b32
+    printf("Grid: %dx%d (%d inputs per character)\n", args->gridSize, args->gridSize, inputSize);
+    printf("Model type: %s\n\n", modelTypeName(args->modelType));
 
     // Load config file if provided, or use default config for this model
     if (args->configFile) {
@@ -73,12 +70,12 @@ int cmdRecognize(const CommandArgs *args) {
         if (strstr(args->modelFile, "alpha_brain_png")) {
             configFile = "IO/configs/best_config_alpha_png.txt";
         } else if (strstr(args->modelFile, "alpha_brain")) {
-            fprintf(stdout, "Can not use static model for PNG. Using alphaPNG.");
+            fprintf(stderr, "Can not use static model for PNG. Using alphaPNG.\n");
             configFile = "IO/configs/best_config_alpha_png.txt";
         } else if (strstr(args->modelFile, "digit_brain_png")) {
             configFile = "IO/configs/best_config_digits_png.txt";
         } else if (strstr(args->modelFile, "digit_brain")) {
-            fprintf(stdout, "Can not use static model for PNG. Using digitsPNG.");
+            fprintf(stderr, "Can not use static model for PNG. Using digitsPNG.\n");
             configFile = "IO/configs/best_config_digits_png.txt";
         }
 
@@ -89,7 +86,7 @@ int cmdRecognize(const CommandArgs *args) {
     }
     
     // Create and load model using new interface
-    BaseModel *model = createModel(perm, args.modelType, inputSize, g_trainConfig.hiddenSize, outputSize);
+    BaseModel *model = createModel(perm, args->modelType, inputSize, g_trainConfig.hiddenSize, outputSize);
     
     if (!model) {
         fprintf(stderr, "Error: Could not create model\n");
@@ -99,13 +96,8 @@ int cmdRecognize(const CommandArgs *args) {
         return 1;
     }
     
-<<<<<<< HEAD
-    printf("Loading model from %s\n", args.modelFile);
-    if (modelLoadBase(model, args.modelFile) != 0) {
-=======
     printf("Loading model from %s\n", args->modelFile);
-    if (modelLoad(model, args->modelFile) != 0) {
->>>>>>> b9a5f14e4518de7e05b7099a26e6588ee1628b32
+    if (modelLoadBase(model, args->modelFile) != 0) {
         fprintf(stderr, "Error: Could not load model\n");
         datasetFree(ds);
         arenaFree(perm);
@@ -126,7 +118,7 @@ int cmdRecognize(const CommandArgs *args) {
     }
 
     // Debug: print first few characters if verbose
-    if (args.verbose && ds->phrase.sequence->count > 0) {
+    if (args->verbose && ds->phrase.sequence->count > 0) {
         printf("\n--- Debug: First 5 extracted characters ---\n");
         for (int dbgIdx = 0; dbgIdx < 5 && dbgIdx < ds->phrase.sequence->count; dbgIdx++) {
             if (charSequenceIsSpace(ds->phrase.sequence, dbgIdx)) {
@@ -139,10 +131,10 @@ int cmdRecognize(const CommandArgs *args) {
             }
             printf("Char %d:\n", dbgIdx);
             float *charData = ds->phrase.sequence->chars[dbgIdx];
-            for (int y = 0; y < args.gridSize; y++) {
+            for (int y = 0; y < args->gridSize; y++) {
                 printf("  ");
-                for (int x = 0; x < args.gridSize; x++) {
-                    float v = charData[y * args.gridSize + x];
+                for (int x = 0; x < args->gridSize; x++) {
+                    float v = charData[y * args->gridSize + x];
                     printf("%c", v > 0.5f ? '#' : '.');
                 }
                 printf("\n");

@@ -54,6 +54,9 @@ typedef struct {
     
     // Cached max indices for backprop
     int *maxIndices;
+    
+    // Cached output for gradient computation
+    Tensor *output;
 } PoolLayer;
 
 // Fully connected layer
@@ -99,5 +102,14 @@ CNNModel* cnnCreate(Arena *arena, int inputSize, int outputSize);
 
 // Interface factory function
 BaseModel* createCNNModel(Arena *arena, int inputSize, int outputSize);
+
+// Batched gradient accumulation: processes each sample in the mini-batch on
+// its own thread (forward+backward per sample is unchanged, correctness-wise
+// identical to the sequential per-sample path), using per-slot scratch arenas
+// and per-slot gradient accumulators, then reduces into the model's real
+// gradients afterward. slotScratch must have at least batchSize entries, each
+// a freshly-resettable Arena sized for one sample's forward+backward pass.
+void cnnAccumulateGradientsBatch(BaseModel *self, float **rawSamples, int *labels,
+                                  int batchSize, float noiseLevel, Arena **slotScratch);
 
 #endif // CNN_H

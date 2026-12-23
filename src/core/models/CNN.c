@@ -65,8 +65,7 @@ static void convForward(ConvLayer *layer, float *input, float *output, int input
     
     // Zero output
     memset(output, 0, C_out * outH * outW * sizeof(float));
-    
-    #pragma omp parallel for collapse(3)
+
     for (int f = 0; f < C_out; f++) {
         for (int oh = 0; oh < outH; oh++) {
             for (int ow = 0; ow < outW; ow++) {
@@ -121,7 +120,6 @@ static void maxPoolForward(PoolLayer *layer, float *input, float *output, int *m
     int poolSize = layer->poolSize;
     int stride = layer->stride;
     
-    #pragma omp parallel for collapse(3)
     for (int c = 0; c < C; c++) {
         for (int oh = 0; oh < outH; oh++) {
             for (int ow = 0; ow < outW; ow++) {
@@ -422,15 +420,15 @@ static Tensor* cnnForward(BaseModel *self, Tensor *input, Arena *scratch) {
         
         // Allocate pool output
         int poolOutSize = pool->inputChannels * pool->outputH * pool->outputW;
-        float *poolOut = (float*)arenaAlloc(scratch, poolOutSize * sizeof(float));
+        pool->output = tensorAlloc(scratch, poolOutSize, 1);
         pool->maxIndices = (int*)arenaAlloc(scratch, poolOutSize * sizeof(int));
-        if (!poolOut || !pool->maxIndices) return NULL;
+        if (!pool->output || !pool->maxIndices) return NULL;
         
         // Forward pool
-        maxPoolForward(pool, conv->a->data, poolOut, pool->maxIndices);
+        maxPoolForward(pool, conv->a->data, pool->output->data, pool->maxIndices);
         
         // Update current
-        current = poolOut;
+        current = pool->output->data;
         currentH = pool->outputH;
         currentW = pool->outputW;
         currentC = pool->inputChannels;
@@ -661,10 +659,8 @@ static void cnnAccumulateGradients(BaseModel *self, float *rawData, int label,
         if (i == 0) {
             convInput = input->data;
         } else {
-            convInput = cnn->convLayers[i - 1].a->data;
-            // Actually need pool output from previous layer
-            // This is simplified - we'd need to cache this
-            convInput = input->data;  // Fallback to input for now
+            // Use cached pool output from previous layer
+            convInput = cnn->poolLayers[i - 1].output->data;
         }
         
         // Accumulate filter gradients
@@ -745,6 +741,83 @@ static void cnnAccumulateGradients(BaseModel *self, float *rawData, int label,
 }
 
 // ============================================================================
+// Batched Backward Pass (data-parallel across the mini-batch)
+// ============================================================================
+//
+// convForward/maxPoolForward's own per-call OpenMP regions parallelize a
+// single sample's tiny spatial loops (a handful of iterations each) -- too
+// fine-grained to amortize thread-spawn cost. Instead this parallelizes
+// across the batch: each of the `batchSize` samples is independent, so each
+// gets its own thread, own scratch arena, and its own zeroed gradient
+// accumulators (a "shadow" CNNModel that shares the real model's read-only
+// weights but has private cache/gradient tensors) -- then the per-slot
+// gradients are summed into the model's real gradients afterward. The
+// per-sample math itself (cnnForward, cnnAccumulateGradients) is untouched,
+// so this is mathematically identical to calling it batchSize times
+// sequentially, just computed in parallel.
+
+void cnnAccumulateGradientsBatch(BaseModel *self, float **rawSamples, int *labels,
+                                  int batchSize, float noiseLevel, Arena **slotScratch) {
+    CNNModel *cnn = (CNNModel*)self;
+
+    Tensor *slotGradFilters[CNN_MAX_CONV_LAYERS][BATCH_SIZE];
+    Tensor *slotGradBias[CNN_MAX_CONV_LAYERS][BATCH_SIZE];
+    Tensor *slotGradW[CNN_MAX_FC_LAYERS][BATCH_SIZE];
+    Tensor *slotGradB[CNN_MAX_FC_LAYERS][BATCH_SIZE];
+
+    #pragma omp parallel for schedule(static)
+    for (int b = 0; b < batchSize; b++) {
+        Arena *scratch = slotScratch[b];
+        arenaReset(scratch);
+
+        CNNModel shadow = *cnn;  // shares read-only weights; cache tensors get freshly allocated below/by cnnForward
+
+        for (int i = 0; i < shadow.numConvLayers; i++) {
+            int filterTotal = shadow.convLayers[i].numFilters * shadow.convLayers[i].inputChannels *
+                               shadow.convLayers[i].filterSize * shadow.convLayers[i].filterSize;
+            shadow.convLayers[i].gradFilters = tensorAlloc(scratch, filterTotal, 1);
+            shadow.convLayers[i].gradBias = tensorAlloc(scratch, shadow.convLayers[i].numFilters, 1);
+        }
+        for (int i = 0; i < shadow.numFCLayers; i++) {
+            shadow.fcLayers[i].gradW = tensorAlloc(scratch, shadow.fcLayers[i].w->rows, shadow.fcLayers[i].w->cols);
+            shadow.fcLayers[i].gradB = tensorAlloc(scratch, shadow.fcLayers[i].b->rows, 1);
+        }
+
+        cnnAccumulateGradients(&shadow.base, rawSamples[b], labels[b], noiseLevel, scratch);
+
+        for (int i = 0; i < shadow.numConvLayers; i++) {
+            slotGradFilters[i][b] = shadow.convLayers[i].gradFilters;
+            slotGradBias[i][b] = shadow.convLayers[i].gradBias;
+        }
+        for (int i = 0; i < shadow.numFCLayers; i++) {
+            slotGradW[i][b] = shadow.fcLayers[i].gradW;
+            slotGradB[i][b] = shadow.fcLayers[i].gradB;
+        }
+    }
+
+    // Sequential reduction into the model's real (persistent) gradient accumulators.
+    for (int i = 0; i < cnn->numConvLayers; i++) {
+        int filterTotal = cnn->convLayers[i].numFilters * cnn->convLayers[i].inputChannels *
+                           cnn->convLayers[i].filterSize * cnn->convLayers[i].filterSize;
+        for (int b = 0; b < batchSize; b++) {
+            for (int idx = 0; idx < filterTotal; idx++)
+                cnn->convLayers[i].gradFilters->data[idx] += slotGradFilters[i][b]->data[idx];
+            for (int idx = 0; idx < cnn->convLayers[i].numFilters; idx++)
+                cnn->convLayers[i].gradBias->data[idx] += slotGradBias[i][b]->data[idx];
+        }
+    }
+    for (int i = 0; i < cnn->numFCLayers; i++) {
+        int wSize = cnn->fcLayers[i].w->rows * cnn->fcLayers[i].w->cols;
+        for (int b = 0; b < batchSize; b++) {
+            for (int idx = 0; idx < wSize; idx++)
+                cnn->fcLayers[i].gradW->data[idx] += slotGradW[i][b]->data[idx];
+            for (int idx = 0; idx < cnn->fcLayers[i].b->rows; idx++)
+                cnn->fcLayers[i].gradB->data[idx] += slotGradB[i][b]->data[idx];
+        }
+    }
+}
+
+// ============================================================================
 // Weight Update
 // ============================================================================
 
@@ -804,6 +877,7 @@ static int cnnSave(BaseModel *self, const char *filename) {
     }
     FILE *f = fdopen(fd, "wb");
     if (!f) {
+        fprintf(stderr, "Error: Could not create file stream for %s\n", filename);
         close(fd);
         return -1;
     }
@@ -891,12 +965,18 @@ static int cnnLoad(BaseModel *self, const char *filename) {
         return -1;
     }
     
-    // Read architecture (skip, just verify)
+    // Read and verify architecture dimensions
     int inputH, inputW, inputChannels;
     if (fread(&inputH, sizeof(int), 1, f) != 1 ||
         fread(&inputW, sizeof(int), 1, f) != 1 ||
         fread(&inputChannels, sizeof(int), 1, f) != 1) {
         fprintf(stderr, "Error: Failed to read CNN architecture\n");
+        fclose(f);
+        return -1;
+    }
+    if (inputH != cnn->inputH || inputW != cnn->inputW || inputChannels != cnn->inputChannels) {
+        fprintf(stderr, "Error: CNN architecture mismatch. File: %dx%dx%d, Expected: %dx%dx%d\n",
+                inputH, inputW, inputChannels, cnn->inputH, cnn->inputW, cnn->inputChannels);
         fclose(f);
         return -1;
     }

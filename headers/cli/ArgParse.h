@@ -55,7 +55,7 @@ CommandArgs parseArgs(int argc, char **argv);
 void printUsage(const char *progName);
 
 // Get default paths for dataset
-void getDefaultPaths(DatasetSpec spec, int useStatic, const char **dataPath, 
+void getDefaultPaths(DatasetSpec spec, int useStatic, ModelType modelType, const char **dataPath,
                     const char **modelFile, int *gridSize);
 
 #endif // ARGPARSE_H

@@ -86,8 +86,8 @@ int cmdTrain(const CommandArgs *args) {
     loadBestConfig(configFileToLoad);
     
     // Create model using new factory interface
-    printf("Model type: %s\n", modelTypeName(args.modelType));
-    BaseModel *model = createModel(perm, args.modelType, ds->inputSize, g_trainConfig.hiddenSize, ds->outputSize);
+    printf("Model type: %s\n", modelTypeName(args->modelType));
+    BaseModel *model = createModel(perm, args->modelType, ds->inputSize, g_trainConfig.hiddenSize, ds->outputSize);
     
     if (!model) {
         fprintf(stderr, "Error: Could not create model\n");
@@ -102,15 +102,9 @@ int cmdTrain(const CommandArgs *args) {
     printf("Regularization: %.6f\n\n", LAMBDA);
     
     // Train, resume, or load
-<<<<<<< HEAD
-    if (args.resumeModel) {
-        printf("Resuming training from %s\n\n", args.modelFile);
-        if (modelLoadBase(model, args.modelFile) != 0) {
-=======
     if (args->resumeModel) {
         printf("Resuming training from %s\n\n", args->modelFile);
-        if (modelLoad(model, args->modelFile) != 0) {
->>>>>>> b9a5f14e4518de7e05b7099a26e6588ee1628b32
+        if (modelLoadBase(model, args->modelFile) != 0) {
             fprintf(stderr, "Error: Could not load model for resuming\n");
             datasetFree(ds);
             arenaFree(perm);
@@ -118,15 +112,9 @@ int cmdTrain(const CommandArgs *args) {
             return 1;
         }
         trainModel(model, ds, scratch);
-<<<<<<< HEAD
-    } else if (args.loadModel) {
-        printf("Loading existing model from %s\n\n", args.modelFile);
-        if (modelLoadBase(model, args.modelFile) != 0) {
-=======
     } else if (args->loadModel) {
         printf("Loading existing model from %s\n\n", args->modelFile);
-        if (modelLoad(model, args->modelFile) != 0) {
->>>>>>> b9a5f14e4518de7e05b7099a26e6588ee1628b32
+        if (modelLoadBase(model, args->modelFile) != 0) {
             fprintf(stderr, "Error: Could not load model\n");
             datasetFree(ds);
             arenaFree(perm);

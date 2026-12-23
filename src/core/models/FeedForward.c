@@ -257,6 +257,111 @@ static void ffAccumulateGradients(BaseModel *self, float *rawData, int label,
 }
 
 // ============================================================================
+// Batched Backward Pass (matrix-matrix GEMM over the whole mini-batch)
+// ============================================================================
+//
+// Mathematically equivalent to calling ffAccumulateGradients once per sample and
+// summing, except gradient clipping is applied to the batch-summed gradient
+// (bounded to +-GRAD_CLIP*batchSize) rather than to each individual sample's
+// contribution before summing. After modelUpdateWeights() divides by batchSize,
+// both schemes bound the effective per-weight update to +-GRAD_CLIP; this version
+// just applies the clip once per batch instead of once per sample.
+
+void ffAccumulateGradientsBatch(BaseModel *self, float **rawSamples, int *labels,
+                                 int batchSize, float noiseLevel, Arena *scratch) {
+    FeedForwardModel *ff = (FeedForwardModel*)self;
+    int inSize = ff->layers[0].w->cols;
+
+    // 1. Build input batch matrix (inSize x batchSize), with optional noise augmentation
+    Tensor *inputBatch = tensorAlloc(scratch, inSize, batchSize);
+    if (!inputBatch) return;
+
+    for (int c = 0; c < batchSize; c++) {
+        float *raw = rawSamples[c];
+        for (int r = 0; r < inSize; r++) {
+            float val = raw[r];
+            if (noiseLevel > 0 && ((float)rand() / (float)RAND_MAX) < noiseLevel) {
+                val = 1.0f - val;  // Flip pixel
+            }
+            inputBatch->data[r * batchSize + c] = val;
+        }
+    }
+
+    // 2. Forward pass (batched)
+    Tensor *currentInput = inputBatch;
+    for (int i = 0; i < ff->layerCount; i++) {
+        ff->layers[i].z = tensorAlloc(scratch, ff->layers[i].w->rows, batchSize);
+        ff->layers[i].a = tensorAlloc(scratch, ff->layers[i].w->rows, batchSize);
+        if (!ff->layers[i].z || !ff->layers[i].a) return;
+
+        tensorDot(ff->layers[i].z, ff->layers[i].w, currentInput);
+        tensorAddBroadcastCol(ff->layers[i].z, ff->layers[i].z, ff->layers[i].b);
+
+        if (i < ff->layerCount - 1) {
+            tensorReLU(ff->layers[i].a, ff->layers[i].z);
+        } else {
+            memcpy(ff->layers[i].a->data, ff->layers[i].z->data,
+                   (size_t)ff->layers[i].z->rows * (size_t)batchSize * sizeof(float));
+        }
+        currentInput = ff->layers[i].a;
+    }
+
+    Tensor *logits = currentInput;  // outSize x batchSize
+
+    // 3. Softmax + output delta (softmax + cross-entropy shortcut), per column
+    Tensor *probs = tensorAlloc(scratch, logits->rows, batchSize);
+    if (!probs) return;
+    tensorSoftmaxCols(probs, logits);
+
+    Tensor *delta = tensorAlloc(scratch, logits->rows, batchSize);
+    if (!delta) return;
+    for (int c = 0; c < batchSize; c++) {
+        int label = labels[c];
+        for (int r = 0; r < logits->rows; r++) {
+            float target = (r == label) ? 1.0f : 0.0f;
+            delta->data[r * batchSize + c] = probs->data[r * batchSize + c] - target;
+        }
+    }
+
+    // 4. Backward pass (batched)
+    float clipBound = GRAD_CLIP * (float)batchSize;
+    for (int i = ff->layerCount - 1; i >= 0; i--) {
+        Tensor *prevA = (i == 0) ? inputBatch : ff->layers[i - 1].a;
+
+        // dW = delta * prevA^T  (outSize x inSize), summed over the batch
+        Tensor *dW = tensorAlloc(scratch, ff->layers[i].w->rows, ff->layers[i].w->cols);
+        if (!dW) return;
+        tensorDotBT(dW, delta, prevA);
+
+        for (int idx = 0; idx < dW->rows * dW->cols; idx++) {
+            float v = dW->data[idx];
+            if (v > clipBound) v = clipBound;
+            if (v < -clipBound) v = -clipBound;
+            ff->layers[i].gradW->data[idx] = v;
+        }
+
+        // dB = row-sum of delta over the batch
+        for (int r = 0; r < delta->rows; r++) {
+            float sum = 0.0f;
+            for (int c = 0; c < batchSize; c++) sum += delta->data[r * batchSize + c];
+            ff->layers[i].gradB->data[r] = sum;
+        }
+
+        // Propagate error to previous layer: W^T * delta, then mask by ReLU'(z)
+        if (i > 0) {
+            Tensor *upstream = tensorAlloc(scratch, ff->layers[i].w->cols, batchSize);
+            if (!upstream) return;
+            tensorDotAT(upstream, ff->layers[i].w, delta);
+
+            Tensor *nextDelta = tensorAlloc(scratch, ff->layers[i - 1].a->rows, batchSize);
+            if (!nextDelta) return;
+            tensorReLUDerivative(nextDelta, ff->layers[i - 1].z, upstream);
+            delta = nextDelta;
+        }
+    }
+}
+
+// ============================================================================
 // Weight Update
 // ============================================================================
 

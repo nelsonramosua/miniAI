@@ -33,7 +33,7 @@ uint8_t* convertToGrayscale(RawImage *img) {
     return gray;
 }
 
-uint8_t calculateOtsuThreshold(uint8_t *gray, int totalPixels) {
+uint8_t calculateOtsuThreshold(const uint8_t *gray, int totalPixels) {
     int histogram[256] = {0};
 
     // build histogram
@@ -227,18 +227,27 @@ static uint8_t* resizeImage(uint8_t *src, int srcW, int srcH, int targetSize) {
     return resized;
 }
 
-static float* binarizeAndNormalize(uint8_t *gray, int size, int invertColors) {
+static float clamp01(float v) {
+    if (v < 0.0f) return 0.0f;
+    if (v > 1.0f) return 1.0f;
+    return v;
+}
+
+// Keep antialiasing details by using grayscale normalization instead of hard binarization.
+static float* normalizeAndEnhance(uint8_t *gray, int size, int invertColors) {
     int totalPixels = size * size;
     float *normalized = (float*)malloc(totalPixels * sizeof(float));
 
     if (!normalized) { fprintf(stderr, "Error: failed to allocate normalized buffer\n"); return NULL; }
 
-    uint8_t threshold = calculateOtsuThreshold(gray, totalPixels);
-
     for (int i = 0; i < totalPixels; i++) {
-        float value = (gray[i] < threshold) ? 1.0f : 0.0f;
-        if (invertColors) value = 1.0f - value;
-        normalized[i] = value;
+        float v = (float)gray[i] / 255.0f;
+        if (invertColors) v = 1.0f - v;
+
+        // Mild contrast stretch centered around mid tones
+        v = (v - 0.15f) / 0.75f;
+        v = clamp01(v);
+        normalized[i] = powf(v, 0.85f);  // Gamma curve for better stroke edges
     }
 
     return normalized;
@@ -267,8 +276,8 @@ float* imagePreprocess(RawImage *img, PreprocessConfig cfg) {
     free(centered);
     if (!resized) return NULL;
 
-    // binarize and normalize
-    float *normalized = binarizeAndNormalize(resized, cfg.targetSize, invertColors);
+    // normalize while preserving antialiasing
+    float *normalized = normalizeAndEnhance(resized, cfg.targetSize, invertColors);
     free(resized);
 
     return normalized;

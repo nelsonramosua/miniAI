@@ -12,6 +12,7 @@ import os
 import sys
 import random
 import math
+import glob
 
 # ============================================================================
 # Configuration
@@ -25,32 +26,54 @@ DIGITS_OUTPUT_DIR = "IO/images/digitsPNG"
 CHARS = string.ascii_uppercase + string.ascii_lowercase + string.digits
 DIGITS_ONLY = string.digits
 
-# List of fonts to try (system fonts vary by OS)
-# Order: Most reliable first
+# List of fonts to try (system fonts vary by OS). Deliberately spans several
+# style families (sans/serif/mono/casual/display) and weights/slants
+# (regular/bold/italic) so the network sees real typographic variation instead
+# of one font rendered many times.
 FONT_CANDIDATES = [
-    # === Linux system fonts ===
+    # === Sans-serif: regular / bold / italic ===
     "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
     "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-    "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Italic.ttf",
+    "/usr/share/fonts/truetype/msttcorefonts/Arial.ttf",
+    "/usr/share/fonts/truetype/msttcorefonts/Arial_Bold.ttf",
+    "/usr/share/fonts/truetype/msttcorefonts/Arial_Italic.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf",
+    "/usr/share/fonts/truetype/msttcorefonts/Verdana.ttf",
+    "/usr/share/fonts/truetype/msttcorefonts/Trebuchet_MS.ttf",
+    # === Serif: regular / bold / italic ===
+    "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf",
+    "/usr/share/fonts/truetype/msttcorefonts/Times_New_Roman.ttf",
+    "/usr/share/fonts/truetype/msttcorefonts/Times_New_Roman_Bold.ttf",
+    "/usr/share/fonts/truetype/msttcorefonts/Times_New_Roman_Italic.ttf",
+    "/usr/share/fonts/truetype/msttcorefonts/Georgia.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+    # === Monospace: regular / bold ===
+    "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf",
+    "/usr/share/fonts/truetype/msttcorefonts/Courier_New.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+    # === Casual / display (real-world "unusual" styles) ===
+    "/usr/share/fonts/truetype/msttcorefonts/Comic_Sans_MS.ttf",
+    "/usr/share/fonts/truetype/msttcorefonts/Impact.ttf",
+    # === freefont fallback family ===
     "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
     "/usr/share/fonts/truetype/freefont/FreeSerif.ttf",
     "/usr/share/fonts/truetype/freefont/FreeMono.ttf",
+    # === Other Linux distro paths (kept for portability) ===
     "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
     "/usr/share/fonts/truetype/ubuntu/UbuntuMono-R.ttf",
     "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-    "/usr/share/fonts/truetype/noto/NotoMono-Regular.ttf",
     "/usr/share/fonts/truetype/droid/DroidSans.ttf",
     "/usr/share/fonts/truetype/roboto/Roboto-Regular.ttf",
-    "/usr/share/fonts/truetype/lato/Lato-Regular.ttf",
-    "/usr/share/fonts/truetype/open-sans/OpenSans-Regular.ttf",
     # === macOS fonts ===
     "/System/Library/Fonts/Helvetica.ttc",
     "/System/Library/Fonts/Times.ttc",
     "/System/Library/Fonts/Menlo.ttc",
-    "/System/Library/Fonts/Monaco.ttf",
     "/Library/Fonts/Arial.ttf",
     "/Library/Fonts/Verdana.ttf",
     "/Library/Fonts/Georgia.ttf",
@@ -59,7 +82,7 @@ FONT_CANDIDATES = [
     "C:/Windows/Fonts/times.ttf",
     "C:/Windows/Fonts/verdana.ttf",
     "C:/Windows/Fonts/consola.ttf",
-    "C:/Windows/Fonts/tahoma.ttf",
+    "C:/Windows/Fonts/comic.ttf",
     # === Fallbacks (truetype name search) ===
     "arial.ttf",
     "Arial.ttf",
@@ -194,25 +217,30 @@ def augment_image(img, intensity="medium"):
 # Character Rendering
 # ============================================================================
 
-def render_character(ch, img_size, font_path, augment_level="medium"):
-    """Render a single character with specified font and augmentation."""
+def render_character(ch, img_size, font_path, augment_level="medium", margin_ratio=None):
+    """Render a single character with specified font, size, and augmentation."""
+    if margin_ratio is None:
+        margin_ratio = MARGIN_RATIO
+
     img = Image.new("L", (img_size, img_size), 255)
     draw = ImageDraw.Draw(img)
-    
-    # Find the largest font size that fits
+
+    # Find the largest font size that fits within margin_ratio of the canvas.
+    # Varying margin_ratio per-sample (see generate_dataset) gives the network
+    # real scale diversity instead of every glyph filling the canvas identically.
     font_size = img_size
     font = None
-    
+
     while font_size > 4:
         font = load_font(font_path, font_size)
         bbox = draw.textbbox((0, 0), ch, font=font)
         w = bbox[2] - bbox[0]
         h = bbox[3] - bbox[1]
-        
-        if w <= img_size * MARGIN_RATIO and h <= img_size * MARGIN_RATIO:
+
+        if w <= img_size * margin_ratio and h <= img_size * margin_ratio:
             break
         font_size -= 1
-    
+
     if font is None:
         font = load_font(font_path, img_size // 2)
         bbox = draw.textbbox((0, 0), ch, font=font)
@@ -274,49 +302,53 @@ def apply_disambiguation(img, ch, img_size, draw=None):
 # Dataset Generation
 # ============================================================================
 
-def generate_dataset(chars, output_dir, img_size, num_variants_per_char=1, 
-                     fonts=None, augment_level="medium"):
-    """Generate complete dataset with multiple fonts and augmentations."""
-    
+def generate_dataset(chars, output_dir, img_size, num_variants_per_char=1,
+                     fonts=None, augment_level="medium",
+                     margin_range=(0.65, 0.95)):
+    """Generate complete dataset with multiple fonts, sizes, and augmentations.
+
+    Writes one subdirectory per character (output_dir/<char>/FontName_N.png),
+    which is the layout Dataset.c's datasetCreatePNG scans for. font_size and
+    margin_ratio are varied per sample so the network sees real scale
+    diversity, not just a font rendered at one canonical size.
+    """
+
     os.makedirs(output_dir, exist_ok=True)
-    
+
     if fonts is None or len(fonts) == 0:
         fonts = [None]  # Default font only
-    
+
     total_images = 0
-    
+
     for ch in chars:
-        # Generate base image with first/primary font
-        primary_font = fonts[0]
-        base_img = render_character(ch, img_size, primary_font, "none")
-        
-        # Save primary image (used for training)
-        if img_size == 16:
-            filename = f"{ord(ch):03d}_{ch}.png"
-        else:
-            filename = f"{ch}.png"
-        
-        filepath = os.path.join(output_dir, filename)
-        base_img.save(filepath)
-        total_images += 1
-        
-        # Generate variants with different fonts and augmentations
-        if num_variants_per_char > 1:
-            variants_dir = os.path.join(output_dir, "variants")
-            os.makedirs(variants_dir, exist_ok=True)
-            
-            for v in range(1, num_variants_per_char):
-                # Pick a random font
-                font = random.choice(fonts)
-                
-                # Render with augmentation
-                var_img = render_character(ch, img_size, font, augment_level)
-                
-                var_filename = f"{ord(ch):03d}_{ch}_v{v}.png"
-                var_filepath = os.path.join(variants_dir, var_filename)
-                var_img.save(var_filepath)
-                total_images += 1
-    
+        char_dir = os.path.join(output_dir, ch)
+        os.makedirs(char_dir, exist_ok=True)
+
+        # Clear any stale images from a previous generation run (different font
+        # list/naming) so the class doesn't end up with a mix of old + new files.
+        for stale in glob.glob(os.path.join(char_dir, "*.png")):
+            os.remove(stale)
+
+        for v in range(num_variants_per_char):
+            font_path = fonts[v % len(fonts)] if v < len(fonts) else random.choice(fonts)
+            font_name = os.path.splitext(os.path.basename(font_path))[0] if font_path else "default"
+
+            # First pass through each font is rendered clean (no augmentation,
+            # max margin) so every font contributes at least one crisp sample;
+            # remaining variants get augmented + scale-jittered.
+            if v < len(fonts):
+                margin_ratio = MARGIN_RATIO
+                level = "none"
+            else:
+                margin_ratio = random.uniform(*margin_range)
+                level = augment_level
+
+            img = render_character(ch, img_size, font_path, level, margin_ratio)
+
+            filename = f"{font_name}_{v}.png"
+            img.save(os.path.join(char_dir, filename))
+            total_images += 1
+
     return total_images
 
 # ============================================================================
@@ -333,12 +365,12 @@ def main():
                         help="Output directory")
     parser.add_argument("--size", "-s", type=int, default=IMG_SIZE,
                         help="Image size (pixels)")
-    parser.add_argument("--variants", "-v", type=int, default=1,
+    parser.add_argument("--variants", "-v", type=int, default=200,
                         help="Number of variants per character")
-    parser.add_argument("--max-fonts", "-f", type=int, default=10,
+    parser.add_argument("--max-fonts", "-f", type=int, default=30,
                         help="Maximum number of fonts to use")
     parser.add_argument("--augment", "-a", choices=["none", "light", "medium", "heavy"],
-                        default="medium", help="Augmentation intensity")
+                        default="heavy", help="Augmentation intensity")
     parser.add_argument("--digits-only", "-d", action="store_true",
                         help="Generate only digits (0-9)")
     
@@ -370,12 +402,8 @@ def main():
     )
     
     print(f"\nGenerated {total} images in '{output_dir}'")
-    
-    # Print usage hint
-    print("\nTo train with multi-font data:")
-    if args.variants > 1:
-        print("  Copy variants to main directory or update Dataset.c to load them")
-    print("  ./miniAI train --data")
+    print("\nTo train with this data:")
+    print("  ./miniAI train --data" + (" --dataset digits" if args.digits_only else ""))
 
 if __name__ == "__main__":
     main()

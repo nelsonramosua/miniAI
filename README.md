@@ -241,7 +241,7 @@ make train-static-digits
 make train-png-digits
 
 # Resume training from a saved model
-make train-resume-digits
+make train-resume-static-digits
 
 # Test static model
 make test-static
@@ -818,18 +818,17 @@ void tensorSoftmax(Tensor *out, Tensor *in) {
 ```c
 // Network Architecture
 #define DEFAULT_HIDDEN  512      // Hidden layer neurons
-#define NUM_DIMS        3        // Number of dimensions [input, hidden, output]
 
 // Training Parameters
-#define DEFAULT_LR      0.02f    // Initial learning rate
-#define LAMBDA          0.0001f  // L2 regularization factor
-#define GRAD_CLIP       5.0f     // Gradient clipping threshold
-#define TRAIN_NOISE     0.10f    // Pixel flip probability
+#define DEFAULT_LR      0.001f   // Initial learning rate
+#define LAMBDA          0.0012f  // L2 regularization factor
+#define GRAD_CLIP       2.0f     // Gradient clipping threshold
+#define TRAIN_NOISE     0.20f    // Pixel flip probability
 
 // Training Configuration
-#define TOTAL_PASSES    3000     // Number of epochs
-#define DECAY_STEP      500      // Steps for LR decay
-#define DECAY_RATE      0.7f     // LR decay factor
+#define TOTAL_PASSES    800      // Number of epochs
+#define DECAY_STEP      200      // Steps for LR decay
+#define DECAY_RATE      0.5f     // LR decay factor
 #define BATCH_SIZE      32       // mini-batch size
 
 // Testing
@@ -969,12 +968,14 @@ CharSequence *seq = segmentPhrase(image, cfg);
 ```
 
 **Segmentation Algorithm:**
-1. Binarize image.
-2. Horizontal projection to detect text line.
-3. Vertical projection to detect character columns.
-4. Bounding box extraction with Otsu threshold.
-5. Resizing to uniform grid.
-6. Space detection (gaps larger than threshold).
+1. Convert to grayscale and binarize (Otsu threshold).
+2. BFS flood-fill to find connected components.
+3. Assign components to text lines based on vertical overlap.
+4. Merge diacritics (dots, accents) with their base characters.
+5. Split overly wide components using ink-valley detection.
+6. Sort components left-to-right within each line.
+7. Detect word spaces from inter-character gaps.
+8. Extract and normalize each character to a uniform grid.
 
 #### Phrase Recognition Dataflow
 
@@ -1154,7 +1155,6 @@ Maintains constant activation variance across layers, facilitating training.
 **Please, contribute**.
 
 1. **Advanced Architectures**
-   - Convolutional Neural Networks (CNN).
    - Dropout layers.
    - Batch Normalization.
 
