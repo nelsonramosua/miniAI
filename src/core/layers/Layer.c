@@ -1,0 +1,46 @@
+#include "../../../headers/core/layers/Layers.h"
+#include <stdio.h>
+
+#define MAX_SIDE 4096   // generous bound that keeps size products inside an int
+
+int layerAddParam(Layer *layer, Arena *arena, int rows, int cols, int decay) {
+    Param *p = &layer->params[layer->numParams];
+    p->value = tensorAlloc(arena, rows, cols);
+    p->grad = tensorAlloc(arena, rows, cols);
+    p->decay = decay;
+    if (!p->value || !p->grad) return -1;
+    layer->numParams++;
+    return 0;
+}
+
+int layerInit(Layer *layer, LayerSpec spec, Arena *arena) {
+    static const int argCount[] = { 0, 2, 5, 3, 1, 2 };
+    *layer = (Layer){ .spec = spec };
+
+    if (spec.kind < LAYER_DENSE || spec.kind > LAYER_DROPOUT) {
+        fprintf(stderr, "Error: Unknown layer kind %d\n", (int)spec.kind);
+        return -1;
+    }
+    for (int i = 0; i < argCount[spec.kind]; i++) {
+        int isRate = spec.kind == LAYER_DROPOUT && i == 1;
+        int lowest = isRate ? 0 : 1, highest = isRate ? 999 : MAX_SIDE;
+        // sizes of a flattened image may exceed a single side
+        if (spec.kind == LAYER_RELU || (spec.kind == LAYER_DROPOUT && i == 0)) highest = MAX_SIDE * MAX_SIDE;
+        if (spec.args[i] < lowest || spec.args[i] > highest) {
+            fprintf(stderr, "Error: Invalid argument %d for layer kind %d\n", (int)spec.args[i], (int)spec.kind);
+            return -1;
+        }
+    }
+    if (spec.kind == LAYER_CONV2D || spec.kind == LAYER_MAXPOOL) {
+        int64_t size = (int64_t)spec.args[0] * spec.args[1] * spec.args[2];
+        if (size > MAX_SIDE * MAX_SIDE) { fprintf(stderr, "Error: Layer input too large\n"); return -1; }
+    }
+
+    switch (spec.kind) {
+        case LAYER_DENSE:   return denseInit(layer, arena);
+        case LAYER_CONV2D:  return conv2dInit(layer, arena);
+        case LAYER_MAXPOOL: return maxPoolInit(layer, arena);
+        case LAYER_RELU:    return reluInit(layer, arena);
+        default:            return dropoutInit(layer, arena);
+    }
+}

@@ -1,8 +1,7 @@
 #include "../../headers/dataset/TestUtils.h"
 #include "../../headers/dataset/Metrics.h"
 #include "../../headers/core/ModelInterface.h"
-#include "../../headers/core/models/FeedForward.h"
-#include "../../headers/core/models/CNN.h"
+#include "../../headers/core/Optim.h"
 #include "../../headers/utils/Utils.h"
 #include "../../AIHeader.h"
 #include <stdio.h>
@@ -52,7 +51,6 @@ float trainModel(BaseModel *model, Dataset *train, Dataset *val, Arena *scratch,
     float result = -1.0f;
     float *batchSamples[BATCH_SIZE];
     int batchLabels[BATCH_SIZE];
-    Arena *slotScratch[BATCH_SIZE] = {0};
 
     printf("--- TRAINING PHASE (%s) [%s] ---\n", train->name, modelTypeName(model->type));
     if (g_trainConfig.verbose)
@@ -72,14 +70,6 @@ float trainModel(BaseModel *model, Dataset *train, Dataset *val, Arena *scratch,
     if (!indices) { fprintf(stderr, "Error: Could not allocate indices array\n"); return -1.0f; }
     for (int i = 0; i < numSamples; i++) indices[i] = i;
 
-    // The CNN trains data-parallel, one scratch arena per sample of the batch
-    if (model->type == MODEL_CNN) {
-        for (int b = 0; b < BATCH_SIZE; b++) {
-            slotScratch[b] = arenaInit(MB);
-            if (!slotScratch[b]) goto cleanup;
-        }
-    }
-
     float best = -1.0f;
     int bestPass = 0;
     for (int pass = 1; pass <= TOTAL_PASSES; pass++) {
@@ -96,11 +86,10 @@ float trainModel(BaseModel *model, Dataset *train, Dataset *val, Arena *scratch,
             }
             if (count == 0 || (count < BATCH_SIZE && i < numSamples - 1)) continue;
 
-            if (model->type == MODEL_CNN) {
-                cnnAccumulateGradientsBatch(model, batchSamples, batchLabels, count, TRAIN_NOISE, slotScratch);
-            } else {
-                arenaReset(scratch);
-                ffAccumulateGradientsBatch(model, batchSamples, batchLabels, count, TRAIN_NOISE, scratch);
+            arenaReset(scratch);
+            if (modelAccumulateBatch(model, batchSamples, batchLabels, count, TRAIN_NOISE, scratch) != 0) {
+                fprintf(stderr, "Error: Training step failed\n");
+                goto cleanup;
             }
             modelUpdateWeights(model, lr, count);
             count = 0;
@@ -146,7 +135,6 @@ float trainModel(BaseModel *model, Dataset *train, Dataset *val, Arena *scratch,
 
 cleanup:
     free(indices);
-    for (int b = 0; b < BATCH_SIZE; b++) arenaFree(slotScratch[b]);
     return result;
 }
 
@@ -241,7 +229,7 @@ static int runSingleExperiment(BenchmarkResult *result, Dataset *train, Dataset 
 
 int runBenchmark(Dataset *ds, Arena *perm, Arena *scratch, int repetitions, ModelType modelType) {
     static const int hiddenSizes[] = {16, 32, 64, 128, 256, 512, 1024};
-    static const float learningRates[] = {0.001f, 0.005f, 0.008f, 0.01f, 0.015f, 0.02f};
+    static const float learningRates[] = {0.0003f, 0.001f, 0.002f, 0.004f, 0.01f, 0.02f};
     // The CNN's layers have fixed sizes, so only the learning rate matters for it
     int numHidden = modelType == MODEL_CNN ? 1 : (int)(sizeof(hiddenSizes) / sizeof(hiddenSizes[0]));
     int numLR = (int)(sizeof(learningRates) / sizeof(learningRates[0]));
@@ -273,7 +261,7 @@ int runBenchmark(Dataset *ds, Arena *perm, Arena *scratch, int repetitions, Mode
             if (status != 0) break;
             int isBest = r.avgScore > best.avgScore;
             if (isBest) best = r;
-            printf("RESULT Hidden=%-4d LR=%.3f | %6.2f%% +- %.2f%s\n\n", r.hiddenSize, r.learningRate, r.avgScore,
+            printf("RESULT Hidden=%-4d LR=%.4f | %6.2f%% +- %.2f%s\n\n", r.hiddenSize, r.learningRate, r.avgScore,
                    r.stdDev, isBest ? " <-- best so far" : "");
             fflush(stdout);
         }
@@ -284,7 +272,7 @@ int runBenchmark(Dataset *ds, Arena *perm, Arena *scratch, int repetitions, Mode
     datasetFree(val);
     if (status != 0) { fprintf(stderr, "Error: Benchmark run failed\n"); return 1; }
 
-    printf("WINNER: Hidden=%d, LR=%.3f (Avg: %.2f%%)\n", best.hiddenSize, best.learningRate, best.avgScore);
+    printf("WINNER: Hidden=%d, LR=%.4f (Avg: %.2f%%)\n", best.hiddenSize, best.learningRate, best.avgScore);
     char configFile[256];
     bestConfigPath(configFile, sizeof(configFile), strcmp(ds->name, "DIGITS") == 0, ds->isStatic, modelType);
     saveBestConfig(configFile, best.hiddenSize, best.learningRate);
@@ -300,13 +288,22 @@ void bestConfigPath(char *out, size_t size, int isDigits, int isStatic, ModelTyp
 
 void loadBestConfig(const char *configFile) {
     FILE *f = fopen(configFile, "r");
-    if (f) {
-        if (fscanf(f, "%d\n%f", &g_trainConfig.hiddenSize, &g_trainConfig.learningRate) == 2) {
-            printf("Loaded config: Hidden=%d, LR=%.3f\n", 
-                   g_trainConfig.hiddenSize, g_trainConfig.learningRate);
-        }
-        fclose(f);
+    if (!f) return;
+
+    int hidden;
+    float lr;
+    char name[16];
+    OptimizerType optimizer;
+    // The optimizer is part of the result: a learning rate only means something together with it
+    if (fscanf(f, "%d %f %15s", &hidden, &lr, name) == 3 && optimizerFromName(name, &optimizer) == 0) {
+        g_trainConfig.hiddenSize = hidden;
+        g_trainConfig.learningRate = lr;
+        g_trainConfig.optimizer = optimizer;
+        printf("Loaded config: Hidden=%d, LR=%.4f, %s\n", hidden, lr, name);
+    } else {
+        fprintf(stderr, "Warning: ignoring %s: expected hidden size, learning rate and optimizer (adamw or sgd)\n", configFile);
     }
+    fclose(f);
 }
 
 void saveBestConfig(const char *configFile, int hiddenSize, float lr) {
@@ -315,7 +312,7 @@ void saveBestConfig(const char *configFile, int hiddenSize, float lr) {
     FILE *f = fdopen(fd, "w");
     if (!f) { close(fd); fprintf(stderr, "Warning: Could not save config to %s\n", configFile); return; }
 
-    fprintf(f, "%d\n%f", hiddenSize, lr);
+    fprintf(f, "%d\n%f\n%s\n", hiddenSize, lr, optimizerName((OptimizerType)g_trainConfig.optimizer));
     fclose(f);
     printf("Saved optimized config to %s\n", configFile);
 }

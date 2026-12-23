@@ -65,8 +65,8 @@ static int evalPhrases(const CommandArgs *args, BaseModel *model, Arena *scratch
 
 int cmdEval(const CommandArgs *args) {
     printf("=== EVALUATION MODE ===\n\n");
-    Arena *perm = arenaInit(16 * MB);
-    Arena *scratch = arenaInit(4 * MB);
+    Arena *perm = arenaInit(MODEL_ARENA);
+    Arena *scratch = arenaInit(16 * MB);
     Dataset *ds = NULL, *view = NULL;
     int result = 1;
     if (!perm || !scratch) { fprintf(stderr, "Error: Could not allocate memory\n"); goto cleanup; }

@@ -1,4 +1,5 @@
 #include "../../headers/cli/ArgParse.h"
+#include "../../headers/core/Optim.h"
 #include "../../AIHeader.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,6 +33,7 @@ void printUsage(const char *progName) {
     printf("  --grid <size>       Grid size: 8 or 16 (default: auto)\n\n");
     
     printf("Training Options:\n");
+    printf("  --optimizer <name>  adamw or sgd (default: adamw, or the benchmark's choice)\n");
     printf("  --reps <n>          Benchmark repetitions (default: 3)\n");
     printf("  --load              Load existing model instead of training\n");
     printf("  --resume            Load existing model and continue training\n");
@@ -142,6 +144,7 @@ CommandArgs parseArgs(int argc, char **argv) {
         .configFile = NULL,
         .split = SPLIT_VAL,
         .gridSize = 0,
+        .optimizer = -1,
         .benchmarkReps = 3,
         .loadModel = 0,
         .resumeModel = 0,
@@ -210,6 +213,16 @@ CommandArgs parseArgs(int argc, char **argv) {
             args.imageFile = argv[++i]; i++;
         } else if (strcmp(argv[i], "--config") == 0 && i + 1 < argc) {
             args.configFile = argv[++i]; i++;
+        } else if (strcmp(argv[i], "--optimizer") == 0 && i + 1 < argc) {
+            OptimizerType type;
+            i++;
+            if (optimizerFromName(argv[i], &type) != 0) {
+                fprintf(stderr, "Error: --optimizer must be adamw or sgd (got '%s')\n", argv[i]);
+                args.command = CMD_INVALID;
+                return args;
+            }
+            args.optimizer = type;
+            i++;
         } else if (strcmp(argv[i], "--split") == 0 && i + 1 < argc) {
             static const char *names[] = { "train", "val", "test", "all" };
             int s = 0;

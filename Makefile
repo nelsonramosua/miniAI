@@ -30,7 +30,7 @@ OBJDIR = obj
 SRC_ROOT = miniAI.c
 SRC_CLI = $(wildcard $(SRCDIR)/cli/*.c)
 SRC_CLI_COMMANDS = $(wildcard $(SRCDIR)/cli/commands/*.c)
-SRC_CORE = $(wildcard $(SRCDIR)/core/*.c)
+SRC_CORE = $(wildcard $(SRCDIR)/core/*.c) $(wildcard $(SRCDIR)/core/layers/*.c)
 SRC_CORE_MODELS = $(wildcard $(SRCDIR)/core/models/*.c)
 SRC_DATASET = $(wildcard $(SRCDIR)/dataset/*.c)
 SRC_IMAGE = $(wildcard $(SRCDIR)/image/*.c)
@@ -68,6 +68,7 @@ $(OBJDIR):
 	mkdir -p $(OBJDIR)/cli/commands
 	mkdir -p $(OBJDIR)/core
 	mkdir -p $(OBJDIR)/core/models
+	mkdir -p $(OBJDIR)/core/layers
 	mkdir -p $(OBJDIR)/dataset
 	mkdir -p $(OBJDIR)/image
 	mkdir -p $(OBJDIR)/utils
@@ -87,6 +88,11 @@ $(OBJDIR)/cli/commands/%.o: $(SRCDIR)/cli/commands/%.c | $(OBJDIR)
 
 # Compile core source files
 $(OBJDIR)/core/%.o: $(SRCDIR)/core/%.c | $(OBJDIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+# Compile layers
+$(OBJDIR)/core/layers/%.o: $(SRCDIR)/core/layers/%.c | $(OBJDIR)
+	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 # Compile core model files (FeedForward, CNN, etc.)

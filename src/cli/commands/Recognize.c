@@ -23,8 +23,8 @@ int cmdRecognize(const CommandArgs *args) {
     }
     
     // Create arenas
-    Arena *perm = arenaInit(8 * MB);
-    Arena *scratch = arenaInit(2 * MB);
+    Arena *perm = arenaInit(MODEL_ARENA);
+    Arena *scratch = arenaInit(16 * MB);
     
     if (!perm || !scratch) {
         fprintf(stderr, "Error: Could not allocate memory\n");
@@ -46,7 +46,7 @@ int cmdRecognize(const CommandArgs *args) {
     }
     
     printf("Grid: %dx%d (%d inputs per character)\n", args->gridSize, args->gridSize, inputSize);
-    printf("Model type: %s\n\n", modelTypeName(args->modelType));
+    printf("\n");
 
     BaseModel *model = openTrainedModel(args, perm);
     if (!model) {

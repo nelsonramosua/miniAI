@@ -44,8 +44,8 @@ static int testSingleImage(const CommandArgs *args) {
     }
     
     // Create arenas
-    Arena *perm = arenaInit(8 * MB);
-    Arena *scratch = arenaInit(2 * MB);
+    Arena *perm = arenaInit(MODEL_ARENA);
+    Arena *scratch = arenaInit(16 * MB);
     
     if (!perm || !scratch) {
         fprintf(stderr, "Error: Could not allocate memory\n");
@@ -136,8 +136,8 @@ static int testSingleImage(const CommandArgs *args) {
 }
 
 static int testDataset(const CommandArgs *args) {
-    Arena *perm = arenaInit(16 * MB);
-    Arena *scratch = arenaInit(4 * MB);
+    Arena *perm = arenaInit(MODEL_ARENA);
+    Arena *scratch = arenaInit(16 * MB);
     Dataset *ds = NULL, *view = NULL;
     int result = 1;
     if (!perm || !scratch) { fprintf(stderr, "Error: Could not allocate memory\n"); goto cleanup; }

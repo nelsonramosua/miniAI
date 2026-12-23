@@ -18,7 +18,10 @@ Dataset* openEvalSplit(const CommandArgs *args, Dataset *ds, const char **splitN
 // Loads --config, or the benchmark's best config for this dataset and model type
 void loadConfigFor(const CommandArgs *args);
 
-// Creates the model described by args and the current config, and loads args->modelFile into it
+// Preprocessing the selected data goes through, as stored in model files
+int preprocessFor(const CommandArgs *args);
+
+// Opens args->modelFile and checks that it fits the selected dataset
 BaseModel* openTrainedModel(const CommandArgs *args, Arena *perm);
 
 #endif // _CLI_COMMON_H

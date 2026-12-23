@@ -2,13 +2,14 @@
 #include "../../../headers/cli/Common.h"
 #include "../../../headers/dataset/TestUtils.h"
 #include "../../../headers/dataset/Metrics.h"
+#include "../../../headers/core/Optim.h"
 #include "../../../AIHeader.h"
 #include <stdio.h>
 
 int cmdTrain(const CommandArgs *args) {
     printf("=== TRAINING MODE ===\n\n");
-    Arena *perm = arenaInit(16 * MB);
-    Arena *scratch = arenaInit(4 * MB);
+    Arena *perm = arenaInit(MODEL_ARENA);
+    Arena *scratch = arenaInit(16 * MB);
     Dataset *ds = NULL, *train = NULL, *val = NULL;
     int result = 1;
     if (!perm || !scratch) { fprintf(stderr, "Error: Could not allocate memory\n"); goto cleanup; }
@@ -26,19 +27,25 @@ int cmdTrain(const CommandArgs *args) {
         printf("Note: no held-out fonts in this dataset, training on every image without validation.\n");
     }
 
+    loadConfigFor(args);
+    if (args->optimizer >= 0) g_trainConfig.optimizer = args->optimizer;
     BaseModel *model;
     if (args->resumeModel || args->loadModel) {
         model = openTrainedModel(args, perm);
     } else {
-        loadConfigFor(args);
         model = createModel(perm, args->modelType, ds->inputSize, g_trainConfig.hiddenSize, ds->outputSize);
-        if (!model) fprintf(stderr, "Error: Could not create model\n");
+        if (model) {
+            model->preprocess = preprocessFor(args);
+            snprintf(model->charMap, sizeof(model->charMap), "%s", ds->charMap);
+        } else {
+            fprintf(stderr, "Error: Could not create model\n");
+        }
     }
     if (!model) goto cleanup;
 
-    printf("Model type: %s\n", modelTypeName(args->modelType));
-    printf("Learning rate: %.4f\n", g_trainConfig.learningRate);
-    printf("Regularization: %.6f\n\n", LAMBDA);
+    modelPrintSummary(model);
+    printf("Optimizer: %s, learning rate %.4f, weight decay %.4f\n\n",
+           optimizerName((OptimizerType)g_trainConfig.optimizer), g_trainConfig.learningRate, WEIGHT_DECAY);
 
     if (!args->loadModel || args->resumeModel) {
         Dataset *trainOn = (val && train) ? train : ds;

@@ -9,8 +9,8 @@
 
 // --- Training Parameters ---
 #define DEFAULT_LR      0.005f   // Good for CNN training
-#define LAMBDA          0.0012f  // Stronger L2 regularization (low data/param ratio)
-#define GRAD_CLIP       2.0f     // Gradient clipping threshold
+#define WEIGHT_DECAY    0.01f    // Each step shrinks weights by learning rate * this
+#define GRAD_CLIP_NORM  5.0f     // Upper bound for the norm of the whole gradient
 
 #define TOTAL_PASSES    1500     // Quick test - increase for full training
 #define DECAY_STEP      300      // Decay 5 times
@@ -26,6 +26,9 @@
 // Changes whenever glyphNormalize() output changes; models only fit the version they trained on
 #define PREPROCESS_VERSION 2
 
+// Memory for a model: weights, gradients and two optimizer averages
+#define MODEL_ARENA     ((size_t)64 * 1024 * 1024)
+
 // --- Testing Parameters ---
 #define STRESS_TRIALS   1000
 #define STRESS_NOISE    2      // pixels to flip
@@ -40,6 +43,7 @@ typedef struct {
     int   hiddenSize;
     float learningRate;
     int   benchmarkReps;
+    int   optimizer;    // OptimizerType: 0 = AdamW, 1 = SGD with momentum
     int   verbose;      // 0 = normal output, 1 = verbose (loss every pass, etc.)
     int   seed;         // 0 = random seed, >0 = fixed seed for reproducibility
 } TrainingConfig;
@@ -53,6 +57,7 @@ static inline TrainingConfig defaultTrainingConfig(void) {
         .hiddenSize = DEFAULT_HIDDEN,
         .learningRate = DEFAULT_LR,
         .benchmarkReps = BENCHMARK_REPETITIONS,
+        .optimizer = 0,
         .verbose = 0,
         .seed = 0
     };

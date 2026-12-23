@@ -6,12 +6,13 @@
 
 int cmdBenchmark(const CommandArgs *args) {
     printf("=== BENCHMARK MODE ===\n\n");
-    Arena *perm = arenaInit(16 * MB);
-    Arena *scratch = arenaInit(4 * MB);
+    Arena *perm = arenaInit(MODEL_ARENA);
+    Arena *scratch = arenaInit(16 * MB);
     Dataset *ds = NULL;
     int result = 1;
     if (!perm || !scratch) { fprintf(stderr, "Error: Could not allocate memory\n"); goto cleanup; }
 
+    if (args->optimizer >= 0) g_trainConfig.optimizer = args->optimizer;
     ds = openDataset(args);
     if (!ds) goto cleanup;
     printf("Model type: %s\n", modelTypeName(args->modelType));

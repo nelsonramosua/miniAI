@@ -9,6 +9,8 @@ const char* charMapFor(const CommandArgs *args) {
     return args->dataset == DATASET_SPEC_DIGITS ? CHARMAP_DIGITS : CHARMAP_ALPHA;
 }
 
+int preprocessFor(const CommandArgs *args) { return args->useStatic ? 0 : PREPROCESS_VERSION; }
+
 Dataset* openDataset(const CommandArgs *args) {
     int isDigits = args->dataset == DATASET_SPEC_DIGITS;
     const char *charMap = charMapFor(args);
@@ -69,15 +71,19 @@ void loadConfigFor(const CommandArgs *args) {
 }
 
 BaseModel* openTrainedModel(const CommandArgs *args, Arena *perm) {
-    loadConfigFor(args);
-    BaseModel *model = createModel(perm, args->modelType, args->gridSize * args->gridSize,
-                                   g_trainConfig.hiddenSize, (int)strlen(charMapFor(args)));
-    if (!model) { fprintf(stderr, "Error: Could not create model\n"); return NULL; }
+    BaseModel *model = modelOpen(perm, args->modelFile);
+    if (!model) return NULL;
 
-    printf("Loading %s model from %s\n", modelTypeName(args->modelType), args->modelFile);
-    if (modelLoadBase(model, args->modelFile) != 0) {
-        fprintf(stderr, "Error: Could not load model\n");
+    if (model->inputSize != args->gridSize * args->gridSize || strcmp(model->charMap, charMapFor(args)) != 0) {
+        fprintf(stderr, "Error: %s reads %d inputs and %d characters; this command needs %d inputs and %d characters. "
+                "Check --dataset, --grid and --static.\n", args->modelFile, model->inputSize, model->outputSize,
+                args->gridSize * args->gridSize, (int)strlen(charMapFor(args)));
         return NULL;
     }
+    if (model->preprocess != preprocessFor(args)) {
+        fprintf(stderr, "Error: %s was trained on differently prepared images; train it again\n", args->modelFile);
+        return NULL;
+    }
+    printf("Loaded %s model from %s\n", modelTypeName(model->type), args->modelFile);
     return model;
 }

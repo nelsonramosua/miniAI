@@ -14,16 +14,18 @@ typedef enum {
     // Future: MODEL_RNN, MODEL_TRANSFORMER, etc.
 } ModelType;
 
-// Magic number for model file validation
-#define MODEL_MAGIC 0x4D494E49  // "MINI" in ASCII
+#define MODEL_MAGIC 0x4D494E49      // "MINI" in ASCII
+#define MODEL_FILE_VERSION 2
+#define MODEL_CHARMAP_MAX 128
 
-// Model file header (written at start of .bin files)
+// Start of a .bin file. The layers and weights follow, so a file describes itself completely.
 typedef struct {
-    uint32_t magic;         // MODEL_MAGIC
-    ModelType type;         // Model type
-    int32_t inputSize;      // Input dimensions
-    int32_t outputSize;     // Output dimensions
-    int32_t reserved[4];    // Future use
+    uint32_t magic;
+    int32_t version;                    // MODEL_FILE_VERSION
+    int32_t type;                       // ModelType, for display
+    int32_t preprocess;                 // PREPROCESS_VERSION of the training images, 0 = raw data
+    int32_t numLayers;
+    char charMap[MODEL_CHARMAP_MAX];    // character of each class, zero-terminated
 } ModelHeader;
 
 // ============================================================================
@@ -40,8 +42,9 @@ typedef struct BaseModel BaseModel;
 struct ModelVTable {
     // Core operations
     Tensor* (*forward)(BaseModel *self, Tensor *input, Arena *scratch);
-    void (*accumulateGradients)(BaseModel *self, float *rawData, int label, 
-                                 float noiseLevel, Arena *scratch);
+    // Adds the gradients of a whole batch. Returns 0, or -1 if scratch is too small.
+    int (*accumulateBatch)(BaseModel *self, float **samples, const int *labels, int batchSize,
+                           float noiseLevel, Arena *scratch);
     void (*updateWeights)(BaseModel *self, float lr, int batchSize);
     
     // Inference
@@ -67,6 +70,8 @@ struct BaseModel {
     ModelType type;             // Model type
     int inputSize;              // Input size
     int outputSize;             // Output size (num classes)
+    int preprocess;             // See ModelHeader
+    char charMap[MODEL_CHARMAP_MAX];
 };
 
 // ============================================================================
@@ -77,9 +82,14 @@ static inline Tensor* modelForward(BaseModel *m, Tensor *input, Arena *scratch) 
     return m->vtable->forward(m, input, scratch);
 }
 
-static inline void modelAccumulateGradients(BaseModel *m, float *rawData, int label, 
-                                            float noiseLevel, Arena *scratch) {
-    m->vtable->accumulateGradients(m, rawData, label, noiseLevel, scratch);
+static inline int modelAccumulateBatch(BaseModel *m, float **samples, const int *labels, int batchSize,
+                                       float noiseLevel, Arena *scratch) {
+    return m->vtable->accumulateBatch(m, samples, labels, batchSize, noiseLevel, scratch);
+}
+
+static inline int modelAccumulateGradients(BaseModel *m, float *sample, int label,
+                                           float noiseLevel, Arena *scratch) {
+    return m->vtable->accumulateBatch(m, &sample, &label, 1, noiseLevel, scratch);
 }
 
 static inline void modelUpdateWeights(BaseModel *m, float lr, int batchSize) {
@@ -131,8 +141,9 @@ BaseModel* createModel(Arena *arena, ModelType type, int inputSize, int hiddenSi
 // Utility Functions
 // ============================================================================
 
-// Read model header from file (to determine type before loading)
-int readModelHeader(const char *filename, ModelHeader *header);
+// Rebuilds a model from its file alone: layers, weights and character map.
+// Returns NULL with a message if the file is missing, damaged or from another version.
+BaseModel* modelOpen(Arena *arena, const char *filename);
 
 // Get model type name
 const char* modelTypeName(ModelType type);

@@ -43,6 +43,7 @@ typedef struct {
     
     DatasetSplit split;        // Which fonts test/eval measure (default: validation)
     int gridSize;              // Grid size (0 = auto-detect)
+    int optimizer;             // OptimizerType, or -1 to use the config
     int benchmarkReps;         // Benchmark repetitions (default 3)
     int loadModel;             // Load existing model (1) or train (0)
     int resumeModel;           // Load existing model and continue training (1)
