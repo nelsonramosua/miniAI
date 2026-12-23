@@ -9,6 +9,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- `recognize --photo` (experimental) reads photographed sheets of paper: removes the table and shadows, straightens the page, erases ruled lines and levels bent lines of text.
 - `tools/captureScreens.py` cuts labelled lines out of real web pages; `eval --phrases <file>` reads them.
 - Word context settles lookalikes: `PubIic` is read as `Public`.
 - `make fonts` downloads about 400 free fonts from Google Fonts, pinned by commit and checksum. Related families stay on the same side of the training/validation/test split.

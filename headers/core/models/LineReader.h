@@ -23,4 +23,7 @@ char* lineReaderRead(BaseModel *model, const uint8_t *line, int width, Arena *sc
 // Reads every line of an image, separated by newlines. Returns malloc'd text, "" if there is none.
 char* lineReaderReadImage(BaseModel *model, RawImage *img, Arena *scratch, float **confidences);
 
+// The same for a photographed sheet of paper (Page.h), which is straightened and cleaned first.
+char* lineReaderReadPhoto(BaseModel *model, const RawImage *img, Arena *scratch);
+
 #endif // LINEREADER_H

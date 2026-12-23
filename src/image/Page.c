@@ -1,0 +1,702 @@
+#include "../../headers/image/Page.h"
+#include "../../headers/image/ImagePreprocess.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define INK 185              // on evenly lit paper (255), anything darker is ink
+#define RULE_INK 215         // printed rules are often paler than writing
+#define MAX_COMPONENTS 20000
+
+static int minI(int a, int b) { return a < b ? a : b; }
+static int maxI(int a, int b) { return a > b ? a : b; }
+
+static int compareInts(const void *a, const void *b) {
+    int x = *(const int*)a, y = *(const int*)b;
+    return (x > y) - (x < y);
+}
+
+// ---- Light and paper ----
+
+// Brightness of the paper in every block: nearly the brightest of its pixels. Looking at the blocks
+// `around` it too, thick letters do not pass for dark paper.
+static uint8_t* measureLight(const uint8_t *v, int width, int height, int cols, int rows, int block, int around) {
+    uint8_t *light = malloc((size_t)cols * (size_t)rows);
+    if (!light) return NULL;
+    for (int r = 0; r < rows; r++)
+        for (int c = 0; c < cols; c++) {
+            int histogram[256] = {0}, count = 0, seen = 0, level = 255;
+            for (int y = maxI(0, (r - around) * block); y < minI(height, (r + 1 + around) * block); y++)
+                for (int x = maxI(0, (c - around) * block); x < minI(width, (c + 1 + around) * block); x++, count++)
+                    histogram[v[(size_t)y * width + x]]++;
+            while (level > 0 && (seen += histogram[level]) * 5 < count) level--;
+            light[r * cols + c] = (uint8_t)level;
+        }
+    return light;
+}
+
+// Marks the blocks of the sheet: the largest bright area, if the rest is clearly darker.
+// Leaves every block marked when the paper fills the photograph.
+static int findPaper(const uint8_t *light, int cols, int rows, uint8_t *paper) {
+    int n = cols * rows, best = 0, bestId = 0, id = 0, threshold = calculateOtsuThreshold(light, n);
+    int *label = calloc((size_t)n, sizeof(int)), *stack = malloc((size_t)n * sizeof(int));
+    if (!label || !stack) { free(label); free(stack); return -1; }
+    double sum[2] = {0};
+    int count[2] = {0};
+    for (int i = 0; i < n; i++) { sum[light[i] > threshold] += light[i]; count[light[i] > threshold]++; }
+    memset(paper, 1, (size_t)n);
+
+    if (count[0] && count[1] && sum[1] / count[1] - sum[0] / count[0] > 40.0) {
+        for (int i = 0; i < n; i++) {
+            if (label[i] || light[i] <= threshold) continue;
+            int top = 0, size = 0;
+            stack[top++] = i;
+            label[i] = ++id;
+            while (top) {
+                int at = stack[--top], x = at % cols, y = at / cols;
+                const int next[4] = { x > 0 ? at - 1 : -1, x + 1 < cols ? at + 1 : -1, y > 0 ? at - cols : -1, y + 1 < rows ? at + cols : -1 };
+                size++;
+                for (int k = 0; k < 4; k++)
+                    if (next[k] >= 0 && !label[next[k]] && light[next[k]] > threshold) { label[next[k]] = id; stack[top++] = next[k]; }
+            }
+            if (size > best) { best = size; bestId = id; }
+        }
+        if (best * 5 > n)
+            for (int y = 0; y < rows; y++) {
+                // Shadows and dark print inside the sheet belong to it
+                int first = cols, last = -1;
+                for (int x = 0; x < cols; x++) if (label[y * cols + x] == bestId) { if (first == cols) first = x; last = x; }
+                for (int x = 0; x < cols; x++) paper[y * cols + x] = x >= first && x <= last;
+            }
+    }
+    // Blocks at the edge are part table
+    if (best * 5 > n) {
+        for (int i = 0; i < n; i++) label[i] = paper[i];
+        for (int y = 0; y < rows; y++)
+            for (int x = 0; x < cols; x++)
+                for (int dy = -1; dy <= 1; dy++)
+                    for (int dx = -1; dx <= 1; dx++)
+                        if (x + dx >= 0 && x + dx < cols && y + dy >= 0 && y + dy < rows && !label[(y + dy) * cols + x + dx])
+                            paper[y * cols + x] = 0;
+    }
+    free(label);
+    free(stack);
+    return 0;
+}
+
+// Divides by the light, blended between block centres, and paints everything off the sheet white
+static uint8_t* evenLight(const RawImage *img) {
+    int width = img->width, height = img->height, side = maxI(width, height);
+    int block = maxI(16, side / 100);   // side of the squares in which light and paper are measured
+    int cols = (width + block - 1) / block, rows = (height + block - 1) / block;
+    size_t total = (size_t)width * height;
+    uint8_t *gray = convertToGrayscale((RawImage*)img), *weakest = malloc(total);
+    uint8_t *light = NULL, *pale = NULL, *paper = malloc((size_t)cols * rows);
+    int ok = gray && weakest && paper;
+    if (ok) {
+        // Paper is bright in every colour; wood, skin and cloth are weak in at least one
+        for (size_t i = 0; i < total; i++) {
+            const uint8_t *p = img->data + i * img->channels;
+            weakest[i] = img->channels >= 3 ? (uint8_t)minI(p[0], minI(p[1], p[2])) : p[0];
+        }
+        light = measureLight(gray, width, height, cols, rows, block, 1);
+        pale = measureLight(weakest, width, height, cols, rows, block, 0);
+        ok = light && pale && findPaper(pale, cols, rows, paper) == 0;
+    }
+    for (int y = 0; ok && y < height; y++)
+        for (int x = 0; x < width; x++) {
+            float fx = ((float)x + 0.5f) / (float)block - 0.5f, fy = ((float)y + 0.5f) / (float)block - 0.5f;
+            int c0 = maxI(0, (int)floorf(fx)), r0 = maxI(0, (int)floorf(fy)), c1 = minI(cols - 1, c0 + 1), r1 = minI(rows - 1, r0 + 1);
+            fx = fx > (float)c0 ? fx - (float)c0 : 0.0f;
+            fy = fy > (float)r0 ? fy - (float)r0 : 0.0f;
+            float l = (light[r0 * cols + c0] * (1 - fx) + light[r0 * cols + c1] * fx) * (1 - fy) +
+                      (light[r1 * cols + c0] * (1 - fx) + light[r1 * cols + c1] * fx) * fy;
+            size_t at = (size_t)y * width + x;
+            int inside = paper[r0 * cols + c0] && paper[r0 * cols + c1] && paper[r1 * cols + c0] && paper[r1 * cols + c1];
+            float v = inside && l > 1.0f ? (float)gray[at] * 255.0f / l : 255.0f;
+            gray[at] = (uint8_t)(v > 255.0f ? 255.0f : v);
+        }
+    free(weakest);
+    free(light);
+    free(pale);
+    free(paper);
+    if (!ok) { free(gray); return NULL; }
+    return gray;
+}
+
+// ---- Ruled lines ----
+
+// A thin horizontal stroke, followed column by column so it may bend a little
+typedef struct {
+    int x0, x1;
+    float *y;            // centre in each column from x0 to x1
+    float yEnd;
+    int thickness;       // average
+    int next, linked;    // chaining of pieces into one rule
+} Stroke;
+
+typedef struct {
+    Stroke *items;
+    int count, capacity;
+} Strokes;
+
+static void strokesFree(Strokes *s) {
+    for (int i = 0; i < s->count; i++) free(s->items[i].y);
+    free(s->items);
+    *s = (Strokes){0};
+}
+
+// Collects strokes at least minLength long and at most maxThickness thick. Returns 0 on success.
+static int findStrokes(const uint8_t *gray, int width, int height, int minLength, int maxThickness, Strokes *found) {
+    *found = (Strokes){0};
+    int *open = malloc((size_t)height * sizeof(int)), openCount = 0, ok = open != NULL;
+    for (int x = 0; ok && x <= width; x++) {
+        // Close strokes that ended more than two columns ago
+        for (int i = 0; i < openCount; ) {
+            Stroke *s = &found->items[open[i]];
+            if (x < width && x - s->x1 <= 3) { i++; continue; }
+            open[i] = open[--openCount];
+        }
+        if (x == width) break;
+        for (int y = 0; ok && y < height; ) {
+            if (gray[(size_t)y * width + x] >= RULE_INK) { y++; continue; }
+            int y0 = y;
+            while (y < height && gray[(size_t)y * width + x] < RULE_INK) y++;
+            if (y - y0 > maxThickness) continue;
+            float centre = (float)(y0 + y - 1) / 2.0f;
+            Stroke *s = NULL;
+            for (int i = 0; i < openCount; i++) {
+                Stroke *o = &found->items[open[i]];
+                if (o->x1 < x && fabsf(o->yEnd - centre) <= 1.5f && (!s || fabsf(o->yEnd - centre) < fabsf(s->yEnd - centre))) s = o;
+            }
+            if (!s) {
+                if (openCount == height) continue;
+                if (found->count == found->capacity) {
+                    int capacity = found->capacity ? 2 * found->capacity : 1024;
+                    Stroke *grown = realloc(found->items, (size_t)capacity * sizeof(Stroke));
+                    if (!grown) { ok = 0; break; }
+                    found->items = grown;
+                    found->capacity = capacity;
+                }
+                s = &found->items[found->count];
+                *s = (Stroke){ .x0 = x, .x1 = x - 1, .yEnd = centre, .next = -1, .y = malloc(32 * sizeof(float)) };
+                if (!s->y) { ok = 0; break; }
+                open[openCount++] = found->count++;
+            }
+            // Columns skipped over get the new height; storage doubles at powers of two
+            for (int k = s->x1 + 1; ok && k <= x; k++) {
+                int n = k - s->x0;
+                if (n >= 32 && (n & (n - 1)) == 0) {
+                    float *grown = realloc(s->y, 2 * (size_t)n * sizeof(float));
+                    if (!grown) { ok = 0; break; }
+                    s->y = grown;
+                }
+                s->y[n] = centre;
+            }
+            if (!ok) break;
+            s->x1 = x;
+            s->yEnd = s->x1 - s->x0 < 3 ? centre : 0.5f * s->yEnd + 0.5f * centre;
+            s->thickness += y - y0;   // the sum, until the stroke is complete
+        }
+    }
+    free(open);
+
+    int kept = 0;
+    for (int i = 0; ok && i < found->count; i++) {
+        int n = found->items[i].x1 - found->items[i].x0 + 1;
+        found->items[i].thickness = (found->items[i].thickness + n / 2) / n;
+        if (n >= minLength) found->items[kept++] = found->items[i];
+        else free(found->items[i].y);
+    }
+    if (ok) found->count = kept;
+    else strokesFree(found);
+    return ok ? 0 : -1;
+}
+
+static uint8_t* transpose(const uint8_t *in, int width, int height) {
+    uint8_t *out = malloc((size_t)width * (size_t)height);
+    if (!out) return NULL;
+    for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++) out[(size_t)x * height + y] = in[(size_t)y * width + x];
+    return out;
+}
+
+// ---- Perspective ----
+
+// Lines that are parallel on paper meet in one point of the photograph, so their slope depends
+// linearly on their height: slope = base - bend * intercept, measured from the centre.
+static void fitSlopes(const Strokes *strokes, int width, int height, float *base, float *bend) {
+    int n = 0;
+    float (*line)[3] = malloc((size_t)(strokes->count + 1) * sizeof(*line));   // slope, intercept, weight
+    *base = *bend = 0.0f;
+    if (!line) return;
+    for (int i = 0; i < strokes->count; i++) {
+        const Stroke *s = &strokes->items[i];
+        int length = s->x1 - s->x0 + 1;
+        double sx = 0, sy = 0, sxx = 0, sxy = 0, off = 0;
+        for (int k = 0; k < length; k++) {
+            double x = s->x0 + k - width / 2.0, y = s->y[k] - height / 2.0;
+            sx += x; sy += y; sxx += x * x; sxy += x * y;
+        }
+        double slope = (length * sxy - sx * sy) / (length * sxx - sx * sx), intercept = (sy - slope * sx) / length;
+        for (int k = 0; k < length; k++)
+            off += fabs(s->y[k] - height / 2.0 - slope * (s->x0 + k - width / 2.0) - intercept);
+        if (off / length > 2.0 || fabs(slope) > 0.35) continue;   // a scribble, or running the other way
+        line[n][0] = (float)slope;
+        line[n][1] = (float)intercept;
+        line[n++][2] = (float)length;
+    }
+
+    // Least squares, leaving out ever smaller misfits; starts from the most common slope
+    float limit = 0.12f, a = 0.0f, b = 0.0f, mostWeight = 0.0f;
+    for (int i = 0; i < n; i++) {
+        float weight = 0.0f;
+        for (int k = 0; k < n; k++) if (fabsf(line[k][0] - line[i][0]) < 0.03f) weight += line[k][2];
+        if (weight > mostWeight) { mostWeight = weight; a = line[i][0]; }
+    }
+    for (int round = 0; round < 8 && n > 0; round++, limit = fmaxf(0.012f, limit * 0.6f)) {
+        double w = 0, sb = 0, sm = 0, sbb = 0, sbm = 0;
+        int used = 0;
+        for (int i = 0; i < n; i++) {
+            if (fabsf(line[i][0] - (a - b * line[i][1])) > limit) continue;
+            double q = line[i][2], c = line[i][1], m = line[i][0];
+            w += q; sb += q * c; sm += q * m; sbb += q * c * c; sbm += q * c * m;
+            used++;
+        }
+        if (!used) break;
+        double spread = sbb / w - (sb / w) * (sb / w);
+        // Perspective only shows in lines far apart
+        b = used >= 4 && spread > 0.02 * height * height ? (float)(-(sbm / w - sb / w * sm / w) / spread) : 0.0f;
+        a = (float)(sm / w + b * sb / w);
+    }
+    *base = a;
+    *bend = b;
+    free(line);
+}
+
+// Redraws the page so that its ruled lines run straight across and down
+static int straighten(Page *page) {
+    int width = page->width, height = page->height, side = maxI(width, height);
+    float across, acrossBend, down, downBend;
+    Strokes strokes;
+    if (findStrokes(page->gray, width, height, maxI(16, side / 15), maxI(4, side / 200), &strokes) != 0) return -1;
+    fitSlopes(&strokes, width, height, &across, &acrossBend);
+    strokesFree(&strokes);
+    uint8_t *turned = transpose(page->gray, width, height);
+    if (!turned || findStrokes(turned, height, width, maxI(16, side / 15), maxI(4, side / 200), &strokes) != 0) { free(turned); return -1; }
+    fitSlopes(&strokes, height, width, &down, &downBend);
+    int uprights = strokes.count;
+    strokesFree(&strokes);
+    free(turned);
+    if (uprights < 2) { down = -across; downBend = 0.0f; }   // assume a plain rotation
+    if (fabsf(acrossBend) * width + fabsf(downBend) * height > 1.0f) acrossBend = downBend = 0.0f;
+
+    // From the new page to the photograph, both measured from their centres:
+    //   x = (X + down * Y) / q,  y = (across * X + Y) / q,  q = 1 + acrossBend * X + downBend * Y
+    float left = 0, right = 0, top = 0, bottom = 0;
+    for (int i = 0; i < 4; i++) {
+        float x = (i & 1 ? 0.5f : -0.5f) * (float)width, y = (i & 2 ? 0.5f : -0.5f) * (float)height;
+        float a = 1 - x * acrossBend, b = down - x * downBend, c = across - y * acrossBend, d = 1 - y * downBend, det = a * d - b * c;
+        if (det < 0.2f) return 0;   // no sensible view: leave the page as it is
+        float X = (d * x - b * y) / det, Y = (a * y - c * x) / det;
+        left = fminf(left, X); right = fmaxf(right, X); top = fminf(top, Y); bottom = fmaxf(bottom, Y);
+    }
+    int outW = (int)(right - left) + 1, outH = (int)(bottom - top) + 1;
+    if (outW > 2 * width || outH > 2 * height) return 0;
+    uint8_t *out = malloc((size_t)outW * (size_t)outH);
+    if (!out) return -1;
+    #pragma omp parallel for schedule(static)
+    for (int oy = 0; oy < outH; oy++)
+        for (int ox = 0; ox < outW; ox++) {
+            float X = left + (float)ox, Y = top + (float)oy, q = 1 + acrossBend * X + downBend * Y;
+            float x = (X + down * Y) / q + width / 2.0f, y = (across * X + Y) / q + height / 2.0f;
+            int x0 = (int)floorf(x), y0 = (int)floorf(y);
+            uint8_t *to = &out[(size_t)oy * outW + ox];
+            *to = 255;
+            if (q < 0.2f || x0 < 0 || y0 < 0 || x0 + 1 >= width || y0 + 1 >= height) continue;
+            const uint8_t *p = page->gray + (size_t)y0 * width + x0;
+            float fx = x - (float)x0, fy = y - (float)y0;
+            *to = (uint8_t)((p[0] * (1 - fx) + p[1] * fx) * (1 - fy) + (p[width] * (1 - fx) + p[width + 1] * fx) * fy + 0.5f);
+        }
+    free(page->gray);
+    *page = (Page){ out, outW, outH };
+    return 0;
+}
+
+// Paper also bends. Follows the slope of nearby rules across the page and moves every column up or
+// down until they are level.
+static int flatten(Page *page) {
+    enum { STEP = 32, PIECE = 64 };
+    int width = page->width, height = page->height, side = maxI(width, height);
+    int cols = width / STEP + 2, rows = height / STEP + 2;
+    Strokes s;
+    if (findStrokes(page->gray, width, height, maxI(16, side / 15), maxI(4, side / 200), &s) != 0) return -1;
+    float *slope = calloc((size_t)cols * rows, sizeof(float)), *weight = malloc((size_t)cols * rows * sizeof(float));
+    uint8_t *out = malloc((size_t)width * height);
+    int ok = slope && weight && out;
+    // Without rules nearby the page is taken to be level already
+    for (int i = 0; ok && i < cols * rows; i++) weight[i] = 0.3f;
+
+    float reachX = (float)side / 10, reachY = (float)side / 14;
+    for (int i = 0; ok && i < s.count; i++) {
+        const Stroke *a = &s.items[i];
+        for (int from = 0; from + PIECE <= a->x1 - a->x0 + 1; from += PIECE) {
+            double sum = 0, mean = 0;
+            for (int k = 0; k < PIECE; k++) { sum += (k - (PIECE - 1) / 2.0) * a->y[from + k]; mean += a->y[from + k] / PIECE; }
+            float m = (float)(sum / (PIECE * (PIECE * PIECE - 1.0) / 12.0)), cx = (float)(a->x0 + from + PIECE / 2);
+            if (fabsf(m) > 0.12f) continue;
+            for (int r = 0; r < rows; r++)
+                for (int c = 0; c < cols; c++) {
+                    float dx = ((float)(c * STEP) - cx) / reachX, dy = ((float)(r * STEP) - (float)mean) / reachY, d = dx * dx + dy * dy;
+                    if (d > 9.0f) continue;
+                    float w = expf(-d);
+                    slope[r * cols + c] += w * m;
+                    weight[r * cols + c] += w;
+                }
+        }
+    }
+    strokesFree(&s);
+    // Adding up the slopes from the middle column gives the height of each rule there
+    for (int r = 0; ok && r < rows; r++) {
+        float *line = slope + r * cols, *rise = weight + r * cols;
+        for (int c = 0; c < cols; c++) line[c] /= rise[c];
+        rise[cols / 2] = 0.0f;
+        for (int c = cols / 2 + 1; c < cols; c++) rise[c] = rise[c - 1] + STEP * (line[c - 1] + line[c]) / 2;
+        for (int c = cols / 2 - 1; c >= 0; c--) rise[c] = rise[c + 1] - STEP * (line[c + 1] + line[c]) / 2;
+    }
+    for (int y = 0; ok && y < height; y++)
+        for (int x = 0; x < width; x++) {
+            int c = x / STEP, r = y / STEP;
+            float fx = (float)(x % STEP) / STEP, fy = (float)(y % STEP) / STEP;
+            const float *a = weight + r * cols + c, *b = a + cols;
+            float from = (float)y + (a[0] * (1 - fx) + a[1] * fx) * (1 - fy) + (b[0] * (1 - fx) + b[1] * fx) * fy;
+            int y0 = (int)floorf(from);
+            float f = from - (float)y0;
+            out[(size_t)y * width + x] = y0 < 0 || y0 + 1 >= height ? 255 :
+                (uint8_t)(page->gray[(size_t)y0 * width + x] * (1 - f) + page->gray[(size_t)(y0 + 1) * width + x] * f + 0.5f);
+        }
+    free(slope);
+    free(weight);
+    if (!ok) { free(out); return -1; }
+    free(page->gray);
+    page->gray = out;
+    return 0;
+}
+
+// ---- Erasing rules ----
+
+// Erases a rule in one column, `y` being its centre. Where a letter touches or crosses the rule the
+// ink is taller than the rule alone, and stays: a trace of rule under a letter does little harm.
+static void eraseColumn(uint8_t *gray, const uint8_t *before, int width, int height, int x, float y, int thickness) {
+    int at = -1, middle = (int)lroundf(y);
+    for (int d = 0; d <= 2 && at < 0; d++) {
+        if (middle - d >= 0 && middle - d < height && before[(size_t)(middle - d) * width + x] < RULE_INK) at = middle - d;
+        else if (middle + d >= 0 && middle + d < height && before[(size_t)(middle + d) * width + x] < RULE_INK) at = middle + d;
+    }
+    if (at < 0) at = maxI(0, minI(height - 1, middle));   // too faint to count as ink
+    int top = at, bottom = at;
+    while (top > 0 && before[(size_t)(top - 1) * width + x] < RULE_INK) top--;
+    while (bottom + 1 < height && before[(size_t)(bottom + 1) * width + x] < RULE_INK) bottom++;
+    if (bottom - top + 1 > thickness + 1) return;
+    for (int k = maxI(0, top - 2); k <= minI(height - 1, bottom + 2); k++) gray[(size_t)k * width + x] = 255;
+}
+
+// Joins strokes that continue each other and erases those too long to be part of a letter
+static int eraseRules(uint8_t *gray, int width, int height, int side) {
+    int minLength = maxI(24, side / 12), reach = side / 12, maxThickness = maxI(4, side / 200);
+    Strokes s;
+    uint8_t *before = malloc((size_t)width * height);
+    if (!before || findStrokes(gray, width, height, maxI(5, side / 200), maxThickness, &s) != 0) { free(before); return -1; }
+    memcpy(before, gray, (size_t)width * height);
+
+    // Strokes come ordered by where they start, so a continuation always comes later
+    for (int i = 0; i < s.count; i++) {
+        Stroke *a = &s.items[i];
+        int n = a->x1 - a->x0 + 1, back = minI(n - 1, 60), best = -1;
+        float slope = n > 20 ? (a->y[n - 1] - a->y[n - 1 - back]) / (float)back : 0.0f, cost = 1e9f;
+        if (fabsf(slope) > 0.05f) slope = 0.0f;
+        for (int k = i + 1; k < s.count && s.items[k].x0 <= a->x1 + reach; k++) {
+            Stroke *b = &s.items[k];
+            int gap = b->x0 - a->x1;
+            if (b->linked || gap < 1) continue;
+            float off = fabsf(b->y[0] - (a->y[n - 1] + slope * (float)gap));
+            if (off <= 2.5f && (float)gap + 8 * off < cost) { cost = (float)gap + 8 * off; best = k; }
+        }
+        if (best >= 0) { a->next = best; s.items[best].linked = 1; }
+    }
+    for (int i = 0; i < s.count; i++) {
+        if (s.items[i].linked) continue;
+        int inked = 0, last = i, longest = 0;
+        for (int k = i; k >= 0; k = s.items[k].next) {
+            int n = s.items[k].x1 - s.items[k].x0 + 1;
+            inked += n;
+            longest = maxI(longest, n);
+            last = k;
+        }
+        int span = s.items[last].x1 - s.items[i].x0 + 1;
+        float rise = fabsf(s.items[last].yEnd - s.items[i].y[0]);
+        // A row of letter tops also forms a chain, but a broken one
+        if (span < minLength || rise > 0.05f * (float)span + 2.0f || inked * 5 < span * 2 || longest * 4 < minLength) continue;
+        int usual = 0, weight = 0;   // thickness of the rule, from its longer pieces
+        for (int k = i; k >= 0; k = s.items[k].next) {
+            const Stroke *a = &s.items[k];
+            int n = a->x1 - a->x0 + 1;
+            usual += a->thickness * n;
+            weight += n;
+        }
+        usual = (usual + weight / 2) / weight;
+        for (int k = i; k >= 0; k = s.items[k].next) {
+            const Stroke *a = &s.items[k];
+            for (int x = a->x0; x <= a->x1; x++) eraseColumn(gray, before, width, height, x, a->y[x - a->x0], usual);
+            if (a->next < 0) continue;
+            const Stroke *b = &s.items[a->next];
+            for (int x = a->x1 + 1; x < b->x0; x++)
+                eraseColumn(gray, before, width, height, x, a->yEnd + (b->y[0] - a->yEnd) * (float)(x - a->x1) / (float)(b->x0 - a->x1), usual);
+        }
+    }
+    strokesFree(&s);
+    free(before);
+    return 0;
+}
+
+int pageFromPhoto(const RawImage *img, Page *page) {
+    *page = (Page){ evenLight(img), img->width, img->height };
+    int side = maxI(img->width, img->height), ok = page->gray && straighten(page) == 0 && flatten(page) == 0;
+    uint8_t *turned = ok ? transpose(page->gray, page->width, page->height) : NULL;
+    ok = turned && eraseRules(page->gray, page->width, page->height, side) == 0 &&
+         eraseRules(turned, page->height, page->width, side) == 0;
+    // Each pass sees the untouched page, so crossings do not cut the other direction into pieces
+    if (ok)
+        for (int y = 0; y < page->height; y++)
+            for (int x = 0; x < page->width; x++)
+                if (turned[(size_t)x * page->height + y] == 255) page->gray[(size_t)y * page->width + x] = 255;
+    free(turned);
+    if (!ok) pageFree(page);
+    return ok ? 0 : -1;
+}
+
+void pageFree(Page *page) {
+    free(page->gray);
+    *page = (Page){0};
+}
+
+// ---- Text ----
+
+typedef struct { GlyphBox box; int area, group; } Blob;
+
+static int findRoot(Blob *blobs, int i) {
+    while (blobs[i].group != i) i = blobs[i].group = blobs[blobs[i].group].group;
+    return i;
+}
+
+static int compareTexts(const void *a, const void *b) {
+    const PageText *x = a, *y = b;
+    if (x->row != y->row) return x->row - y->row;
+    return x->box.x0 - y->box.x0;
+}
+
+static int compareCentres(const void *a, const void *b) {
+    const PageText *x = a, *y = b;
+    return (x->box.y0 + x->box.y1) - (y->box.y0 + y->box.y1);
+}
+
+// Joins letters into stretches of text. label gives the blob of every pixel, from 1.
+static void joinBlobs(Blob *blobs, int count, int height) {
+    for (int i = 0; i < count; i++)
+        for (int k = i + 1; k < count; k++) {
+            const GlyphBox *a = &blobs[i].box, *b = &blobs[k].box;
+            int gapX = maxI(a->x0, b->x0) - minI(a->x1, b->x1), gapY = maxI(a->y0, b->y0) - minI(a->y1, b->y1);
+            int smaller = minI(a->y1 - a->y0, b->y1 - b->y0) + 1;
+            int beside = -gapY * 5 >= smaller * 2 && gapX * 5 < height * 8;    // next to each other
+            int stacked = gapX < 0 && gapY * 3 < height && smaller * 2 < height;   // dots, accents, broken strokes
+            if (beside || stacked) blobs[findRoot(blobs, i)].group = findRoot(blobs, k);
+        }
+}
+
+// Solves a 3x3 system by elimination. Returns 0 on success.
+static int solve3(double m[3][4]) {
+    for (int c = 0; c < 3; c++) {
+        int best = c;
+        for (int r = c + 1; r < 3; r++) if (fabs(m[r][c]) > fabs(m[best][c])) best = r;
+        if (fabs(m[best][c]) < 1e-9) return -1;
+        for (int k = 0; k < 4; k++) { double t = m[c][k]; m[c][k] = m[best][k]; m[best][k] = t; }
+        for (int r = 0; r < 3; r++) {
+            if (r == c) continue;
+            double f = m[r][c] / m[c][c];
+            for (int k = c; k < 4; k++) m[r][k] -= f * m[c][k];
+        }
+    }
+    for (int r = 0; r < 3; r++) m[r][3] /= m[r][r];
+    return 0;
+}
+
+// Levels a stretch of text on a slope or a bend: fits a parabola to the feet of its letters and
+// moves each column so that they stand on a straight line. Returns 0 on success.
+static int levelText(PageText *t, const Blob *blobs, const int *textOf, int kept, int mine, int usual) {
+    double curve[3] = {0}, half = t->width / 2.0;
+    int letters = 0;
+    float limit = 1e9f;
+    for (int round = 0; round < 6; round++) {
+        double m[3][4] = {{0}};
+        int used = 0;
+        for (int i = 0; i < kept; i++) {
+            const GlyphBox *b = &blobs[i].box;
+            if (textOf[i] != mine || (b->y1 - b->y0 + 1) * 2 < usual) continue;
+            double x = ((b->x0 + b->x1) / 2.0 - t->box.x0 - half) / half, y = b->y1 - t->box.y0;
+            // Tails of g, p and q hang below the line, so they count less far than what is above
+            double off = y - (curve[0] + curve[1] * x + curve[2] * x * x);
+            if (round && (off > limit * 0.6f || -off > limit)) continue;
+            const double v[3] = { 1, x, x * x };
+            for (int a = 0; a < 3; a++) { for (int c = 0; c < 3; c++) m[a][c] += v[a] * v[c]; m[a][3] += v[a] * y; }
+            used++;
+        }
+        if (round == 0) letters = used;
+        if (letters < 8 || used < 6) return 0;   // too few letters to tell
+        for (int a = 1; a < 3; a++) m[a][a] += 1e-3 * used;
+        if (solve3(m) != 0) return 0;
+        for (int a = 0; a < 3; a++) curve[a] = m[a][3];
+        limit = fmaxf((float)usual * 0.15f, (float)usual * (round == 0 ? 1.0f : 0.6f / (float)round));
+    }
+
+    int extra = (int)ceil(fabs(curve[1]) + fabs(curve[2])) + 1, height = t->height + 2 * extra;
+    if (extra > 4 * usual) return 0;
+    uint8_t *out = malloc((size_t)t->width * (size_t)height);
+    if (!out) return -1;
+    for (int x = 0; x < t->width; x++) {
+        double u = (x - half) / half, shift = curve[1] * u + curve[2] * u * u;
+        for (int y = 0; y < height; y++) {
+            double from = y - extra + shift;
+            int y0 = (int)floor(from);
+            float f = (float)(from - y0);
+            int a = y0 >= 0 && y0 < t->height ? t->gray[(size_t)y0 * t->width + x] : 255;
+            int b = y0 + 1 >= 0 && y0 + 1 < t->height ? t->gray[(size_t)(y0 + 1) * t->width + x] : 255;
+            out[(size_t)y * t->width + x] = (uint8_t)((float)a * (1 - f) + (float)b * f + 0.5f);
+        }
+    }
+    free(t->gray);
+    t->gray = out;
+    t->height = height;
+    return 0;
+}
+
+PageText* pageFindText(const Page *page, int *count) {
+    int width = page->width, height = page->height, n = 0, found = 0;
+    size_t total = (size_t)width * height;
+    int *label = calloc(total, sizeof(int)), *stack = malloc(total * sizeof(int));
+    int *heights = malloc(MAX_COMPONENTS * sizeof(int)), *slot = NULL;
+    Blob *blobs = malloc(MAX_COMPONENTS * sizeof(Blob));
+    PageText *texts = NULL;
+    *count = 0;
+    if (!label || !stack || !heights || !blobs) goto cleanup;
+
+    for (size_t i = 0; i < total && n < MAX_COMPONENTS; i++) {
+        if (label[i] || page->gray[i] >= INK) continue;
+        int top = 0;
+        Blob b = { { width, height, -1, -1 }, 0, n };
+        stack[top++] = (int)i;
+        label[i] = n + 1;
+        while (top) {
+            int at = stack[--top], x = at % width, y = at / width;
+            b.area++;
+            b.box.x0 = minI(b.box.x0, x); b.box.x1 = maxI(b.box.x1, x);
+            b.box.y0 = minI(b.box.y0, y); b.box.y1 = maxI(b.box.y1, y);
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++) {
+                    if (x + dx < 0 || x + dx >= width || y + dy < 0 || y + dy >= height) continue;
+                    int to = at + dy * width + dx;
+                    if (!label[to] && page->gray[to] < INK) { label[to] = n + 1; stack[top++] = to; }
+                }
+        }
+        blobs[n++] = b;
+    }
+
+    // Usual height of a letter, then forget specks and anything far larger
+    int letters = 0;
+    for (int i = 0; i < n; i++) {
+        int h = blobs[i].box.y1 - blobs[i].box.y0 + 1;
+        if (h >= 8 && blobs[i].area >= 20) heights[letters++] = h;
+    }
+    if (letters == 0) { texts = calloc(1, sizeof(PageText)); goto cleanup; }
+    qsort(heights, (size_t)letters, sizeof(int), compareInts);
+    int usual = heights[letters * 3 / 5];
+    slot = malloc((size_t)(n + 1) * sizeof(int));
+    if (!slot) goto cleanup;
+    int kept = 0;
+    slot[0] = -1;
+    for (int i = 0; i < n; i++) {
+        int h = blobs[i].box.y1 - blobs[i].box.y0 + 1;
+        int good = blobs[i].area * 40 >= usual * usual / 2 && h <= 4 * usual;
+        slot[i + 1] = good ? kept : -1;
+        if (good) { blobs[kept] = blobs[i]; blobs[kept].group = kept; kept++; }
+    }
+    joinBlobs(blobs, kept, usual);
+
+    texts = calloc((size_t)kept + 1, sizeof(PageText));
+    if (!texts) goto cleanup;
+    int *textOf = heights;   // no longer needed for heights; kept <= MAX_COMPONENTS
+    for (int i = 0; i < kept; i++) textOf[i] = -1;
+    for (int i = 0; i < kept; i++) {
+        int root = findRoot(blobs, i);
+        const GlyphBox *b = &blobs[i].box;
+        if (textOf[root] < 0) { textOf[root] = found; texts[found++].box = *b; continue; }
+        GlyphBox *t = &texts[textOf[root]].box;
+        t->x0 = minI(t->x0, b->x0); t->x1 = maxI(t->x1, b->x1);
+        t->y0 = minI(t->y0, b->y0); t->y1 = maxI(t->y1, b->y1);
+    }
+    for (int i = 0; i < found; i++) {
+        PageText *t = &texts[i];
+        t->width = t->box.x1 - t->box.x0 + 5;
+        t->height = t->box.y1 - t->box.y0 + 5;
+        // Dashes and dirt: lower than half a letter
+        if (t->height - 4 < usual / 2) continue;
+        t->gray = malloc((size_t)t->width * (size_t)t->height);
+        if (!t->gray) { pageTextFree(texts, found); texts = NULL; found = 0; goto cleanup; }
+        memset(t->gray, 255, (size_t)t->width * (size_t)t->height);
+        for (int y = maxI(0, t->box.y0 - 1); y <= minI(height - 1, t->box.y1 + 1); y++)
+            for (int x = maxI(0, t->box.x0 - 1); x <= minI(width - 1, t->box.x1 + 1); x++) {
+                // The pale edge of a letter counts as part of it
+                int mine = 0;
+                for (int dy = -1; dy <= 1 && !mine; dy++)
+                    for (int dx = -1; dx <= 1 && !mine; dx++) {
+                        if (x + dx < 0 || x + dx >= width || y + dy < 0 || y + dy >= height) continue;
+                        int s = slot[label[(size_t)(y + dy) * width + x + dx]];
+                        mine = s >= 0 && textOf[findRoot(blobs, s)] == i;
+                    }
+                if (mine) t->gray[(size_t)(y - t->box.y0 + 2) * t->width + x - t->box.x0 + 2] = page->gray[(size_t)y * width + x];
+            }
+    }
+    for (int i = 0; i < kept; i++) label[i] = textOf[findRoot(blobs, i)];   // label is done; now text of each blob
+    for (int i = 0; i < found; i++)
+        if (texts[i].gray && levelText(&texts[i], blobs, label, kept, i, usual) != 0) {
+            pageTextFree(texts, found);
+            texts = NULL;
+            goto cleanup;
+        }
+    int used = 0;
+    for (int i = 0; i < found; i++) if (texts[i].gray) texts[used++] = texts[i];
+    found = used;
+
+    // Rows: texts whose middle lies within the row's first text
+    qsort(texts, (size_t)found, sizeof(PageText), compareCentres);
+    for (int i = 0, row = -1, limit = -1; i < found; i++) {
+        int centre = (texts[i].box.y0 + texts[i].box.y1) / 2;
+        if (row < 0 || centre > limit) { row++; limit = centre + usual / 2; }
+        texts[i].row = row;
+    }
+    qsort(texts, (size_t)found, sizeof(PageText), compareTexts);
+    *count = found;
+
+cleanup:
+    free(label);
+    free(stack);
+    free(heights);
+    free(slot);
+    free(blobs);
+    return texts;
+}
+
+void pageTextFree(PageText *texts, int count) {
+    for (int i = 0; texts && i < count; i++) free(texts[i].gray);
+    free(texts);
+}

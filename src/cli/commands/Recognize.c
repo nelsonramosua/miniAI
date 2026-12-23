@@ -15,11 +15,12 @@ static int recognizeLines(const CommandArgs *args, BaseModel *model, Arena *scra
     RawImage *img = imageLoad(args->imageFile);
     if (!img) { fprintf(stderr, "Error: Could not load %s\n", args->imageFile); return 1; }
     float *confidences = NULL;
-    char *text = lineReaderReadImage(model, img, scratch, &confidences);
+    char *text = args->photo ? lineReaderReadPhoto(model, img, scratch)
+                             : lineReaderReadImage(model, img, scratch, &confidences);
     imageFree(img);
     if (!text) { fprintf(stderr, "Error: Could not read the image\n"); return 1; }
     printf("\n%s\n", text);
-    for (int i = 0; args->verbose && text[i]; i++)
+    for (int i = 0; args->verbose && confidences && text[i]; i++)
         if (text[i] != ' ' && text[i] != '\n') printf("%3d |  %c   |   %.2f%%\n", i, text[i], confidences[i] * 100);
     free(text);
     free(confidences);
@@ -59,6 +60,12 @@ int cmdRecognize(const CommandArgs *args) {
         arenaFree(perm);
         arenaFree(scratch);
         return failed;
+    }
+    if (args->photo) {
+        fprintf(stderr, "Error: --photo needs a line reader model (train --lines)\n");
+        arenaFree(perm);
+        arenaFree(scratch);
+        return 1;
     }
 
     const char *charMap = charMapFor(args);

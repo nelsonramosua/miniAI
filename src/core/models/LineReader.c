@@ -2,6 +2,7 @@
 #include "../../../headers/core/Ctc.h"
 #include "../../../headers/image/ImagePreprocess.h"
 #include "../../../headers/image/LineImage.h"
+#include "../../../headers/image/Page.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -102,5 +103,38 @@ char* lineReaderReadImage(BaseModel *model, RawImage *img, Arena *scratch, float
     if (!gray || !lines || failed) { free(all); all = NULL; }
     free(gray);
     free(lines);
+    return all;
+}
+
+char* lineReaderReadPhoto(BaseModel *model, const RawImage *img, Arena *scratch) {
+    Page page;
+    if (pageFromPhoto(img, &page) != 0) return NULL;
+    int count = 0, failed = 0, row = -1;
+    PageText *texts = pageFindText(&page, &count);
+    pageFree(&page);
+    size_t length = 0;
+    char *all = texts ? calloc(1, 1) : NULL;
+    for (int i = 0; all && !failed && i < count; i++) {
+        int width = 0;
+        uint8_t *line = lineNormalize(texts[i].gray, texts[i].width, texts[i].height, &width);
+        if (!line) continue;
+        char *text = lineReaderRead(model, line, width, scratch, NULL);
+        free(line);
+        size_t added = text ? strlen(text) : 0;
+        char *grown = text ? realloc(all, length + added + 2) : NULL;
+        if (!grown) failed = 1;
+        else {
+            all = grown;
+            if (added) {
+                if (length) all[length++] = texts[i].row == row ? ' ' : '\n';
+                memcpy(all + length, text, added + 1);
+                length += added;
+                row = texts[i].row;
+            }
+        }
+        free(text);
+    }
+    pageTextFree(texts, count);
+    if (failed) { free(all); return NULL; }
     return all;
 }

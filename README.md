@@ -542,6 +542,16 @@ Pos | Char | Confidence
 ========================================
 ```
 
+#### Photographs of Paper (experimental)
+
+```bash
+./miniAI recognize --photo --model IO/models/line_reader.bin --image letter.png
+```
+
+`--photo` evens out the light, removes what surrounds the sheet, straightens it by its ruled lines, erases those lines
+and levels each line of text by its letters (`src/image/Page.c`). The sheet should be clearly brighter than the table.
+Leave it out for screenshots. Tried on two photographs only; printed text works far better than handwriting.
+
 ### 4. Hyperparameter Benchmarking
 
 The system includes automatic grid search for optimal hyperparameters (benchmarking):
