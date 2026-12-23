@@ -8,6 +8,7 @@
 #include "../../headers/image/WordContext.h"
 #include "../../headers/image/LineImage.h"
 #include "../../headers/image/ScreenText.h"
+#include "../../headers/image/Page.h"
 #include "../../headers/core/Ctc.h"
 #include "../../headers/core/models/LineReader.h"
 #include "../../headers/utils/TextEncoding.h"
@@ -1635,6 +1636,100 @@ int testScreenPieces(void) {
 }
 
 // ============================================================
+//  18. Photographed pages
+// ============================================================
+
+// Darkness of a made-up sheet at (x, y): two rows of letters, one standing on a rule, and a border
+static int sheetInk(float x, float y, int ruled) {
+    int column = (int)floorf(x / 16.0f);
+    float inLetter = x - 16.0f * (float)column;
+    int row = (y >= 150 && y < 172) || (y >= 250 && y < 272);
+    if (row && column >= 10 && column < 30 && inLetter >= 3 && inLetter < 7) return 1;
+    // A foot, so that letters are not mistaken for upright rules
+    if (((y >= 168 && y < 172) || (y >= 268 && y < 272)) && column >= 10 && column < 30 && inLetter >= 3 && inLetter < 12) return 1;
+    if (!ruled) return 0;
+    return (x >= 90 && x < 560 && ((y >= 172 && y < 174) || (y >= 320 && y < 322) || (y >= 90 && y < 92))) ||
+           (y >= 90 && y < 322 && ((x >= 90 && x < 92) || (x >= 558 && x < 560)));
+}
+
+// Photographs the sheet turned by `slope`, on a dark table, with light fading to the right
+static RawImage photographSheet(float slope, int ruled) {
+    enum { W = 660, H = 420 };
+    static unsigned char rgb[3 * W * H];
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            float u = (float)(x - W / 2) + slope * (float)(y - H / 2) + W / 2, v = (float)(y - H / 2) - slope * (float)(x - W / 2) + H / 2;
+            float light = 1.0f - 0.4f * (float)x / W;
+            unsigned char *p = rgb + 3 * (y * W + x);
+            if (u < 40 || u > 620 || v < 40 || v > 380) { p[0] = 110; p[1] = 70; p[2] = 30; continue; }
+            p[0] = p[1] = p[2] = (unsigned char)((sheetInk(u, v, ruled) ? 60 : 225) * light);
+        }
+    return (RawImage){ .width = W, .height = H, .channels = 3, .data = rgb };
+}
+
+int testPhotographedPage(void) {
+    suiteBegin("Photographed pages");
+    for (int turned = 0; turned < 2; turned++) {
+        RawImage img = photographSheet(turned ? 0.06f : 0.0f, 1);
+        Page page;
+        int ok = pageFromPhoto(&img, &page) == 0, count = 0;
+        EXPECT(ok, turned ? "a turned sheet is read" : "a sheet is read");
+        if (!ok) continue;
+        PageText *texts = pageFindText(&page, &count);
+        EXPECT(texts && count == 2, "two lines of text; table, border and rules are gone");
+        if (texts && count == 2) {
+            EXPECT(texts[0].row == 0 && texts[1].row == 1, "lines come in reading order");
+            EXPECT(texts[1].box.y1 - texts[1].box.y0 < 27, "the page was straightened");
+            int width = texts[0].box.x1 - texts[0].box.x0;
+            EXPECT(width > 290 && width < 330 && texts[0].box.y1 - texts[0].box.y0 >= 20, "letters standing on a rule stay whole");
+        }
+        pageTextFree(texts, count);
+        pageFree(&page);
+    }
+
+    // Nothing printed to go by: the letters themselves show the slope
+    RawImage img = photographSheet(0.06f, 0);
+    Page page;
+    int count = 0;
+    if (pageFromPhoto(&img, &page) == 0) {
+        PageText *texts = pageFindText(&page, &count);
+        EXPECT(texts && count == 2, "without rules: two lines of text");
+        if (texts && count == 2) {
+            int top = texts[0].height, bottom = -1;
+            for (int i = 0; i < texts[0].width * texts[0].height; i++)
+                if (texts[0].gray[i] < 128) { int y = i / texts[0].width; if (y < top) top = y; bottom = y; }
+            EXPECT(bottom - top < 27, "without rules: each line is levelled by its letters");
+        }
+        pageTextFree(texts, count);
+        pageFree(&page);
+    }
+
+    // A deep shadow over the left half is not table
+    img = photographSheet(0.0f, 0);
+    for (int y = 0; y < img.height; y++)
+        for (int x = 0; x < 300; x++)
+            for (int c = 0; c < 3; c++) img.data[3 * (y * img.width + x) + c] = img.data[3 * (y * img.width + x) + c] * 2 / 5;
+    if (pageFromPhoto(&img, &page) == 0) {
+        PageText *texts = pageFindText(&page, &count);
+        int left = page.width, right = 0;
+        for (int i = 0; i < count; i++) { if (texts[i].box.x0 < left) left = texts[i].box.x0; if (texts[i].box.x1 > right) right = texts[i].box.x1; }
+        EXPECT(count >= 2 && right - left > 290, "text in the shadow is kept");
+        pageTextFree(texts, count);
+        pageFree(&page);
+    }
+
+    unsigned char blank[3 * 20 * 20];
+    memset(blank, 240, sizeof(blank));
+    RawImage empty = { .width = 20, .height = 20, .channels = 3, .data = blank };
+    int ok = pageFromPhoto(&empty, &page) == 0;
+    PageText *none = ok ? pageFindText(&page, &count) : NULL;
+    EXPECT(ok && none && count == 0, "an empty sheet has no text");
+    pageTextFree(none, count);
+    if (ok) pageFree(&page);
+    return g_failed;
+}
+
+// ============================================================
 //  Entry point
 // ============================================================
 
@@ -1667,6 +1762,7 @@ int runAllTests(void) {
     testLookalikes();
     testLineImages();
     testScreenPieces();
+    testPhotographedPage();
 
     printf("\n========================================\n");
     printf("  Results: %d passed, %d failed\n", g_passed, g_failed);
