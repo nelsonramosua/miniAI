@@ -1579,6 +1579,32 @@ int testScreenPieces(void) {
     EXPECT(found && rule == 0, "rules are not text");
     free(found);
 
+    // A round photograph beside three words, none of which belongs to it
+    memset(page, 255, W * H);
+    for (int y = 0; y < 100; y++)
+        for (int x = 0; x < 100; x++) if ((x - 50) * (x - 50) + (y - 50) * (y - 50) < 2500) page[(y + 20) * W + x + 10] = 40;
+    for (int l = 0; l < 3; l++) drawWord(page, W, 130, 40 + l * 20, 1 + l, 0);
+    found = findTextPieces(page, W, H, &count);
+    int words = 0;
+    for (int i = 0; found && i < count; i++) words += found[i].box.x0 == 130 && found[i].box.y1 - found[i].box.y0 == 11;
+    EXPECT(words == 3, "a photograph does not collect the letters around it");
+    free(found);
+
+    // White letters on a picture that is dark to grey, and a bright sky
+    unsigned char *marks = malloc(W * H);
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) page[y * W + x] = (unsigned char)(y < 60 ? 235 : (x * 7 + y * 13) % 140);
+    drawWord(page, W, 100, 150, 8, 250);
+    EXPECT(marks && isolateMarks(page, W, H, 1, marks) == 0, "light marks are isolated");
+    found = marks ? findTextPieces(marks, W, H, &count) : NULL;
+    EXPECT(found && count == 1 && found[0].box.x0 == 100 && found[0].box.y0 == 150 && found[0].box.y1 == 161,
+           "light text on a picture is found, the sky is not");
+    free(found);
+    free(marks);
+
+    TextPiece shuffled[3] = { { { 60, 10, 90, 20 }, 0, 0 }, { { 10, 40, 90, 50 }, 1, 0 }, { { 10, 10, 40, 20 }, 2, 0 } };
+    EXPECT(orderPieces(shuffled, 3, W, H) == 0 && shuffled[0].id == 2 && shuffled[1].id == 0 && shuffled[2].id == 1 &&
+           shuffled[0].line == shuffled[1].line && shuffled[1].line != shuffled[2].line, "pieces are put in reading order");
+
     unsigned seed = 7;
     for (int i = 0; i < W * H; i++) { seed = seed * 1103515245u + 12345u; page[i] = (unsigned char)(seed >> 16); }
     EXPECT(flattenBackgrounds(page, W, H) == -1, "an image without plain backgrounds is left alone");
