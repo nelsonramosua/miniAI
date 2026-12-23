@@ -173,6 +173,7 @@ miniAI/
 │   ├── captureScreens.py      # Labelled lines from real web pages, listed in screenPages.tsv
 │   ├── generatePhrases.py     # Test phrases
 │   ├── generateChars.py       # PNG letters in one font
+│   ├── averageModels.py       # Average of two models
 │   └── drawDiagrams.py        # The diagrams below (make diagrams)
 │
 ├── .github/workflows/         # CI, releases, documentation (docs/) and website with the demo (website/)
@@ -534,20 +535,23 @@ make train-lines    # about two hours on 16 cores; saves IO/models/line_reader.b
 ./miniAI eval --model IO/models/line_reader.bin                               # phrases, validation fonts
 ```
 
-Character error rate after 6 passes (`--passes 6`, 110 minutes on 16 cores), in fonts and sites never used for training:
+The demo's model had 6 passes over an earlier set of lines, then 4 more over the present one, a third of which look
+photographed (`train --lines IO/lines --resume --passes 4`; three hours in all on 16 cores). Its weights are the average
+of the model before and after those last passes (`tools/averageModels.py`), which reads screens and photographs better
+than either. Character error rate with the list of known words, in fonts and sites never used for training:
 
 | | Validation | Test |
 |---|---|---|
 | Clean phrases | 0.4% | 0.0% |
-| Drawn web-style lines | 3.2% | 6.0% |
-| Lines cut out of real web pages, English | 0.6% | 1.3% |
-| Lines cut out of real web pages, Portuguese | 0.3% | 0.3% |
+| Drawn web-style lines | 2.9% | 4.9% |
+| Lines cut out of real web pages, English | 0.4% | 0.7% |
+| Lines cut out of real web pages, Portuguese | 0.2% | 0.3% |
 
 The validation sites guided the design, so the test column is the one to trust. Lines from real pages count
 punctuation and accents too.
 
 **Whole pages:** `recognize` also takes a full screenshot. It finds the text among panels, buttons and pictures, and
-reads column by column. On windows of 24 test sites it finds 94% of the words, and 87% of what it prints is right. The
+reads column by column. On windows of 24 test sites it finds 95% of the words, and 87% of what it prints is right. The
 rest is mostly small text in icons and bits of photographs. Text on photographs is read if it is light or dark
 throughout.
 
@@ -603,7 +607,7 @@ that is surer of more text. `--photo` skips the choice:
 
 It evens out the light, removes what surrounds the sheet, straightens it by its ruled lines, erases those lines and
 levels each line of text by its letters (`src/image/Page.c`). The sheet should be clearly brighter than the table. On 12
-photographed receipts (CORD) not used for tuning it finds 64% of the words, and 65% of what it prints is right. Small
+photographed receipts (CORD) not used for tuning it finds 75% of the words, and 80% of what it prints is right. Small
 letters out of focus are often misread, and it does not read handwriting.
 
 With `--json`, places are on the photograph as it came. As lines slope and bend there, each part also has `edges`: nine
@@ -613,7 +617,7 @@ points `[x, top, x, bottom]` from left to right.
 
 CTC works with any network that gives scores along the line. To see what the convolutions add, a feed-forward network
 was trained the same way: its fully connected layers look at a window of 31 columns that slides along the line. Both had
-the same 480,000 lines, one pass (the model above had six) and nearly as many weights. One run each, on the test sites:
+the same 480,000 lines, one pass (the model above had ten) and nearly as many weights. One run each, on the test sites:
 
 | | Feed-forward + CTC | CNN + CTC |
 |---|---|---|
@@ -798,7 +802,7 @@ miniAI includes a standalone unit test binary that verifies the correctness of a
 make unit-tests
 ```
 
-The suite has 357 checks:
+The suite has 359 checks:
 
 | Part | What is tested |
 |---|---|
