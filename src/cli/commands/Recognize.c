@@ -3,11 +3,28 @@
 #include "../../../headers/dataset/Metrics.h"
 #include "../../../headers/dataset/TestUtils.h"
 #include "../../../headers/core/ModelInterface.h"
+#include "../../../headers/core/models/LineReader.h"
+#include "../../../headers/image/ImageLoader.h"
 #include "../../../headers/image/Segmenter.h"
 #include "../../../AIHeader.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static int recognizeLines(const CommandArgs *args, BaseModel *model, Arena *scratch) {
+    RawImage *img = imageLoad(args->imageFile);
+    if (!img) { fprintf(stderr, "Error: Could not load %s\n", args->imageFile); return 1; }
+    float *confidences = NULL;
+    char *text = lineReaderReadImage(model, img, scratch, &confidences);
+    imageFree(img);
+    if (!text) { fprintf(stderr, "Error: Could not read the image\n"); return 1; }
+    printf("\n%s\n", text);
+    for (int i = 0; args->verbose && text[i]; i++)
+        if (text[i] != ' ' && text[i] != '\n') printf("%3d |  %c   |   %.2f%%\n", i, text[i], confidences[i] * 100);
+    free(text);
+    free(confidences);
+    return 0;
+}
 
 int cmdRecognize(const CommandArgs *args) {
     printf("=== PHRASE RECOGNITION MODE ===\n\n");
@@ -24,13 +41,26 @@ int cmdRecognize(const CommandArgs *args) {
     
     // Create arenas
     Arena *perm = arenaInit(MODEL_ARENA);
-    Arena *scratch = arenaInit(16 * MB);
+    Arena *scratch = arenaInit(READ_ARENA);
     
     if (!perm || !scratch) {
         fprintf(stderr, "Error: Could not allocate memory\n");
         return 1;
     }
     
+    BaseModel *model = openTrainedModel(args, perm);
+    if (!model) {
+        arenaFree(perm);
+        arenaFree(scratch);
+        return 1;
+    }
+    if (model->type == MODEL_LINE) {
+        int failed = recognizeLines(args, model, scratch);
+        arenaFree(perm);
+        arenaFree(scratch);
+        return failed;
+    }
+
     const char *charMap = charMapFor(args);
     int inputSize = args->gridSize * args->gridSize;
     
@@ -48,14 +78,6 @@ int cmdRecognize(const CommandArgs *args) {
     printf("Grid: %dx%d (%d inputs per character)\n", args->gridSize, args->gridSize, inputSize);
     printf("\n");
 
-    BaseModel *model = openTrainedModel(args, perm);
-    if (!model) {
-        datasetFree(ds);
-        arenaFree(perm);
-        arenaFree(scratch);
-        return 1;
-    }
-    
     // Recognize each character
     float *confidences = (float*)malloc(ds->phrase.sequence->count * sizeof(float));
     char *phrase = confidences ? recognizeSequence(model, ds->phrase.sequence, charMap, scratch, confidences) : NULL;

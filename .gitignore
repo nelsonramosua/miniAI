@@ -19,3 +19,4 @@ __pycache__/
 
 # Crops of web pages (tools/captureScreens.py)
 /IO/screens/
+/IO/lines/

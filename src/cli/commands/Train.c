@@ -3,11 +3,29 @@
 #include "../../../headers/dataset/TestUtils.h"
 #include "../../../headers/dataset/Metrics.h"
 #include "../../../headers/core/Optim.h"
+#include "../../../headers/dataset/LineDataset.h"
 #include "../../../AIHeader.h"
 #include <stdio.h>
 
+static int trainLines(const CommandArgs *args) {
+    Arena *perm = arenaInit(MODEL_ARENA);
+    if (!perm) return 1;
+    if (args->optimizer >= 0) g_trainConfig.optimizer = args->optimizer;
+    BaseModel *model = args->resumeModel ? openTrainedModel(args, perm) : createLineReader(perm);
+    float cer = -1.0f;
+    if (model && model->type != MODEL_LINE) fprintf(stderr, "Error: %s is not a line reader\n", args->modelFile);
+    else if (model) {
+        modelPrintSummary(model);
+        cer = trainLineReader(model, args->linesFolder, args->passes > 0 ? args->passes : LINE_PASSES, args->modelFile);
+    }
+    if (cer >= 0.0f) printf("\nBest validation CER: %.2f%%, saved to %s\n", cer, args->modelFile);
+    arenaFree(perm);
+    return cer < 0.0f;
+}
+
 int cmdTrain(const CommandArgs *args) {
     printf("=== TRAINING MODE ===\n\n");
+    if (args->linesFolder) return trainLines(args);
     Arena *perm = arenaInit(MODEL_ARENA);
     Arena *scratch = arenaInit(16 * MB);
     Dataset *ds = NULL, *train = NULL, *val = NULL;

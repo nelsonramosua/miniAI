@@ -30,6 +30,16 @@
 // Changes whenever glyphNormalize() output changes; models only fit the version they trained on
 #define PREPROCESS_VERSION 3
 
+// --- Line reader (train --lines) ---
+#define LINE_LR           0.001f
+#define LINE_PASSES       10
+#define LINE_BATCH        64
+#define LINE_WARMUP_STEPS 500
+#define LINE_CHECK_STEPS  1000   // steps between validation checks
+
+// Scratch memory for reading; the line reader needs most, up to about 80 KB per column of image
+#define READ_ARENA      ((size_t)384 * 1024 * 1024)
+
 // Memory for a model: weights, gradients and two optimizer averages
 #define MODEL_ARENA     ((size_t)64 * 1024 * 1024)
 

@@ -9,6 +9,9 @@ int conv2dInit(Layer *layer, Arena *arena);
 int maxPoolInit(Layer *layer, Arena *arena);
 int reluInit(Layer *layer, Arena *arena);
 int dropoutInit(Layer *layer, Arena *arena);
+int lineConvInit(Layer *layer, Arena *arena);
+int linePoolInit(Layer *layer, Arena *arena);
+int residualInit(Layer *layer, Arena *arena);
 
 // Adds a trainable tensor to the layer. Returns 0 on success.
 int layerAddParam(Layer *layer, Arena *arena, int rows, int cols, int decay);

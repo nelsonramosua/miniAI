@@ -1,5 +1,7 @@
 #include "../../headers/cli/Common.h"
 #include "../../headers/dataset/TestUtils.h"
+#include "../../headers/core/models/LineReader.h"
+#include "../../headers/image/LineImage.h"
 #include "../../AIHeader.h"
 #include "../../IO/MemoryDatasets.h"
 #include <stdio.h>
@@ -74,6 +76,16 @@ BaseModel* openTrainedModel(const CommandArgs *args, Arena *perm) {
     BaseModel *model = modelOpen(perm, args->modelFile);
     if (!model) return NULL;
 
+    if (model->type == MODEL_LINE) {
+        int reads = args->command == CMD_EVAL || args->command == CMD_RECOGNIZE || args->linesFolder;
+        if (!reads || model->preprocess != LINE_PREPROCESS_VERSION || strcmp(model->charMap, CHARMAP_LINES) != 0) {
+            fprintf(stderr, "Error: %s is a line reader %s\n", args->modelFile,
+                    reads ? "of another miniAI version; train it again" : "and works with eval, recognize and train --lines only");
+            return NULL;
+        }
+        printf("Loaded %s model from %s\n", modelTypeName(model->type), args->modelFile);
+        return model;
+    }
     if (model->inputSize != args->gridSize * args->gridSize || strcmp(model->charMap, charMapFor(args)) != 0) {
         fprintf(stderr, "Error: %s reads %d inputs and %d characters; this command needs %d inputs and %d characters. "
                 "Check --dataset, --grid and --static.\n", args->modelFile, model->inputSize, model->outputSize,

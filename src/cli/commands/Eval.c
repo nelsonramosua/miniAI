@@ -1,6 +1,7 @@
 #include "../../../headers/cli/Commands.h"
 #include "../../../headers/cli/Common.h"
 #include "../../../headers/dataset/Metrics.h"
+#include "../../../headers/core/models/LineReader.h"
 #include "../../../headers/image/ImageLoader.h"
 #include "../../../AIHeader.h"
 #include <ctype.h>
@@ -44,12 +45,16 @@ static int evalPhrases(const CommandArgs *args, BaseModel *model, Arena *scratch
         snprintf(path, sizeof(path), "%.*s/%s", dirLen, dir, image);
         RawImage *img = imageLoad(path);
         if (!img) { fprintf(stderr, "Error: Could not load %s\n", path); failed = 1; continue; }
-        CharSequence *seq = segmentPhrase(img, defaultSegmenterConfig(args->gridSize));
+        char *read;
+        if (model->type == MODEL_LINE) {
+            read = lineReaderReadImage(model, img, scratch, NULL);
+        } else {
+            // A phrase that cannot be segmented counts as fully wrong, not as skipped
+            CharSequence *seq = segmentPhrase(img, defaultSegmenterConfig(args->gridSize));
+            read = seq ? recognizeSequence(model, seq, charMapFor(args), scratch, NULL) : calloc(1, 1);
+            if (seq) freeCharSequence(seq);
+        }
         imageFree(img);
-
-        // A phrase that cannot be segmented counts as fully wrong, not as skipped
-        char *read = seq ? recognizeSequence(model, seq, charMapFor(args), scratch, NULL) : calloc(1, 1);
-        if (seq) freeCharSequence(seq);
         if (!read) { failed = 1; continue; }
 
         edits[g] += editDistance(text, read, 0);
@@ -71,21 +76,25 @@ static int evalPhrases(const CommandArgs *args, BaseModel *model, Arena *scratch
 int cmdEval(const CommandArgs *args) {
     printf("=== EVALUATION MODE ===\n\n");
     Arena *perm = arenaInit(MODEL_ARENA);
-    Arena *scratch = arenaInit(16 * MB);
+    Arena *scratch = arenaInit(READ_ARENA);
     Dataset *ds = NULL, *view = NULL;
     int result = 1;
     if (!perm || !scratch) { fprintf(stderr, "Error: Could not allocate memory\n"); goto cleanup; }
 
+    BaseModel *model = openTrainedModel(args, perm);
+    if (!model) goto cleanup;
     if (args->phrasesFile) {   // only the lines: no dataset needed
-        BaseModel *reader = openTrainedModel(args, perm);
-        if (reader) result = evalPhrases(args, reader, scratch, args->phrasesFile, args->phrasesFile);
+        result = evalPhrases(args, model, scratch, args->phrasesFile, args->phrasesFile);
+        goto cleanup;
+    }
+    if (model->type == MODEL_LINE) {   // it does not read single characters
+        result = evalPhrases(args, model, scratch, PHRASE_LABELS, "PHRASES");
+        result |= evalPhrases(args, model, scratch, SCREEN_LABELS, "WEB-STYLE LINES");
         goto cleanup;
     }
 
     ds = openDataset(args);
     if (!ds) goto cleanup;
-    BaseModel *model = openTrainedModel(args, perm);
-    if (!model) goto cleanup;
 
     const char *splitName;
     view = openEvalSplit(args, ds, &splitName);

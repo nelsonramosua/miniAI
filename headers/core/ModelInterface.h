@@ -11,7 +11,7 @@
 typedef enum {
     MODEL_FEEDFORWARD = 0,  // Classic MLP (fully-connected)
     MODEL_CNN = 1,          // Convolutional Neural Network
-    // Future: MODEL_RNN, MODEL_TRANSFORMER, etc.
+    MODEL_LINE = 2          // Reads whole lines of text (LineReader.h)
 } ModelType;
 
 #define MODEL_MAGIC 0x4D494E49      // "MINI" in ASCII
