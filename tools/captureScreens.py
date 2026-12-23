@@ -6,7 +6,7 @@ anything. The page itself says which text is where, so the labels are exact. Eac
 few lines in as many styles as it has. Only words made of unaccented letters and digits are kept,
 from English pages; with --marks, punctuation and accents too, and Portuguese pages.
 
-The crops go to IO/screens, or IO/screens-marks (not in git: the content belongs to the sites, and pages change).
+The crops go to IO/screens, IO/screens-marks or IO/screens-pages (not in git: the content belongs to the sites, and pages change).
 
     pip install playwright pillow && playwright install chromium
     python3 tools/captureScreens.py
@@ -74,7 +74,7 @@ allowed => {
     }
     flush();
   }
-  return found.filter(f => f.text.length >= 4 && f.x >= 3 && f.y >= 3 && f.right < innerWidth - 3 && f.bottom < innerHeight - 3);
+  return found.filter(f => f.x >= 3 && f.y >= 3 && f.right < innerWidth - 3 && f.bottom < innerHeight - 3);
 }
 """
 
@@ -152,8 +152,16 @@ async def capture(browser, limit, args, number, split, theme, scale, url, wanted
             shown = Image.open(io.BytesIO(await page.screenshot())).convert("RGB")
             await page.evaluate(ADD_STYLE, NO_TEXT)
             hidden = Image.open(io.BytesIO(await page.screenshot())).convert("RGB")
+            if args.pages:   # the whole window, and the words in it
+                shown.save(os.path.join(args.output, f"{name}.png"))
+                with open(os.path.join(args.output, f"{name}.txt"), "w", encoding="utf-8") as f:
+                    f.writelines(line["text"] + "\n" for line in found)
+                print(f"  {name}: {sum(line['text'].count(' ') + 1 for line in found)} words", flush=True)
+                return [split]
             visible = []
             for line in found:
+                if len(line["text"]) < 4:
+                    continue
                 line["crop"] = cut_line(shown, hidden, line, float(scale))
                 if line["crop"]:
                     visible.append(line)
@@ -175,8 +183,9 @@ async def run(args):
     from playwright.async_api import async_playwright
     with open(PAGES) as f:
         pages = [line.rstrip("\n").split("\t") for line in f if line.strip() and not line.startswith("#")]
-    numbered = [(n, page) for n, page in enumerate(pages, 1) if args.marks or page[4:] in ([], ["en"])]
-    args.output = args.output or OUTPUT + ("-marks" if args.marks else "")
+    numbered = [(n, page) for n, page in enumerate(pages, 1) if args.marks or args.pages or page[4:] in ([], ["en"])]
+    args.output = args.output or OUTPUT + ("-pages" if args.pages else "-marks" if args.marks else "")
+    args.marks |= args.pages
     os.makedirs(args.output, exist_ok=True)
     for old in glob.glob(os.path.join(args.output, "[0-9][0-9]-*.png")):
         os.remove(old)
@@ -185,6 +194,8 @@ async def run(args):
         limit = asyncio.Semaphore(args.jobs)
         results = await asyncio.gather(*(capture(browser, limit, args, n, *page) for n, page in numbered))
         await browser.close()
+    if args.pages:
+        return 0 if any(results) else 1
     rows = [row for result in results for row in result]
     with open(os.path.join(args.output, "labels.tsv"), "w") as f:
         f.write("# image\tdataset\tfonts\ttext (written by tools/captureScreens.py)\n")
@@ -200,6 +211,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Cut labelled text lines out of real web pages")
     parser.add_argument("--output", "-o", help="folder for the crops")
     parser.add_argument("--marks", action="store_true", help="keep punctuation and accents, and open the Portuguese pages too")
+    parser.add_argument("--pages", action="store_true", help="save whole windows and their words instead of lines")
     parser.add_argument("--lines", type=int, default=8, help="most lines per page")
     parser.add_argument("--jobs", "-j", type=int, default=6, help="pages open at the same time")
     parser.add_argument("--seed", type=int, default=1)
