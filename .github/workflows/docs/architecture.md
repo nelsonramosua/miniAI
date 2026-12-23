@@ -40,7 +40,7 @@ miniAI/
 │   │   ├── Optim.c            # AdamW, SGD with momentum, gradient clipping
 │   │   ├── ModelInterface.c   # Makes a model by type
 │   │   ├── Ctc.c              # Loss and reading for lines without letter positions
-│   │   ├── Words.c            # Settles doubtful words with a list of known ones
+│   │   ├── Words.c            # Settles words with a list of known ones
 │   │   ├── layers/            # Dense.c, Conv2D.c, MaxPool.c, Activations.c, LineLayers.c; Layer.c
 │   │   └── models/
 │   │       ├── Sequential.c   # Training, prediction and model files for any list of layers

@@ -14,7 +14,7 @@ void wordsFree(void);
 // Whether a word of `length` characters, one byte each, is on the list; upper and lower case are the same.
 int wordsKnow(const char *word, int length);
 
-// Replaces doubtful words that are not on the list by ones that are, if they are at most two letters
+// Replaces words that are not on the list by ones that are, if they are at most two letters
 // away and fit the scores (classes x columns) nearly as well. text and sure (one confidence per
 // character) are malloc'd and may be replaced. Returns 0 on success; on failure they are unchanged.
 int wordsRepair(const float *scores, const BaseModel *model, int columns, char **text, float **sure);

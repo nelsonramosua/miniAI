@@ -130,7 +130,7 @@ miniAI/
 │   │   ├── Optim.c            # AdamW, SGD with momentum, gradient clipping
 │   │   ├── ModelInterface.c   # Makes a model by type
 │   │   ├── Ctc.c              # Loss and reading for lines without letter positions
-│   │   ├── Words.c            # Settles doubtful words with a list of known ones
+│   │   ├── Words.c            # Settles words with a list of known ones
 │   │   ├── layers/            # Dense.c, Conv2D.c, MaxPool.c, Activations.c, LineLayers.c; Layer.c
 │   │   └── models/
 │   │       ├── Sequential.c   # Training, prediction and model files for any list of layers
@@ -557,10 +557,10 @@ name a letter you draw. `make web` compiles miniAI to WebAssembly (needs Emscrip
 `.github/workflows/website/demo` with any web server.
 
 **Known words (optional):** `make words` makes a list of English and Portuguese words, `IO/models/words.txt`. If it is
-beside the line reader, a doubtful word that is not on it becomes a listed one at most two letters away, provided it fits
-the image nearly as well: `condicaonadas` is read as `condicionadas`. Clear words stay as they are, listed or not,
-except that a 0, 1 or 5 inside a word becomes the letter it looks like if that spells a listed word: `1dentificação`. For
-another language, add its words to that file, one per line; the network itself knows only the letters of English and
+beside the line reader, a word that is not on it becomes a listed one at most two letters away, provided that fits the
+image nearly as well: `condicaonadas` is read as `condicionadas`. Other words, such as names, stay as they are. A 0, 1
+or 5 inside a word becomes the letter it looks like if that spells a listed word: `1dentificação`. For another
+language, add its words to that file, one per line; the network itself knows only the letters of English and
 Portuguese. The Portuguese words come from a dictionary with its own licence, which also covers the copy in the demo:
 see `.github/workflows/website/demo/words/LICENSES.txt`.
 
