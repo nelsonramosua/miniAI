@@ -7,10 +7,11 @@
 typedef struct {
     int targetSize;      // Target size (pex, 8 for 8x8, 5 for 5x5)
     float threshold;     // UNUSED: Otsu is computed internally. Kept for ABI compatibility.
-    int invertColors;    // 1 = invert (white->black), 0 = keep
+    int invertColors;    // -1 = auto-detect, 1 = source is dark-on-light, 0 = source is light-on-dark
 } PreprocessConfig;
 
-// Converts RawImage to array of floats normalized
+// Converts RawImage to array of floats normalized to ink = 1, background = 0,
+// the same convention segmentPhrase() produces
 float* imagePreprocess(RawImage *img, PreprocessConfig cfg);
 
 // Convert RGB pixel to grayscale using luminance formula

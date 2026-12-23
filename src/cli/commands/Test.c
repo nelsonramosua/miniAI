@@ -113,7 +113,7 @@ static int testSingleImage(const CommandArgs *args) {
     PreprocessConfig cfg = {
         .targetSize = args->gridSize,
         .threshold = 0.5f,
-        .invertColors = 0
+        .invertColors = -1  // auto-detect; output is always ink = 1
     };
     
     float *processed = imagePreprocess(img, cfg);

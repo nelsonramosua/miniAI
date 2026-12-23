@@ -841,7 +841,14 @@ CharSequence* segmentPhrase(RawImage *img, SegmenterConfig cfg) {
     uint8_t *gray = convertToGrayscale(img);
     if (!gray) return NULL;
 
+    // Bring light-on-dark images to dark-on-light: extractFromComponent pads
+    // with white, and its output must be ink = 1 like imagePreprocess().
     int darkForeground = shouldUseDarkForeground(gray, img->width, img->height);
+    if (!darkForeground) {
+        int totalPixels = img->width * img->height;
+        for (int i = 0; i < totalPixels; i++) gray[i] = 255 - gray[i];
+        darkForeground = 1;
+    }
     uint8_t threshold = calculateOtsuThreshold(gray, img->width * img->height);
     uint8_t *bin = buildBinaryMask(gray, img->width, img->height, threshold, darkForeground);
     if (!bin) {

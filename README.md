@@ -939,13 +939,13 @@ modelLoadBase(model, "IO/models/digit_brain.bin");
 typedef struct {
     int targetSize;      // Grid size (8 for 8x8).
     float threshold;     // Binarization threshold.
-    int invertColors;    // 1 = invert colors.
+    int invertColors;    // -1 = auto-detect, 1 = dark-on-light source, 0 = light-on-dark.
 } PreprocessConfig;
 
 PreprocessConfig cfg = {
     .targetSize = 8,
     .threshold = 0.5f,
-    .invertColors = 0
+    .invertColors = -1
 };
 
 float *processed = imagePreprocess(rawImage, cfg);

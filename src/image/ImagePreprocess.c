@@ -262,6 +262,13 @@ float* imagePreprocess(RawImage *img, PreprocessConfig cfg) {
     int invertColors = shouldInvertColors(gray, img->width, img->height);
     if (cfg.invertColors >= 0) invertColors = cfg.invertColors;
 
+    // Work on dark ink over a light background from here on: bounding box,
+    // centering and the white padding all assume it.
+    if (!invertColors) {
+        int totalPixels = img->width * img->height;
+        for (int i = 0; i < totalPixels; i++) gray[i] = 255 - gray[i];
+    }
+
     // compute threshold for bounding box
     uint8_t threshold = calculateOtsuThreshold(gray, img->width * img->height);
 
@@ -276,8 +283,8 @@ float* imagePreprocess(RawImage *img, PreprocessConfig cfg) {
     free(centered);
     if (!resized) return NULL;
 
-    // normalize while preserving antialiasing
-    float *normalized = normalizeAndEnhance(resized, cfg.targetSize, invertColors);
+    // normalize while preserving antialiasing; output is always ink = 1, background = 0
+    float *normalized = normalizeAndEnhance(resized, cfg.targetSize, 1);
     free(resized);
 
     return normalized;

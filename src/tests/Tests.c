@@ -4,6 +4,7 @@
 #include "../../headers/core/Grad.h"
 #include "../../headers/core/ModelInterface.h"
 #include "../../headers/image/ImagePreprocess.h"
+#include "../../headers/image/Segmenter.h"
 #include "../../headers/utils/Utils.h"
 #include "../../AIHeader.h"
 #include <stdio.h>
@@ -777,6 +778,30 @@ int testImagePreprocess(void) {
     EXPECT(t4 > 0,                                  "Otsu: binary image threshold corrected above 0");
     EXPECT((int)t4 < 255,                           "Otsu: binary image threshold below max value");
     free(binary);
+
+    // --- Polarity: training (imagePreprocess) and recognition (segmentPhrase)
+    // must both output ink = 1, for dark-on-light and light-on-dark sources ---
+    for (int lightText = 0; lightText <= 1; lightText++) {
+        uint8_t pixels[40 * 40];
+        for (int y = 0; y < 40; y++)
+            for (int x = 0; x < 40; x++) {
+                int ink = x >= 14 && x < 26 && y >= 8 && y < 32;
+                pixels[y * 40 + x] = (ink != lightText) ? 0 : 255;
+            }
+        RawImage img = { .width = 40, .height = 40, .channels = 1, .data = pixels };
+
+        PreprocessConfig cfg = { .targetSize = 16, .threshold = 0.5f, .invertColors = -1 };
+        float *trained = imagePreprocess(&img, cfg);
+        EXPECT(trained && trained[0] < 0.1f && trained[8 * 16 + 8] > 0.9f,
+               lightText ? "imagePreprocess: light-on-dark -> ink = 1" : "imagePreprocess: dark-on-light -> ink = 1");
+
+        CharSequence *seq = segmentPhrase(&img, defaultSegmenterConfig(16));
+        EXPECT(seq && seq->count == 1 && seq->chars[0][0] < 0.1f && seq->chars[0][8 * 16 + 8] > 0.9f,
+               lightText ? "segmentPhrase: light-on-dark -> ink = 1" : "segmentPhrase: dark-on-light -> ink = 1");
+
+        free(trained);
+        if (seq) freeCharSequence(seq);
+    }
 
     return g_failed;
 }

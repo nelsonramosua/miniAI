@@ -78,7 +78,7 @@ Dataset* datasetCreatePNG(const char *dir, int gridSize,
     PreprocessConfig cfg = {
         .targetSize = gridSize,
         .threshold = 0.5f,
-        .invertColors = 0
+        .invertColors = -1  // auto-detect; output is always ink = 1
     };
     
     int classesLoaded = 0;
