@@ -91,18 +91,27 @@ static int testSingleImage(const CommandArgs *args) {
     // Run prediction
     arenaReset(scratch);
     Tensor *input = tensorAlloc(scratch, inputSize, 1);
-    memcpy(input->data, processed, inputSize * sizeof(float));
-    
-    float confidence;
-    int prediction = modelPredict(model, input, scratch, &confidence);
+    float confidence = 0.0f;
+    int prediction = -1;
+    if (input) {
+        memcpy(input->data, processed, (size_t)inputSize * sizeof(float));
+        prediction = modelPredict(model, input, scratch, &confidence);
+    }
+    Tensor *output = prediction >= 0 ? modelForward(model, input, scratch) : NULL;
+    Tensor *probs = tensorAlloc(scratch, outputSize, 1);
+    if (!output || !probs) {
+        fprintf(stderr, "Error: Prediction failed\n");
+        free(processed);
+        arenaFree(perm);
+        arenaFree(scratch);
+        return 1;
+    }
     
     printf("=== PREDICTION ===\n");
     printf("Character: '%c'\n", charMap[prediction]);
     printf("Confidence: %.2f%%\n", confidence * 100);
     
     // Show alternative predictions
-    Tensor *output = modelForward(model, input, scratch);
-    Tensor *probs = tensorAlloc(scratch, outputSize, 1);
     tensorSoftmax(probs, output);
     
     // Find top 5 predictions

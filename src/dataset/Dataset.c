@@ -368,9 +368,7 @@ void datasetFree(Dataset *ds) {
             if (ds->phrase.sequence) {
                 freeCharSequence(ds->phrase.sequence);
             }
-            if (ds->phrase.imagePath) {
-                free(ds->phrase.imagePath);
-            }
+            free(ds->phrase.imagePath);
             break;
     }
     

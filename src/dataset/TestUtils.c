@@ -161,6 +161,7 @@ static float robustnessScore(BaseModel *model, Dataset *ds, Arena *scratch) {
 
         arenaReset(scratch);
         Tensor *input = tensorAlloc(scratch, ds->inputSize, 1);
+        if (!input) break;
         memcpy(input->data, sample, (size_t)ds->inputSize * sizeof(float));
         for (int n = 0; n < STRESS_NOISE; n++) {
             int pixel = rand() % ds->inputSize;
@@ -189,6 +190,7 @@ void visualDemo(BaseModel *model, Dataset *ds, Arena *scratch) {
     
     arenaReset(scratch);
     Tensor *input = tensorAlloc(scratch, ds->inputSize, 1);
+    if (!input) return;
     memcpy(input->data, sample, ds->inputSize * sizeof(float));
     
     for (int i = 0; i < 3; i++) {
@@ -201,6 +203,7 @@ void visualDemo(BaseModel *model, Dataset *ds, Arena *scratch) {
     
     float conf;
     int guess = modelPredict(model, input, scratch, &conf);
+    if (guess < 0) return;
     printf("AI Prediction: '%c' (Confidence: %.2f%%)\n", 
            ds->charMap[guess], conf * 100);
 }
