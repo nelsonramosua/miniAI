@@ -2,9 +2,12 @@
 #include "../../../headers/core/Ctc.h"
 #include "../../../headers/image/ImagePreprocess.h"
 #include "../../../headers/image/LineImage.h"
+#include "../../../headers/image/ScreenText.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#define PIECE_MIN_CONFIDENCE 0.8f   // on average, for a piece of a page to be text
 
 // Two columns of the image become one column of scores. The three residual blocks see
 // about 60 columns, some five letters, on either side.
@@ -60,48 +63,82 @@ char* lineReaderRead(BaseModel *model, const uint8_t *line, int width, Arena *sc
     return text;
 }
 
-char* lineReaderReadImage(BaseModel *model, RawImage *img, Arena *scratch, float **confidences) {
-    int count = 0, length = 0, failed = 0;
-    uint8_t *gray = convertToGrayscale(img);
-    GlyphBox *lines = gray ? findTextLines(gray, img->width, img->height, &count) : NULL;
-    char *all = calloc(1, 1);
-    if (confidences) *confidences = NULL;
+// Text being put together, with the confidence of each character if wanted
+typedef struct {
+    char *text;
+    float *sure;
+    int length, wantSure;
+} Reading;
 
-    for (int i = 0; lines && all && i < count; i++) {
-        int rows = lines[i].y1 - lines[i].y0 + 1, cols = lines[i].x1 - lines[i].x0 + 1, width = 0;
+static int append(Reading *r, char separator, const char *text, const float *sure) {
+    int added = (int)strlen(text), gap = r->length > 0;
+    if (added == 0) return 0;
+    char *grown = realloc(r->text, (size_t)(r->length + gap + added) + 1);
+    if (!grown) return -1;
+    r->text = grown;
+    if (r->wantSure) {
+        float *more = realloc(r->sure, (size_t)(r->length + gap + added) * sizeof(float));
+        if (!more) return -1;
+        r->sure = more;
+        if (gap) more[r->length] = 0.0f;
+        memcpy(more + r->length + gap, sure, (size_t)added * sizeof(float));
+    }
+    if (gap) grown[r->length] = separator;
+    memcpy(grown + r->length + gap, text, (size_t)added + 1);
+    r->length += gap + added;
+    return 0;
+}
+
+// Pieces of a screenshot in reading order, or whole lines of an image without plain backgrounds
+static TextPiece* findPieces(uint8_t *gray, int width, int height, int *count) {
+    if (flattenBackgrounds(gray, width, height) == 0) return findTextPieces(gray, width, height, count);
+    GlyphBox *lines = findTextLines(gray, width, height, count);
+    TextPiece *pieces = lines ? malloc(((size_t)*count + 1) * sizeof(TextPiece)) : NULL;
+    for (int i = 0; pieces && i < *count; i++) pieces[i] = (TextPiece){ lines[i], i };
+    free(lines);
+    return pieces;
+}
+
+char* lineReaderReadImage(BaseModel *model, RawImage *img, Arena *scratch, float **confidences) {
+    int count = 0, last = -1, failed = 0;
+    uint8_t *gray = convertToGrayscale(img);
+    TextPiece *pieces = gray ? findPieces(gray, img->width, img->height, &count) : NULL;
+    Reading all = { .text = calloc(1, 1), .wantSure = confidences != NULL };
+    if (!pieces || !all.text) failed = 1;
+
+    for (int i = 0; !failed && i < count; i++) {
+        // Some paper around the letters
+        GlyphBox b = pieces[i].box;
+        b.x0 = b.x0 > 2 ? b.x0 - 2 : 0;
+        b.y0 = b.y0 > 1 ? b.y0 - 1 : 0;
+        b.x1 = b.x1 + 2 < img->width ? b.x1 + 2 : img->width - 1;
+        b.y1 = b.y1 + 1 < img->height ? b.y1 + 1 : img->height - 1;
+        int rows = b.y1 - b.y0 + 1, cols = b.x1 - b.x0 + 1, width = 0;
         uint8_t *part = malloc((size_t)rows * (size_t)cols);
         if (!part) { failed = 1; break; }
         for (int y = 0; y < rows; y++)
-            memcpy(part + (size_t)y * cols, gray + (size_t)(lines[i].y0 + y) * img->width + lines[i].x0, (size_t)cols);
+            memcpy(part + (size_t)y * cols, gray + (size_t)(b.y0 + y) * img->width + b.x0, (size_t)cols);
         uint8_t *line = lineNormalize(part, cols, rows, &width);
         free(part);
         if (!line) continue;   // nothing but paper
 
-        float *sure = NULL;
-        char *text = lineReaderRead(model, line, width, scratch, confidences ? &sure : NULL);
+        float *sure = NULL, mean = 0.0f;
+        char *text = lineReaderRead(model, line, width, scratch, &sure);
         free(line);
         if (!text) { failed = 1; break; }
-        int added = (int)strlen(text), gap = length > 0;
-        char *grown = added ? realloc(all, (size_t)(length + gap + added) + 1) : NULL;
-        float *sureAll = added && confidences ? realloc(*confidences, (size_t)(length + gap + added) * sizeof(float)) : NULL;
-        if (grown) all = grown;
-        if (sureAll) *confidences = sureAll;
-        if (added && (!grown || (confidences && !sureAll))) failed = 1;
-        else if (added) {
-            if (gap) all[length] = '\n';
-            memcpy(all + length + gap, text, (size_t)added + 1);
-            if (confidences) {
-                if (gap) (*confidences)[length] = 0.0f;
-                memcpy(*confidences + length + gap, sure, (size_t)added * sizeof(float));
-            }
-            length += gap + added;
+        int length = (int)strlen(text);
+        for (int k = 0; k < length; k++) mean += sure[k] / (float)length;
+        // Bits of pictures look like no letter in particular
+        if (count == 1 || mean >= PIECE_MIN_CONFIDENCE) {
+            failed = append(&all, pieces[i].line == last ? ' ' : '\n', text, sure) != 0;
+            last = pieces[i].line;
         }
         free(text);
         free(sure);
-        if (failed) break;
     }
-    if (!gray || !lines || failed) { free(all); all = NULL; }
     free(gray);
-    free(lines);
-    return all;
+    free(pieces);
+    if (failed) { free(all.text); free(all.sure); all.text = NULL; all.sure = NULL; }
+    if (confidences) *confidences = all.sure;
+    return all.text;
 }

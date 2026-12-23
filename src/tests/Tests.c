@@ -7,6 +7,7 @@
 #include "../../headers/image/LineLayout.h"
 #include "../../headers/image/WordContext.h"
 #include "../../headers/image/LineImage.h"
+#include "../../headers/image/ScreenText.h"
 #include "../../headers/core/Ctc.h"
 #include "../../headers/core/models/LineReader.h"
 #include "../../headers/utils/TextEncoding.h"
@@ -1538,6 +1539,58 @@ int testLineImages(void) {
     return g_failed;
 }
 
+// A row of letter-like shapes: a bar with a foot, every 10 pixels
+static void drawWord(unsigned char *page, int width, int x0, int y0, int letters, int level) {
+    for (int l = 0; l < letters; l++)
+        for (int y = 0; y < 12; y++)
+            for (int x = 0; x < 7; x++)
+                if (x < 2 || y >= 10) page[(y0 + y) * width + x0 + l * 10 + x] = (unsigned char)level;
+}
+
+int testScreenPieces(void) {
+    suiteBegin("Text on screens");
+    enum { W = 400, H = 300 };
+    unsigned char *page = malloc(W * H);
+    if (!page) return g_failed;
+    memset(page, 250, W * H);
+    drawWord(page, W, 20, 20, 8, 30);                      // dark text on the page
+    for (int y = 60; y < 90; y++) memset(page + y * W + 20, 40, 120);
+    drawWord(page, W, 35, 69, 6, 240);                     // light text on a dark button
+    for (int y = 180; y < 184; y++) memset(page + y * W + 20, 90, 300);   // a rule
+    drawWord(page, W, 200, 20, 5, 30);                     // two lines beside a tall icon
+    drawWord(page, W, 200, 38, 5, 30);
+    for (int y = 18; y < 52; y++)
+        for (int x = 170; x < 192; x++) if ((x + y) % 5) page[y * W + x] = 60;
+
+    int count = 0;
+    EXPECT(flattenBackgrounds(page, W, H) == 0, "a page with plain backgrounds is flattened");
+    EXPECT(page[62 * W + 22] == 255 && page[72 * W + 35] < 100, "light text on a dark button becomes dark on white");
+    TextPiece *found = findTextPieces(page, W, H, &count);
+    int button = 0, upper = 0, lower = 0, rule = 0;
+    for (int i = 0; found && i < count; i++) {
+        GlyphBox b = found[i].box;
+        button += b.x0 == 35 && b.y0 == 69 && b.x1 == 91 && b.y1 == 80;
+        upper += b.x0 == 200 && b.y0 == 20 && b.y1 == 31;
+        lower += b.x0 == 200 && b.y0 == 38 && b.y1 == 49;
+        rule += b.y0 >= 170;
+    }
+    EXPECT(button == 1, "the text of a button is one piece");
+    EXPECT(upper == 1 && lower == 1, "an icon does not tie two lines together");
+    EXPECT(found && rule == 0, "rules are not text");
+    free(found);
+
+    unsigned seed = 7;
+    for (int i = 0; i < W * H; i++) { seed = seed * 1103515245u + 12345u; page[i] = (unsigned char)(seed >> 16); }
+    EXPECT(flattenBackgrounds(page, W, H) == -1, "an image without plain backgrounds is left alone");
+    memset(page, 200, W * H);
+    EXPECT(flattenBackgrounds(page, W, H) == 0, "an empty page is flattened");
+    found = findTextPieces(page, W, H, &count);
+    EXPECT(found && count == 0, "an empty page has no text");
+    free(found);
+    free(page);
+    return g_failed;
+}
+
 // ============================================================
 //  Entry point
 // ============================================================
@@ -1569,6 +1622,7 @@ int runAllTests(void) {
     testLineLayers();
     testTextEncoding();
     testLineImages();
+    testScreenPieces();
 
     printf("\n========================================\n");
     printf("  Results: %d passed, %d failed\n", g_passed, g_failed);

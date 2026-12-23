@@ -17,4 +17,7 @@ uint8_t* lineNormalize(uint8_t *gray, int imageWidth, int imageHeight, int *widt
 // read across. Returns a malloc'd array of boxes. Dots, accents and underlines stay with their line.
 GlyphBox* findTextLines(const uint8_t *gray, int width, int height, int *count);
 
+// The same for a page that is already black (0) on white (255).
+GlyphBox* layOutInk(const uint8_t *page, int width, int height, int *count);
+
 #endif // LINEIMAGE_H
