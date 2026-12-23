@@ -9,6 +9,9 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- Layer engine: Dense, Conv2D, MaxPool, ReLU and Dropout behind one `Layer` interface, and `Sequential`, which turns a list of layers into a model.
+- AdamW and SGD with momentum (`--optimizer adamw|sgd`).
+- `modelOpen()`: model files store their architecture, character map and preprocessing version.
 - `eval` command: accuracy on held-out fonts and character error rate on labelled phrases. `--split train|val|test|all` applies to `eval` and `test`.
 - PNG datasets are split by font into training, validation and test. Training keeps the best validation checkpoint and stops early.
 - `make dataset`, `make dataset-download`, `make eval`; seeded dataset generation with a manifest of fonts.
@@ -22,21 +25,28 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `--verbose` flag prints loss every 100 passes during training.
 - `version` command and `--version` / `-V` flag.
 - `MINIAI_VERSION` constant in `AIHeader.h`.
-- Unit test suite with 12 suites and 190+ assertions covering Arena, Tensor, Grad, Shuffle, FeedForward Model, FeedForward Interface, CNN Model, CNN Interface, ImagePreprocess, font splits and metrics, training checkpoints, and backprop against finite differences. Run with `make unit-tests`.
+- Unit test suite with 230+ assertions covering Arena, Tensor, Grad, Shuffle, FeedForward Model, FeedForward Interface, CNN Model, CNN Interface, ImagePreprocess, font splits and metrics, training checkpoints, layers, optimizers, model files, and backprop against finite differences. Run with `make unit-tests`.
 
 ### Removed
 - PNG training images and the built binary are no longer tracked in git (see `make dataset`).
 - `testPerfect` and the random confusion matrix, which checked one training image per class. Replaced by metrics over every sample.
 - **Legacy Model/Glue code**: Deleted `Model.h`, `Model.c`, `Glue.h`, `Glue.c`. All functionality now provided by the polymorphic model interface.
-- Model versioning in file format (backwards compatibility not needed).
+- Marks the dataset generator drew over `0`, `1`, `I`, `i` and `l`. Real text does not have them.
 
 ### Changed
+- **Model files have a new format; train models again.** Older files are rejected with a message.
+- Models train on whole batches. The CNN step measured 7 times faster on one thread and 3 times faster on four.
+- Training images and segmented characters go through the same glyph normalization (`glyphNormalize`).
+- `make dataset` renders at 48x48 instead of the network's grid size. PNG training no longer flips pixels; static training still does.
+- Config files have a third line with the optimizer. Files without it are ignored with a warning.
+- Weight decay is separate from the gradient, and clipping limits the norm of the whole gradient.
 - `benchmark` picks the best validation accuracy for PNG datasets instead of noise robustness on training images, skips the hidden-size sweep for CNN, and stores CNN results in a separate `_cnn` config file.
 - Renamed `*New()` functions in TestUtils to remove redundant suffix (`trainModel`, `testPerfect`, `testRobustness`, etc.).
 - Updated all command implementations (Train, Test, Benchmark, Recognize) to use the new BaseModel interface.
 - `trainModel` progress output now includes total passes (`Pass 500/3000`).
 
 ### Fixed
+- `--seed` gives the same model on any number of threads.
 - **Critical:** Training used ink = 0 while phrase segmentation produced ink = 1, so `recognize` read negatives of what the model had learned. **PNG models must be retrained.**
 - `--static` with a `--grid` other than the built-in size read past the end of the data; it is now rejected.
 - Training creates `IO/models` if missing and fails if the model cannot be saved.

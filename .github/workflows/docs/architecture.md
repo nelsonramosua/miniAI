@@ -26,17 +26,19 @@ Image Layer        -> PNG loading, preprocessing, segmentation.
 ```
 miniAI/
 ├── headers/               # Public headers, mirroring src/
-│   ├── core/              # Arena, Tensor, ModelInterface, Grad
-│   │   └── models/        # FeedForward.h, CNN.h
+│   ├── core/              # Arena, Tensor, Layer, Optim, ModelInterface, Grad
+│   │   ├── layers/        # Layers.h
+│   │   └── models/        # Sequential.h
 │   ├── cli/               # ArgParse, Commands
-│   ├── dataset/           # Dataset, TestUtils
-│   ├── image/             # ImageLoader, ImagePreprocess, Segmenter
+│   ├── dataset/           # Dataset, Metrics, TestUtils
+│   ├── image/             # ImageLoader, ImagePreprocess, Glyph, Segmenter
 │   └── utils/
 ├── src/                   # Implementations
 │   ├── core/
-│   │   └── models/        # FeedForward.c, CNN.c
+│   │   ├── layers/        # Dense.c, Conv2D.c, MaxPool.c, Activations.c
+│   │   └── models/        # Sequential.c, FeedForward.c, CNN.c
 │   ├── cli/
-│   │   └── commands/      # Train.c, Test.c, Benchmark.c, Recognize.c
+│   │   └── commands/      # Train.c, Test.c, Eval.c, Benchmark.c, Recognize.c
 │   ├── dataset/
 │   └── image/
 ├── IO/
@@ -97,33 +99,17 @@ typedef struct BaseModel {
 } BaseModel;
 ```
 
-### FeedForward Model (`src/core/models/FeedForward.c`)
+### Layers (`src/core/layers/`)
 
-Array of `Layer` structs. Each layer holds weight/bias tensors and their gradient accumulators.
+Dense, Conv2D, MaxPool, ReLU and Dropout. Each implements `forward` and `backward` on whole batches (`headers/core/Layer.h`). Threads split the work so that results do not depend on how many there are.
 
-```c
-typedef struct {
-    Tensor *w, *b;       // weights and bias
-    Tensor *z, *a;       // pre/post activation cache
-    Tensor *gradW, *gradB;
-} Layer;
-```
+### Sequential Model (`src/core/models/Sequential.c`)
 
-### CNN Model (`src/core/models/CNN.c`)
+Runs a list of layers and implements the model interface: training step, prediction, and model files. `FeedForward.c` and `CNN.c` only list their layers. Files store the layer list, so `modelOpen()` needs nothing but the path.
 
-Convolutional neural network with conv layers, max pooling, and fully-connected layers.
+### Optimizers (`src/core/Optim.c`)
 
-```c
-typedef struct {
-    BaseModel base;
-    ConvLayer **convLayers;   // Convolution layers
-    PoolLayer **poolLayers;   // Max pooling layers
-    FCLayer **fcLayers;       // Fully connected layers
-    int numConvLayers, numPoolLayers, numFCLayers;
-} CNNModel;
-```
-
-Serialized to binary `.bin` files with model-specific format.
+AdamW and SGD with momentum, with clipping of the whole gradient's norm.
 
 ### Grad (`src/core/Grad.c`)
 
@@ -142,7 +128,9 @@ Forward pass  →  cross-entropy loss
   ↓
 Backward pass  →  gradients
   ↓
-Weight update  →  SGD + L2 + gradient clip
+Weight update  →  clip gradient norm, AdamW or SGD
+  ↓
+Validation fonts  →  keep the best weights, stop early
   ↓
 Save model to IO/models/*.bin
 Save config to IO/configs/*.txt
@@ -152,7 +140,7 @@ Save config to IO/configs/*.txt
 
 ```
 Image or dataset sample
-  ↓  preprocess (grayscale → binarize → resize → normalize)
+  ↓  preprocess (grayscale → crop → centre and shrink → ink = 1)
 Forward pass
   ↓  softmax probabilities
 Top-1 prediction + confidence
@@ -163,10 +151,10 @@ Top-1 prediction + confidence
 ```
 Input PNG
   ↓  binarize
-  ↓  vertical projection → character bounding boxes
+  ↓  connected components → character bounding boxes
   ↓  gap detection → spaces
 For each character segment:
-  ↓  resize to grid
+  ↓  same glyph normalization as training
   ↓  forward pass
   ↓  top-1 prediction
 Assemble string
@@ -181,14 +169,14 @@ All compile-time defaults live in `AIHeader.h`. Runtime overrides come from `IO/
 | Constant | Default | Description |
 |----------|---------|-------------|
 | `DEFAULT_HIDDEN` | 512 | Hidden layer neurons |
-| `DEFAULT_LR` | 0.02 | Initial learning rate |
-| `LAMBDA` | 0.0001 | L2 regularization factor |
-| `GRAD_CLIP` | 5.0 | Gradient clipping threshold |
-| `TOTAL_PASSES` | 3000 | Training epochs |
-| `DECAY_STEP` | 500 | LR decay interval |
-| `DECAY_RATE` | 0.7 | LR decay multiplier |
+| `DEFAULT_LR` | 0.003 | Initial learning rate (AdamW) |
+| `WEIGHT_DECAY` | 0.01 | Shrinks weights by learning rate × this per step |
+| `GRAD_CLIP_NORM` | 5.0 | Upper bound for the gradient norm |
+| `TOTAL_PASSES` | 1500 | Most epochs to run |
+| `EARLY_STOP_PASSES` | 60 | Stop after this many epochs without a better validation score |
+| `DECAY_STEP` / `DECAY_RATE` | 300 / 0.5 | Learning rate decay |
 | `BATCH_SIZE` | 32 | Mini-batch size |
-| `TRAIN_NOISE` | 0.10 | Salt & pepper noise during training |
+| `STATIC_NOISE` / `PNG_NOISE` | 0.20 / 0 | Share of pixels flipped while training |
 
 ---
 
@@ -202,10 +190,11 @@ All compile-time defaults live in `AIHeader.h`. Runtime overrides come from `IO/
 4. Update help text.
 5. Update `docs/api.md`.
 
-### New activation function
+### New layer or activation function
 
-1. Add to `src/core/Tensor.c` + `headers/core/Tensor.h`.
-2. Wire up in forward pass (`src/core/models/FeedForward.c` or `CNN.c`) and backward pass (`Grad.c`).
+1. Write its `forward`, `backward` and constructor in `src/core/layers/`.
+2. Add it to `LayerKind` in `headers/core/Layer.h` and to `layerInit()`.
+3. Use it in a model's layer list, and cover it in `testGradientCheck()`.
 
 ### New dataset type
 

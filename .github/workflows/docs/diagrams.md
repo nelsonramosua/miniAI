@@ -412,17 +412,17 @@ Exact operations in `modelForward()` for a FeedForward network (input → hidden
 
 ```mermaid
 flowchart TB
-    IN["input<br>float[inputSize x 1]"]
+    IN["input<br>float[batch x inputSize]"]
 
     subgraph L0["Layer 0 — hidden"]
-        W0["W₀ <br>  [hidden x input]"]
-        Z0["z₀ = W₀·input + b₀<br>tensorDot + tensorAdd<br>OpenMP parallel"]
+        W0["W₀ <br>  [input x hidden]"]
+        Z0["z₀ = input·W₀ + b₀<br>OpenMP parallel"]
         A0["a₀ = ReLU(z₀)<br>max(0, x)"]
     end
 
     subgraph L1["Layer 1 — output"]
-        W1["W₁<br>[output x hidden]"]
-        Z1["z₁ = W₁·a₀ + b₁<br>tensorDot + tensorAdd"]
+        W1["W₁<br>[hidden x output]"]
+        Z1["z₁ = a₀·W₁ + b₁"]
         A1["a₁ = z₁<br>(raw logits)"]
     end
 
@@ -442,33 +442,30 @@ flowchart TB
 
 ---
 
-## 8. Backpropagation — One Sample
+## 8. Backpropagation — One Batch
 
-Exact algorithm in `modelAccumulateGradients()`.
+Algorithm of `modelAccumulateBatch()` and `modelUpdateWeights()`.
 
 ```mermaid
 flowchart TD
-    A["rawData[inputSize]"] --> B["apply TRAIN_NOISE=10%<br>flip pixel: val = 1 - val"]
-    B --> C["modelForward()<br>cache z and a for all layers"]
-    C --> D["tensorSoftmax(output) -> probs"]
+    A["samples[batch][inputSize]"] --> B["static datasets only:<br>flip 20% of pixels: val = 1 - val"]
+    B --> C["forward() of each layer<br>each caches what its backward needs"]
+    C --> D["softmax per row -> probs"]
+    D --> E["dOut[s][i] = probs[s][i] - target[s][i]<br>target = one-hot(label)"]
 
-    D --> E["output delta:<br>delta[i] = probs[i] - target[i]<br>target = one-hot(label)"]
-
-    subgraph back["Backward loop layer i"]
-        E --> F["for each weight r,c:<br>gradW = delta[r] x prevA[c]<br>clip to ±GRAD_CLIP<br>gradW_acc[r,c] += gradW"]
-        F --> G["gradB_acc[r] += delta[r]"]
-        G --> H{"i > 0 ?"}
-        H -- yes --> I["upstreamDelta[j] = Σ W[k,j] x delta[k]<br>(W^T · delta)"]
-        I --> J["tensorReLUDerivative()<br>nextDelta[i] = z[i]>0 ? upstream[i] : 0<br>OpenMP parallel"]
-        J --> K["delta = nextDelta<br>-> next iteration"]
-        K --> F
-        H -- no  --> L["done accumulating"]
+    subgraph back["Layers, last to first"]
+        E --> F["layer.backward(dOut)"]
+        F --> G["adds to the layer's gradients<br>(Dense, Conv2D)"]
+        G --> H{"first layer?"}
+        H -- no --> I["dOut = gradient for its input"]
+        I --> F
+        H -- yes --> L["done accumulating"]
     end
 
-    subgraph update["modelUpdateWeights() - called after full batch"]
-        L --> M["avg = gradW_acc / batchSize"]
-        M --> N["grad = avg + λ x W<br>(L2 regularization λ=0.0001)"]
-        N --> O["W -= lr x grad<br>b -= lr x gradB_avg<br>reset accumulators to 0"]
+    subgraph update["modelUpdateWeights() - called after each batch"]
+        L --> M["average over the batch"]
+        M --> N["scale down if the norm of the<br>whole gradient > GRAD_CLIP_NORM"]
+        N --> O["AdamW or SGD step + weight decay<br>reset gradients to 0"]
     end
 
     style back fill:#fdf4ff,stroke:#a855f7

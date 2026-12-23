@@ -224,9 +224,9 @@ tensorFillXavier(layer->w, inputSize);
 tensorFillXavier(layer->w, inputSize);
 
 // Good: Complex logic explanation
-// Clip gradients to prevent explosion in deep networks.
+// Clip the norm of the whole gradient, which keeps its direction.
 // Without clipping, large gradients can cause NaN values during training.
-float clipped = fminf(fmaxf(grad, -GRAD_CLIP), GRAD_CLIP);
+if (norm > opt->clipNorm) scale *= opt->clipNorm / norm;
 ```
 
 #### Function Documentation

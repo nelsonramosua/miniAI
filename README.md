@@ -32,13 +32,15 @@
 ## Key Features
 
 ### Neural Network Architecture
+- **Composable Layers**: Dense, Conv2D, MaxPool, ReLU and Dropout share one interface; a model is a list of layers.
 - **Polymorphic Model Interface**: Virtual table dispatch supporting multiple model types (FeedForward, CNN).
 - **Feed-Forward Network**: Flexible architecture with configurable hidden layers.
 - **Convolutional Neural Network (CNN)**: Conv layers, max pooling, and fully connected layers for image recognition.
 - **Activation Functions**: ReLU for hidden layers, Softmax for output layer.
 - **Complete Backpropagation**: Full backpropagation implementation with ReLU derivatives.
-- **L2 Regularization**: Overfitting prevention through weight penalization.
-- **Gradient Clipping**: Protection against exploding gradients.
+- **Optimizers**: AdamW and SGD with momentum, both with decoupled weight decay.
+- **Gradient Clipping**: Bounds the norm of the whole gradient, keeping its direction.
+- **Reproducible Training**: The same `--seed` gives the same model on any number of threads.
 - **Xavier/He Initialization**: Smart weight initialization for faster convergence.
 
 ### Recognition Capabilities
@@ -75,6 +77,7 @@
 - **Single executable** (`miniAI`) with multiple commands.
 - **train** - Train models with automatic hyperparameter optimization.
 - **test** - Test models on datasets or individual images.
+- **eval** - Measure accuracy on unseen fonts and character error rate on phrases.
 - **benchmark** - Run hyperparameter grid search.
 - **recognize** - Recognize phrases in images.
 
@@ -90,7 +93,7 @@
 
 ### Image Processing
 - **PNG Loading**: Native PNG image support via stb_image.
-- **Preprocessing**: Grayscale conversion, resizing, and binarization.
+- **Preprocessing**: Glyphs are cropped, centred on their centre of mass and shrunk by area averaging, the same way for training images and phrases.
 - **Otsu Threshold**: Automatic adaptive binarization.
 - **Character Segmentation**: Detection and extraction of individual characters in phrases.
 
@@ -116,8 +119,7 @@ miniAI/
 │   │   ├── ModelInterface.h   # Polymorphic model interface (vtable)
 │   │   ├── Grad.h             # Gradients and derivatives
 │   │   └── models/            # Model implementations
-│   │       ├── FeedForward.h  # Feed-forward neural network
-│   │       └── CNN.h          # Convolutional neural network
+│   │       └── Sequential.h   # Model made of a list of layers
 │   ├── dataset/               # Dataset management
 │   │   ├── Dataset.h          # Unified dataset abstraction
 │   │   └── TestUtils.h        # Testing utilities
@@ -147,11 +149,14 @@ miniAI/
 │   │   ├── Grad.c             # Gradient calculation
 │   │   └── models/            # Model implementations
 │   │       ├── FeedForward.c  # Feed-forward model (forward, backprop, save/load)
-│   │       └── CNN.c          # Convolutional neural network
+│   │       ├── CNN.c          # Layer list of the convolutional network
+│   │       └── Sequential.c   # Training, prediction and model files for any layer list
 │   ├── dataset/               # Dataset implementations
-│   │   ├── Dataset.c          # Dataset abstraction
+│   │   ├── Dataset.c          # Dataset abstraction, split by font
+│   │   ├── Metrics.c          # Accuracy, confusions, edit distance
 │   │   └── TestUtils.c        # Testing utilities
 │   ├── image/                 # Image processing implementations
+│   │   ├── Glyph.c            # Glyph normalization shared by training and recognition
 │   │   ├── ImageLoader.c      # PNG loader
 │   │   ├── ImagePreprocess.c  # Preprocessing
 │   │   └── Segmenter.c        # Character segmentation
@@ -166,8 +171,8 @@ miniAI/
 │   ├── MemoryDatasets.c       # Static in-memory datasets
 │   ├── MemoryDatasets.h       # Dataset declarations
 │   ├── images/                # PNG datasets
-│   │   ├── digitsPNG/         # Digit images (8×8), not in git: make dataset
-│   │   ├── alphanumericPNG/   # Alphanumeric images (16×16), not in git: make dataset
+│   │   ├── digitsPNG/         # Digit images, not in git: make dataset
+│   │   ├── alphanumericPNG/   # Alphanumeric images, not in git: make dataset
 │   │   └── testPhrases/       # Test phrase images
 │   ├── models/                # Trained models (.bin)
 │   │   ├── digit_brain.bin         # Static digits (5×5)
@@ -360,29 +365,48 @@ miniAI currently supports two types of datasets, for flexibility and performance
 === TRAINING MODE ===
 
 Dataset: PNG from IO/images/alphanumericPNG
+Loaded 9300 samples (62 classes) from IO/images/alphanumericPNG
 Grid: 16x16 (256 inputs)
 Classes: 62
 
-Loaded 62/62 PNG samples
-Loaded config: Hidden=128, LR=0.020
-Model: 256 -> 128 -> 62
+Split by font: 7223 training, 696 validation images (test fonts left out)
+Loaded config: Hidden=512, LR=0.0030, adamw
+CNN: 256 inputs, 62 classes
+  Conv2D     256 -> 3136   160 parameters
+  ReLU      3136 -> 3136 
+  MaxPool   3136 -> 784  
+  Conv2D     784 -> 800    4640 parameters
+  ReLU       800 -> 800  
+  MaxPool    800 -> 288  
+  Dense      288 -> 128    36992 parameters
+  ReLU       128 -> 128  
+  Dense      128 -> 62     7998 parameters
+  Total: 49790 parameters
+Optimizer: adamw, learning rate 0.0030, weight decay 0.0100
 
---- TRAINING PHASE (ALPHANUMERIC) ---
-Pass 500 | Loss: 0.129139 | LR: 0.014000
-Pass 1000 | Loss: 0.018894 | LR: 0.009800
-Pass 1500 | Loss: 0.067296 | LR: 0.006860
-Pass 2000 | Loss: 0.007140 | LR: 0.004802
+--- TRAINING PHASE (ALPHANUMERIC) [CNN] ---
+Pass 5/1500 | Loss: 0.2564 | Validation: 74.28% (ignoring case 84.05%) | LR: 0.003000 | best
+Pass 15/1500 | Loss: 0.1175 | Validation: 77.59% (ignoring case 87.07%) | LR: 0.003000 | best
+Pass 25/1500 | Loss: 0.0205 | Validation: 78.16% (ignoring case 87.64%) | LR: 0.003000 | best
+No improvement for 60 passes, stopping.
+Kept pass 25: 78.16% on validation fonts
+Model saved to IO/models/alpha_cnn_png.bin
 
-Model saved to IO/models/alpha_brain_png.bin
-Config saved: Hidden=128, LR=0.020
+--- VALIDATION (fonts never trained on) ---
+Accuracy: 544/696 (78.16%)
+Ignoring case: 87.64%
+Weakest characters:  w 0%  o 33%  v 36%  t 39%  X 40%  W 42%  U 50%  E 54%
+Top confusions (real->read):  X->x x9  t->T x9  w->W x9  v->V x6  E->B x5  o->O x5  s->S x5  0->O x4
 
---- TEST 1: PERFECT SAMPLES ---
-...
-Accuracy: 62/62 (100.00%)
+--- STRESS TEST (SALT & PEPPER) (1000 SAMPLES) ---
+Robustness Score (2-pixel noise): 68.60%
 
---- TEST 2: STRESS TEST (SALT & PEPPER) ---
-...
-Robustness Score (2-pixel noise): 100.00%
+--- VISUAL DEMO ---
+Noisy sample of '1':
+(16x16 drawing)
+AI Prediction: 'I' (Confidence: 55.64%)
+
+Training complete!
 ```
 
 ### 2. Testing Models
@@ -437,18 +461,23 @@ phrases in `IO/images/testPhrases/labels.tsv`. Recreate them with `python3 tools
 
 Testing single image: test.png
 
-Loaded config: Hidden=128, LR=0.020
-Model: 256 -> 128 -> 62
-Loading model from IO/models/alpha_brain_png.bin
+Loaded CNN model from IO/models/alpha_cnn_png.bin
+Loading image: test.png
+Image size: 48x48 pixels, 1 channels
+Preprocessing to 16x16 grid...
 
-Prediction: 'A' (Confidence: 99.23%)
+(16x16 drawing)
+
+=== PREDICTION ===
+Character: 'A'
+Confidence: 100.00%
 
 Top 5 predictions:
-  1. 'A' - 99.23%
-  2. 'R' - 0.45%
-  3. 'H' - 0.18%
-  4. 'N' - 0.09%
-  5. 'M' - 0.03%
+  1. 'A' - 100.00%
+  2. 'a' - 0.00%
+  3. '5' - 0.00%
+  4. 'B' - 0.00%
+  5. 'n' - 0.00%
 ```
 
 ### 3. Phrase Recognition
@@ -466,33 +495,42 @@ Top 5 predictions:
 ```
 === PHRASE RECOGNITION MODE ===
 
-Loading and segmenting phrase from: phrase.png
-Segmented 10 characters
+Loading and segmenting phrase from: IO/images/testPhrases/val/Comic_Sans_MS_alpha1.png
+Segmented 19 elements (chars + spaces + newlines)
 Grid: 16x16 (256 inputs per character)
 
-Loaded config: Hidden=128, LR=0.020
-Model: 256 -> 128 -> 62
+Loaded CNN model from IO/models/alpha_cnn_png.bin
 
 ========================================
          RECOGNIZED PHRASE
 ========================================
 
-  "HELLO WORLD"
+  "The quick brown fox"
 
 --- Character Details ---
 Pos | Char | Confidence
 ----|------|------------
-  0 |  H   |   98.45%
-  1 |  E   |   99.12%
-  2 |  L   |   97.89%
-  3 |  L   |   98.23%
-  4 |  O   |   99.56%
-  5 |      |   (space)
-  6 |  W   |   98.91%
-  7 |  O   |   99.34%
-  8 |  R   |   97.67%
-  9 |  L   |   98.45%
- 10 |  D   |   99.01%
+  0 |  T   |   100.00%
+  1 |  h   |   100.00%
+  2 |  e   |   90.51%
+  3 |      | (space)
+  4 |  q   |   100.00%
+  5 |  u   |   100.00%
+  6 |  i   |   99.98%
+  7 |  c   |   93.08%
+  8 |  k   |   100.00%
+  9 |      | (space)
+ 10 |  b   |   100.00%
+ 11 |  r   |   100.00%
+ 12 |  o   |   99.11%
+ 13 |  w   |   88.90%
+ 14 |  n   |   99.98%
+ 15 |      | (space)
+ 16 |  f   |   100.00%
+ 17 |  o   |   99.11%
+ 18 |  x   |   99.89%
+
+========================================
 ```
 
 ### 4. Hyperparameter Benchmarking
@@ -509,31 +547,17 @@ The system includes automatic grid search for optimal hyperparameters (benchmark
 
 **Example Output:**
 ```
-=== BENCHMARK MODE ===
-
-Dataset: PNG from IO/images/digitsPNG
-Grid: 8x8 (64 inputs)
-Classes: 10
-Repetitions: 3
-
---- SCIENTIFIC AI BENCHMARK (N=3) ---
-Hidden |  LR   |  Avg Score  |  Std Dev  | Status
--------|-------|-------------|-----------|--------
-  16   | 0.001 |   85.23%    |   2.45    |
-  16   | 0.005 |   92.67%    |   1.89    | STABLE
-  16   | 0.008 |   94.12%    |   3.21    | UNSTABLE
-  32   | 0.005 |   95.34%    |   1.67    | STABLE
-  64   | 0.005 |   97.12%    |   1.34    | STABLE
- 128   | 0.005 |   98.45%    |   1.23    | STABLE
- 256   | 0.008 |   98.23%    |   2.89    | UNSTABLE
- 512   | 0.005 |   98.67%    |   1.45    | STABLE
-
-WINNER: Hidden=512, LR=0.005 (Avg: 98.67%)
-Config saved to IO/configs/best_config_digits_png.txt
-
-Benchmark complete!
+RESULT Hidden=16   LR=0.0003 |  92.54% +- 0.44
+RESULT Hidden=16   LR=0.0010 |  92.98% +- 0.00
+RESULT Hidden=16   LR=0.0020 |  93.86% +- 0.00
+RESULT Hidden=16   LR=0.0040 |  94.30% +- 0.44
+RESULT Hidden=16   LR=0.0100 |  93.86% +- 0.00
+RESULT Hidden=16   LR=0.0200 |  94.74% +- 0.88
+...
+WINNER: Hidden=64, LR=0.0100 (Avg: 95.18%)
+Saved optimized config to IO/configs/best_config_digits_png.txt
 ```
-**Note**: simplified output. It tests every hidden size in {16, 32, 64, 128, 256, 512, 1024} for every learning rate in {0.001f, 0.005f, 0.008f, 0.01f, 0.015f, 0.02f}.
+**Note**: simplified output. It tests every hidden size in {16, 32, 64, 128, 256, 512, 1024} for every learning rate in {0.0003, 0.001, 0.002, 0.004, 0.01, 0.02}.
 
 ### 5. Complete Workflow Examples
 
@@ -701,18 +725,39 @@ typedef struct {
 } Tensor;
 ```
 
-### Layer Structure (FeedForward)
+### Layers
+
+Every layer works on whole batches (`[batch x features]`, one sample per row) and implements two functions:
 
 ```c
 typedef struct {
-    Tensor *w;       // Weights
-    Tensor *b;       // Bias
-    Tensor *z;       // Pre-activation (cache)
-    Tensor *a;       // Post-activation (cache)
-    Tensor *gradW;   // Accumulated weight gradients
-    Tensor *gradB;   // Accumulated bias gradients
-} Layer;
+    const char *name;
+    Tensor* (*forward)(Layer *self, Tensor *in, Arena *scratch, int training);
+    Tensor* (*backward)(Layer *self, Tensor *dOut, Arena *scratch, int needInputGrad);
+} LayerVTable;
 ```
+
+A model is a list of layer specs. This is the whole FeedForward model:
+
+```c
+LayerSpec specs[] = {
+    { LAYER_DENSE, { inputSize, hiddenSize } },
+    { LAYER_RELU,  { hiddenSize } },
+    { LAYER_DENSE, { hiddenSize, outputSize } },
+};
+return sequentialCreate(arena, MODEL_FEEDFORWARD, specs, 3);
+```
+
+| Layer | Arguments |
+|---|---|
+| `LAYER_DENSE` | inputs, outputs |
+| `LAYER_CONV2D` | channels, height, width, filters, kernel |
+| `LAYER_MAXPOOL` | channels, height, width |
+| `LAYER_RELU` | size |
+| `LAYER_DROPOUT` | size, dropped units per thousand |
+
+To add a layer kind, write its constructor in `src/core/layers/`, add it to `LayerKind` and `layerInit()`, and
+include it in `testGradientCheck()`, which compares backpropagation with finite differences.
 
 ### Model Interface
 
@@ -724,12 +769,14 @@ typedef struct BaseModel {
     ModelType type;              // MODEL_FEEDFORWARD or MODEL_CNN
     int inputSize;               // Input dimension
     int outputSize;              // Output classes
+    int preprocess;              // Image preparation it was trained with
+    char charMap[128];           // Character of each class
 } BaseModel;
 
 typedef struct {
     Tensor* (*forward)(BaseModel *self, Tensor *input, Arena *scratch);
-    void (*accumulateGradients)(BaseModel *self, float *rawData, int label, 
-                                 float noiseLevel, Arena *scratch);
+    int (*accumulateBatch)(BaseModel *self, float **samples, const int *labels, int batchSize,
+                           float noiseLevel, Arena *scratch);
     void (*updateWeights)(BaseModel *self, float lr, int batchSize);
     int (*predict)(BaseModel *self, Tensor *input, Arena *scratch, float *outConfidence);
     float (*computeLoss)(BaseModel *self, Tensor *output, int label, Arena *scratch);
@@ -748,8 +795,11 @@ BaseModel *ff = createFeedForwardModel(arena, inputSize, hiddenSize, outputSize)
 // Create a CNN model (for image inputs)
 BaseModel *cnn = createCNNModel(arena, inputSize, outputSize);
 
-// Generic model creation (future: switch based on config)
+// By type
 BaseModel *m = createModel(arena, MODEL_FEEDFORWARD, inputSize, hiddenSize, outputSize);
+
+// From a trained model file, which describes its own architecture
+BaseModel *trained = modelOpen(arena, "IO/models/alpha_cnn_png.bin");
 ```
 
 ### Forward Propagation
@@ -764,9 +814,7 @@ For each layer `i`:
 // Polymorphic forward pass via vtable
 Tensor *output = modelForward(model, input, scratch);
 
-// Internally dispatches to the appropriate implementation:
-// - ffForward() for FeedForward models
-// - cnnForward() for CNN models
+// Runs the layers in order (runLayers() in Sequential.c)
 ```
 #### Forward Propagation Dataflow
 
@@ -790,16 +838,15 @@ The implemented backpropagation algorithm includes:
    ```
    where `target` is one-hot encoded
 
-3. **Weight Update** with L2 regularization:
-   ```
-   grad(W) = delta * a_prev + lambda × W
-   W <- W - lr * clip(grad(W))
-   ```
+3. **Clipping**: if the norm of the whole averaged gradient exceeds `GRAD_CLIP_NORM`, it is scaled down to it.
 
-4. **Bias Update**:
+4. **Weight Update** (AdamW; biases skip the decay):
    ```
-   b <- b - lr * delta
+   m <- 0.9 * m + 0.1 * grad
+   v <- 0.999 * v + 0.001 * grad^2
+   W <- W * (1 - lr * decay) - lr * m' / (sqrt(v') + 1e-8)      (m', v': corrected for starting at 0)
    ```
+   `--optimizer sgd` uses `m <- 0.9 * m + grad` and `W <- W * (1 - lr * decay) - lr * m` instead.
 
 5. **Error Propagation** (ReLU derivative):
    ```
@@ -856,15 +903,18 @@ void tensorSoftmax(Tensor *out, Tensor *in) {
 #define DEFAULT_HIDDEN  512      // Hidden layer neurons
 
 // Training Parameters
-#define DEFAULT_LR      0.001f   // Initial learning rate
-#define LAMBDA          0.0012f  // L2 regularization factor
-#define GRAD_CLIP       2.0f     // Gradient clipping threshold
-#define TRAIN_NOISE     0.20f    // Pixel flip probability
+#define DEFAULT_LR      0.003f   // Initial learning rate (AdamW)
+#define WEIGHT_DECAY    0.01f    // Shrinks weights by learning rate * this per step
+#define GRAD_CLIP_NORM  5.0f     // Upper bound for the gradient norm
+#define STATIC_NOISE    0.20f    // Pixel flip probability, static datasets
+#define PNG_NOISE       0.0f     // Pixel flip probability, PNG datasets
 
 // Training Configuration
-#define TOTAL_PASSES    800      // Number of epochs
-#define DECAY_STEP      200      // Steps for LR decay
+#define TOTAL_PASSES    1500     // Most epochs to run
+#define DECAY_STEP      300      // Epochs between LR decays
 #define DECAY_RATE      0.5f     // LR decay factor
+#define VAL_INTERVAL      5      // Epochs between validation checks
+#define EARLY_STOP_PASSES 60     // Stop after this many epochs without improvement
 #define BATCH_SIZE      32       // mini-batch size
 
 // Testing
@@ -881,6 +931,7 @@ typedef struct {
     int   hiddenSize;       // Hidden layer size.
     float learningRate;     // Learning rate.
     int   benchmarkReps;    // Benchmark repetitions.
+    int   optimizer;        // 0 = AdamW, 1 = SGD with momentum.
     int   verbose;          // 0 = normal output, 1 = loss every 100 passes.
     int   seed;             // 0 = random seed, >0 = fixed reproducible seed.
 } TrainingConfig;
@@ -890,14 +941,17 @@ typedef struct {
 ```
 128
 0.020000
+sgd
 ```
 Line 1: Hidden size  
-Line 2: Learning rate
+Line 2: Learning rate  
+Line 3: Optimizer the learning rate was chosen for (`adamw` or `sgd`)
 
 The system automatically:
 1. Saves best config after benchmarking
-2. Loads config before testing/recognition, etc.
-3. Ensures model dimensions match config
+2. Loads it before training; `--optimizer` overrides line 3
+
+Testing and recognition do not need it: model files contain their architecture.
 
 ## Implementation Details
 
@@ -944,21 +998,14 @@ BaseModel *model = createFeedForwardModel(arena, inputSize, hiddenSize, outputSi
 modelLoadBase(model, "IO/models/digit_brain.bin");
 ```
 
-**Binary File Format (FeedForward):**
+**Binary File Format:**
 ```
-[ModelHeader]            - Magic, type, inputSize, outputSize, reserved
-[int32] count            - Number of layers
-[int32] rows[0]          - Layer 0 dimensions
-[int32] cols[0]
-...
-[int32] rows[n-1]        - Layer n-1 dimensions
-[int32] cols[n-1]
-[float32[]] weights[0]   - Layer 0 weights
-[float32[]] bias[0]      - Layer 0 bias
-...
-[float32[]] weights[n-1] - Layer n-1 weights
-[float32[]] bias[n-1]    - Layer n-1 bias
+[ModelHeader]            - Magic, format version, model type, preprocessing version, layer count, character map
+[LayerSpec[]]            - Kind and arguments of each layer
+[float32[]]              - Weights, then biases, of each layer in order
 ```
+
+Files from other versions, cut short, or trained on differently prepared images are rejected with a message.
 
 ### Image Processing
 
@@ -966,9 +1013,10 @@ modelLoadBase(model, "IO/models/digit_brain.bin");
 
 1. **Loading**: PNG → RawImage (via stb_image, see Acknowledgments).
 2. **Conversion**: RGB → Grayscale (luminance).
-3. **Binarization**: Automatic Otsu threshold.
-4. **Resizing**: Resize to target grid.
-5. **Normalization**: [0, 255] → [0.0, 1.0].
+3. **Polarity**: Light-on-dark images are inverted.
+4. **Crop**: Otsu threshold finds the ink. For phrases, the segmenter gives the box of each character.
+5. **Normalization** (`glyphNormalize`): Centre of mass in the middle, longer side filling 2/3 of the grid, area
+   averaging, ink = 1 and background = 0.
 
 ```c
 typedef struct {
@@ -1105,7 +1153,7 @@ Arena *perm = arenaInit(32 * MB);  // Increase from 16 MB
 
 **Solution**: 
 - Reduce learning rate, or,
-- Increase `GRAD_CLIP` in `AIHeader.h`.
+- Lower `GRAD_CLIP_NORM` in `AIHeader.h`.
 
 ### Advanced Debugging
 
