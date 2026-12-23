@@ -1490,6 +1490,9 @@ int testTextEncoding(void) {
     char *text = textFromUtf8("Ação — 5 €"), *back = text ? textToUtf8(text) : NULL;
     EXPECT(text && strlen(text) == 10, "one byte per character");
     EXPECT(back && strcmp(back, "Ação — 5 €") == 0, "UTF-8 survives the round trip");
+    char *json = textToJson("a\"\\\n\347");
+    EXPECT(json && strcmp(json, "\"a\\\"\\\\\\u000aç\"") == 0, "quotes, backslashes and line ends are escaped in JSON");
+    free(json);
     EXPECT(text && editDistance(text, "A\307\303O \227 5 \200", 1) == 0, "case is ignored for accented letters too");
     free(text);
     free(back);
@@ -1582,6 +1585,42 @@ static void drawWord(unsigned char *page, int width, int x0, int y0, int letters
         for (int y = 0; y < 12; y++)
             for (int x = 0; x < 7; x++)
                 if (x < 2 || y >= 10) page[(y0 + y) * width + x0 + l * 10 + x] = (unsigned char)level;
+}
+
+// A reader that sees an 'A' everywhere, so what is tested is where the lines are
+int testReadLines(void) {
+    suiteBegin("Lines and their places");
+    enum { W = 300, H = 120 };
+    static unsigned char gray[W * H], rgb[3 * W * H];
+    memset(gray, 255, sizeof(gray));
+    drawWord(gray, W, 20, 20, 8, 0);
+    drawWord(gray, W, 20, 70, 6, 0);
+    for (int i = 0; i < W * H; i++) rgb[3 * i] = rgb[3 * i + 1] = rgb[3 * i + 2] = gray[i];
+    RawImage img = { .width = W, .height = H, .channels = 3, .data = rgb };
+    Arena *perm = arenaInit(64 << 20), *scratch = arenaInit(64 << 20);
+    BaseModel *model = createLineReader(perm);
+    SequentialModel *m = (SequentialModel*)model;
+    int count = 0;
+    EXPECT(model != NULL, "a line reader can be built");
+    if (model) {
+        for (int p = 0; p < m->numParams; p++)
+            memset(m->params[p].value->data, 0, (size_t)m->params[p].value->rows * m->params[p].value->cols * sizeof(float));
+        m->params[m->numParams - 1].value->data[0] = 20.0f;   // the last bias: class 0 is 'A'
+        TextLine *lines = lineReaderReadLines(model, &img, scratch, &count);
+        EXPECT(lines && count == 2, "two lines are found");
+        if (lines && count == 2) {
+            GlyphBox a = lines[0].box, b = lines[1].box;
+            EXPECT(strcmp(lines[0].text, "A") == 0 && lines[0].confidence[0] > 0.99f, "each has its text and confidence");
+            EXPECT(a.x0 == 20 && a.y0 == 20 && a.x1 == 96 && a.y1 == 31 && b.x0 == 20 && b.y0 == 70 && b.x1 == 76, "and its place on the image");
+        }
+        textLinesFree(lines, count);
+        char *text = lineReaderReadImage(model, &img, scratch, NULL);
+        EXPECT(text && strcmp(text, "A\nA") == 0, "as text there is one line per line");
+        free(text);
+    }
+    arenaFree(perm);
+    arenaFree(scratch);
+    return g_failed;
 }
 
 int testScreenPieces(void) {
@@ -1711,6 +1750,7 @@ int runAllTests(void) {
     testLoneShapes();
     testLineImages();
     testScreenPieces();
+    testReadLines();
 
     printf("\n========================================\n");
     printf("  Results: %d passed, %d failed\n", g_passed, g_failed);
