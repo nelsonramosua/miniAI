@@ -13,6 +13,8 @@ import sys
 import random
 import math
 import glob
+import hashlib
+import json
 
 # ============================================================================
 # Configuration
@@ -67,9 +69,12 @@ FONT_CANDIDATES = [
     # === Other Linux distro paths (kept for portability) ===
     "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
     "/usr/share/fonts/truetype/ubuntu/UbuntuMono-R.ttf",
+    "/usr/share/fonts/truetype/ubuntu/Ubuntu[wdth,wght].ttf",
+    "/usr/share/fonts/truetype/ubuntu/UbuntuMono[wght].ttf",
     "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
     "/usr/share/fonts/truetype/droid/DroidSans.ttf",
     "/usr/share/fonts/truetype/roboto/Roboto-Regular.ttf",
+    "/usr/share/fonts/truetype/roboto/unhinted/RobotoTTF/Roboto-Regular.ttf",
     # === macOS fonts ===
     "/System/Library/Fonts/Helvetica.ttc",
     "/System/Library/Fonts/Times.ttc",
@@ -97,10 +102,15 @@ FONT_CANDIDATES = [
 def discover_fonts(max_fonts=50):
     """Find available fonts on the system."""
     available = []
+    seen = set()
     
     for font_path in FONT_CANDIDATES:
         try:
-            ImageFont.truetype(font_path, 12)
+            # The same font can be listed under several paths and names
+            face = ImageFont.truetype(font_path, 12).getname()
+            if face in seen:
+                continue
+            seen.add(face)
             available.append(font_path)
             if len(available) >= max_fonts:
                 break
@@ -351,6 +361,31 @@ def generate_dataset(chars, output_dir, img_size, num_variants_per_char=1,
 
     return total_images
 
+def write_manifest(output_dir, args, chars, fonts, total):
+    """Record what produced the dataset. Same seed + same fonts = same images."""
+    def describe(path):
+        if path is None:
+            return {"name": "default"}
+        entry = {"name": os.path.basename(path)}
+        if os.path.exists(path):
+            with open(path, "rb") as f:
+                entry["sha256"] = hashlib.sha256(f.read()).hexdigest()
+        return entry
+
+    manifest = {
+        "seed": args.seed,
+        "size": args.size,
+        "variants": args.variants,
+        "augment": args.augment,
+        "chars": chars,
+        "images": total,
+        "pillow": Image.__version__,
+        "fonts": [describe(f) for f in fonts],
+    }
+    with open(os.path.join(output_dir, "manifest.json"), "w") as f:
+        json.dump(manifest, f, indent=2)
+        f.write("\n")
+
 # ============================================================================
 # Main
 # ============================================================================
@@ -361,13 +396,15 @@ def main():
     parser = argparse.ArgumentParser(
         description="Generate multi-font training data for miniAI"
     )
-    parser.add_argument("--output", "-o", default=OUTPUT_DIR,
-                        help="Output directory")
+    parser.add_argument("--output", "-o", default=None,
+                        help=f"Output directory (default: {OUTPUT_DIR}, or {DIGITS_OUTPUT_DIR} with --digits-only)")
+    parser.add_argument("--seed", type=int, default=1,
+                        help="Random seed (same seed and fonts give the same images)")
     parser.add_argument("--size", "-s", type=int, default=IMG_SIZE,
                         help="Image size (pixels)")
     parser.add_argument("--variants", "-v", type=int, default=200,
                         help="Number of variants per character")
-    parser.add_argument("--max-fonts", "-f", type=int, default=30,
+    parser.add_argument("--max-fonts", "-f", type=int, default=60,
                         help="Maximum number of fonts to use")
     parser.add_argument("--augment", "-a", choices=["none", "light", "medium", "heavy"],
                         default="heavy", help="Augmentation intensity")
@@ -375,6 +412,7 @@ def main():
                         help="Generate only digits (0-9)")
     
     args = parser.parse_args()
+    random.seed(args.seed)
     
     # Discover available fonts
     print("Discovering fonts...")
@@ -382,7 +420,7 @@ def main():
     
     # Select character set
     chars = DIGITS_ONLY if args.digits_only else CHARS
-    output_dir = DIGITS_OUTPUT_DIR if args.digits_only else args.output
+    output_dir = args.output or (DIGITS_OUTPUT_DIR if args.digits_only else OUTPUT_DIR)
     
     print(f"\nGenerating {len(chars)} characters...")
     print(f"  Size: {args.size}x{args.size}")
@@ -400,6 +438,7 @@ def main():
         fonts=fonts,
         augment_level=args.augment
     )
+    write_manifest(output_dir, args, chars, fonts, total)
     
     print(f"\nGenerated {total} images in '{output_dir}'")
     print("\nTo train with this data:")

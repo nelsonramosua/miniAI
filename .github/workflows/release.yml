@@ -127,11 +127,34 @@ jobs:
           ${{ matrix.artifact }}.zip.sha256
         retention-days: 90
 
+  # PNG datasets, rendered only from freely licensed fonts
+  build-dataset:
+    name: Build PNG datasets
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Generate and package
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y python3-pil fonts-liberation fonts-dejavu fonts-freefont-ttf fonts-noto-core fonts-roboto fonts-ubuntu
+        make dataset PYTHON=/usr/bin/python3
+        make dataset-archive
+
+    - name: Upload dataset
+      uses: actions/upload-artifact@v7
+      with:
+        name: miniai-dataset
+        path: dist/
+        retention-days: 90
+
   # Create GitHub Release
   create-release:
     name: Create GitHub Release
     runs-on: ubuntu-latest
-    needs: build-release
+    needs: [build-release, build-dataset]
     
     steps:
     - name: Checkout code
@@ -183,6 +206,8 @@ jobs:
           miniAI-linux-x64/miniAI-linux-x64.zip.sha256
           miniAI-macos-x64/miniAI-macos-x64.zip
           miniAI-macos-x64/miniAI-macos-x64.zip.sha256
+          miniai-dataset/miniai-dataset.tar.gz
+          miniai-dataset/miniai-dataset.tar.gz.sha256
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     

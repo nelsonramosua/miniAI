@@ -2,7 +2,9 @@
 # Detect OS if not set
 OS ?= $(shell uname -s)
 
-CC = gcc
+# Prefer the system compiler by absolute path: a directory named "gcc" earlier
+# in PATH (some cross toolchains have one) makes a bare "gcc" fail.
+CC := $(firstword $(wildcard /usr/bin/gcc) gcc)
 CFLAGS = -Wall -Wextra -I./headers -I./headers/core -I./headers/cli -I./headers/dataset \
 	-MMD -MP -I./headers/image -I./headers/utils -I./IO/external
 CFLAGS += -O3 -march=native 
@@ -227,6 +229,31 @@ recognize: $(TARGET)
 recognize-phrase: $(TARGET)
 	@./$(TARGET) recognize --model $(or $(MODEL),IO/models/alpha_brain_png.bin) --image $(IMG)
 
+# PNG datasets are not tracked in git: generate them, or download a release archive.
+# Generated images depend on the fonts installed; see manifest.json in each folder.
+PYTHON ?= python3
+DATASET_SEED ?= 1
+DATASET_VARIANTS ?= 150
+DATASET_ARCHIVE = miniai-dataset.tar.gz
+DATASET_URL ?= https://github.com/nelsonramosua/miniAI/releases/latest/download
+DATASET_DIRS = $(IODIR)/images/alphanumericPNG $(IODIR)/images/digitsPNG
+
+dataset:
+	$(PYTHON) tools/generateCharsMultiFont.py --seed $(DATASET_SEED) --variants $(DATASET_VARIANTS)
+	$(PYTHON) tools/generateCharsMultiFont.py --seed $(DATASET_SEED) --variants $(DATASET_VARIANTS) --digits-only --size 8
+
+dataset-archive:
+	mkdir -p dist
+	tar -czf dist/$(DATASET_ARCHIVE) $(DATASET_DIRS)
+	cd dist && sha256sum $(DATASET_ARCHIVE) > $(DATASET_ARCHIVE).sha256
+
+dataset-download:
+	mkdir -p dist
+	curl -fL -o dist/$(DATASET_ARCHIVE) $(DATASET_URL)/$(DATASET_ARCHIVE)
+	curl -fL -o dist/$(DATASET_ARCHIVE).sha256 $(DATASET_URL)/$(DATASET_ARCHIVE).sha256
+	cd dist && sha256sum -c $(DATASET_ARCHIVE).sha256
+	tar -xzf dist/$(DATASET_ARCHIVE)
+
 # Clean
 clean:
 	rm -rf $(OBJDIR)
@@ -282,6 +309,10 @@ help:
 	@echo "  rebuild          - Clean and rebuild"
 	@echo ""
 	@echo ""
+	@echo "Dataset (PNG images are not in git):"
+	@echo "  make dataset              		- Generate PNG datasets from installed fonts"
+	@echo "  make dataset-download     		- Download the released PNG datasets"
+	@echo ""
 	@echo "Run shortcuts:"
 
 	@echo "  make unit-tests          		- Build and run unit tests"
@@ -330,6 +361,7 @@ help:
 	test test-static test-static-digits test-png test-png-digits test-image test-image-digits \
 	benchmark benchmark-static benchmark-static-digits benchmark-png benchmark-png-digits \
 	recognize recognize-phrase \
+	dataset dataset-archive dataset-download \
 	structure loc help
 
 -include $(OBJ_ALL:.o=.d)

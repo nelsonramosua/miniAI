@@ -164,8 +164,8 @@ miniAI/
 │   ├── MemoryDatasets.c       # Static in-memory datasets
 │   ├── MemoryDatasets.h       # Dataset declarations
 │   ├── images/                # PNG datasets
-│   │   ├── digitsPNG/         # Digit images (8×8)
-│   │   ├── alphanumericPNG/   # Alphanumeric images (16×16)
+│   │   ├── digitsPNG/         # Digit images (8×8), not in git: make dataset
+│   │   ├── alphanumericPNG/   # Alphanumeric images (16×16), not in git: make dataset
 │   │   └── testPhrases/       # Test phrase images
 │   ├── models/                # Trained models (.bin)
 │   │   ├── digit_brain.bin         # Static digits (5×5)
@@ -181,7 +181,8 @@ miniAI/
 │       └── stb_image.h        # Header-only PNG loader
 │
 ├── tools/                     # Development tools
-│   ├── generateChars.py       # Generate character PNGs
+│   ├── generateChars.py       # Generate character PNGs (single font)
+│   ├── generateCharsMultiFont.py # Generate the PNG datasets (make dataset)
 │   └── generatePhrases.py     # Generate phrase PNGs
 │
 ├── AIHeader.h                 # Main unified header
@@ -196,6 +197,18 @@ miniAI/
     <b>Module Dependencies</b><br>
     <img src=".github/workflows/docs/diagrams/moduleDependencies.png" alt="Module Dependencies">
 </p>
+
+## PNG Datasets
+
+The PNG training images are not tracked in git. Create them once after cloning:
+
+```bash
+make dataset            # generate from the fonts installed on this machine (needs Python 3 + Pillow)
+make dataset-download   # or download the archive attached to the latest release
+```
+
+Generation is seeded (`make dataset DATASET_SEED=2` for a different draw). The result still depends on
+which fonts are installed, so each folder has a `manifest.json` listing the fonts and their hashes.
 
 ## Compilation
 

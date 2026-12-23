@@ -348,7 +348,8 @@ make clean && make
 
 # Test all commands
 ./miniAI test --dataset digits --static
-./miniAI test --image IO/images/digitsPNG/5.png
+make dataset   # PNG images are not tracked in git
+./miniAI test --dataset digits --image IO/images/digitsPNG/5/DejaVuSans_5.png
 ./miniAI recognize --image IO/images/testPhrases/hello.png
 ./miniAI benchmark --dataset digits --static --reps 2
 ```

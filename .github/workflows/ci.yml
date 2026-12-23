@@ -311,16 +311,16 @@ jobs:
         ./miniAI train --dataset digits --static
         ./miniAI test --model IO/models/digit_brain.bin --dataset digits --static
       
-    - name: "Test workflow 2: PNG digits (if images exist)"
+    - name: Generate PNG digits
       run: |
-        if [ -d "IO/images/digitsPNG" ] && [ "$(ls -A IO/images/digitsPNG)" ]; then
-          echo "=== Testing PNG Digits Workflow ==="
-          ./miniAI train --dataset digits --data
-          ./miniAI test --dataset digits --data
-        else
-          echo "PNG digits directory not found or empty, skipping"
-        fi
-      continue-on-error: true
+        sudo apt-get update
+        sudo apt-get install -y python3-pil fonts-liberation fonts-dejavu fonts-freefont-ttf fonts-noto-core fonts-roboto fonts-ubuntu
+        python3 tools/generateCharsMultiFont.py --digits-only --size 8 --variants 30
+
+    - name: "Test workflow 2: PNG digits"
+      run: |
+        ./miniAI train --dataset digits --data
+        ./miniAI test --dataset digits --data
       
     - name: "Test workflow 3: Static alpha"
       run: |

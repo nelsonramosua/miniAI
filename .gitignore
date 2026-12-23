@@ -3,3 +3,13 @@ obj/
 *.o
 *.bin
 *.d
+
+# Build outputs
+/miniAI
+/miniAI_tests
+/dist/
+__pycache__/
+
+# Generated datasets (make dataset / make dataset-download)
+/IO/images/alphanumericPNG/
+/IO/images/digitsPNG/
