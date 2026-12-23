@@ -3,6 +3,8 @@
 #include "../../headers/core/Tensor.h"
 #include "../../headers/core/Grad.h"
 #include "../../headers/core/ModelInterface.h"
+#include "../../headers/core/models/CNN.h"
+#include "../../headers/core/models/FeedForward.h"
 #include "../../headers/image/ImagePreprocess.h"
 #include "../../headers/image/Segmenter.h"
 #include "../../headers/utils/Utils.h"
@@ -861,6 +863,10 @@ int testDatasetSplit(void) {
     return g_failed;
 }
 
+// ============================================================
+//  11. Training with a validation set
+// ============================================================
+
 // Training with validation must return the best checkpoint, not the last weights
 int testTrainingCheckpoint(void) {
     suiteBegin("Training checkpoint");
@@ -899,6 +905,76 @@ int testTrainingCheckpoint(void) {
 }
 
 // ============================================================
+//  12. Backprop against finite differences
+// ============================================================
+
+static float lossFor(BaseModel *m, const float *x, int label, Arena *scratch) {
+    arenaReset(scratch);
+    Tensor *input = tensorAlloc(scratch, m->inputSize, 1);
+    memcpy(input->data, x, (size_t)m->inputSize * sizeof(float));
+    return modelComputeLoss(m, modelForward(m, input, scratch), label, scratch);
+}
+
+// Relative difference between the analytic gradient and central differences, over up to 40
+// entries spread across the tensor: ~0 when backprop is right, ~1 when unrelated.
+static float gradientError(BaseModel *m, Tensor *param, Tensor *grad, const float *x, int label, Arena *scratch) {
+    const float h = 2e-3f;
+    int n = param->rows * param->cols;
+    int step = n > 40 ? n / 40 : 1;
+    double diff = 0, scale = 0;
+    for (int i = 0; i < n; i += step) {
+        float original = param->data[i];
+        param->data[i] = original + h;
+        float up = lossFor(m, x, label, scratch);
+        param->data[i] = original - h;
+        float down = lossFor(m, x, label, scratch);
+        param->data[i] = original;
+        double numeric = ((double)up - down) / (2 * h), analytic = grad->data[i];
+        diff += (numeric - analytic) * (numeric - analytic);
+        scale += numeric * numeric + analytic * analytic;
+    }
+    return scale > 1e-12 ? (float)sqrt(diff / scale) : 0.0f;
+}
+
+#define CHECK_GRAD(param, grad, msg) do { \
+    float err = gradientError(m, param, grad, x, 2, scratch); \
+    if (err >= 0.05f) printf("  relative error %.3f\n", err); \
+    EXPECT(err < 0.05f, msg); \
+} while(0)
+
+int testGradientCheck(void) {
+    suiteBegin("Gradient check");
+    srand(7);
+    float x[256];
+    for (int i = 0; i < 256; i++) x[i] = (float)rand() / RAND_MAX;
+    Arena *perm = arenaInit(16 * MB), *scratch = arenaInit(8 * MB);
+
+    BaseModel *m = createFeedForwardModel(perm, 64, 16, 5);
+    FeedForwardModel *ff = (FeedForwardModel*)m;
+    modelAccumulateGradients(m, x, 2, 0.0f, scratch);
+    CHECK_GRAD(ff->layers[0].w, ff->layers[0].gradW, "FeedForward: hidden weights");
+    CHECK_GRAD(ff->layers[0].b, ff->layers[0].gradB, "FeedForward: hidden biases");
+    CHECK_GRAD(ff->layers[1].w, ff->layers[1].gradW, "FeedForward: output weights");
+
+    // 16x16 input: the two-convolution architecture used for letters
+    arenaReset(perm);
+    arenaReset(scratch);
+    m = createCNNModel(perm, 256, 5);
+    CNNModel *cnn = (CNNModel*)m;
+    modelAccumulateGradients(m, x, 2, 0.0f, scratch);
+    CHECK_GRAD(cnn->convLayers[0].filters, cnn->convLayers[0].gradFilters, "CNN: first convolution filters");
+    CHECK_GRAD(cnn->convLayers[0].bias, cnn->convLayers[0].gradBias, "CNN: first convolution biases");
+    CHECK_GRAD(cnn->convLayers[1].filters, cnn->convLayers[1].gradFilters, "CNN: second convolution filters");
+    CHECK_GRAD(cnn->convLayers[1].bias, cnn->convLayers[1].gradBias, "CNN: second convolution biases");
+    CHECK_GRAD(cnn->fcLayers[0].w, cnn->fcLayers[0].gradW, "CNN: hidden weights");
+    CHECK_GRAD(cnn->fcLayers[1].w, cnn->fcLayers[1].gradW, "CNN: output weights");
+
+    arenaFree(scratch);
+    arenaFree(perm);
+    return g_failed;
+}
+
+// ============================================================
 //  Entry point
 // ============================================================
 
@@ -917,6 +993,7 @@ int runAllTests(void) {
     testImagePreprocess();
     testDatasetSplit();
     testTrainingCheckpoint();
+    testGradientCheck();
 
     printf("\n========================================\n");
     printf("  Results: %d passed, %d failed\n", g_passed, g_failed);

@@ -22,7 +22,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `--verbose` flag prints loss every 100 passes during training.
 - `version` command and `--version` / `-V` flag.
 - `MINIAI_VERSION` constant in `AIHeader.h`.
-- Unit test suite with 9 suites and 160+ assertions covering Arena, Tensor, Grad, Shuffle, FeedForward Model, FeedForward Interface, CNN Model, CNN Interface, and ImagePreprocess. Run with `make unit-tests`.
+- Unit test suite with 12 suites and 190+ assertions covering Arena, Tensor, Grad, Shuffle, FeedForward Model, FeedForward Interface, CNN Model, CNN Interface, ImagePreprocess, font splits and metrics, training checkpoints, and backprop against finite differences. Run with `make unit-tests`.
 
 ### Removed
 - PNG training images and the built binary are no longer tracked in git (see `make dataset`).
