@@ -96,7 +96,9 @@
 
 ### Evaluation Tools
 - **Robustness Testing**: Evaluation with artificial noise (salt & pepper).
-- **Confusion Matrix**: Classification error visualization.
+- **Held-out Fonts**: PNG datasets are split by font, so accuracy is measured on fonts the model never saw.
+- **Weakest Characters and Top Confusions**: Shows which characters fail and what they are read as.
+- **Character Error Rate**: `eval` reads labelled phrase images, covering segmentation and recognition together.
 - **Automatic Benchmarking**: Grid search for hyperparameter optimization.
 - **Confidence Metrics**: Output probabilities for each prediction.
 
@@ -396,6 +398,27 @@ Robustness Score (2-pixel noise): 100.00%
 # Use custom dataset (no guarantee recognition will be good...)
 ./miniAI test --dataset digits --data /custom/path
 ```
+
+#### Evaluate on Unseen Fonts
+```bash
+./miniAI eval --data                  # validation fonts: use while tuning
+./miniAI eval --data --split test     # test fonts: only for final numbers
+./miniAI eval --data --verbose        # also prints what each phrase was read as
+```
+
+PNG images are assigned by font name (`VAL_FONTS` and `TEST_FONTS` in `src/dataset/Dataset.c`):
+
+| Split | Fonts | Used for |
+|---|---|---|
+| train | everything else | training |
+| val | Comic Sans, Courier, FreeMono, Noto | early stopping, benchmark, tuning |
+| test | Georgia, Trebuchet, Ubuntu, Roboto | final numbers |
+
+Training keeps the weights that scored best on the validation fonts and stops when they no longer improve.
+Images whose names match no held-out font are all used for training.
+
+`eval` also reports the character error rate (CER: edits needed to fix the text, divided by its length) on the
+phrases in `IO/images/testPhrases/labels.tsv`. Recreate them with `python3 tools/generatePhrases.py --eval`.
 
 #### Test on Single Image
 ```bash
@@ -847,7 +870,6 @@ void tensorSoftmax(Tensor *out, Tensor *in) {
 // Testing
 #define STRESS_TRIALS   1000     // Robustness tests
 #define STRESS_NOISE    2        // Noisy pixels
-#define CONFUSION_TESTS 500      // Confusion matrix tests
 ```
 
 ### Dynamic Configuration

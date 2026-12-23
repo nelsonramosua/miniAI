@@ -19,10 +19,14 @@
 
 #define BATCH_SIZE      32       // mini-batch size
 
+#define VAL_INTERVAL      5      // passes between validation checks
+#define EARLY_STOP_PASSES 60     // stop after this many passes without a better validation score
+#define LOSS_SAMPLES      50     // samples behind the loss shown while training
+
 // --- Testing Parameters ---
 #define STRESS_TRIALS   1000
 #define STRESS_NOISE    2      // pixels to flip
-#define CONFUSION_TESTS 500
+#define PHRASE_LABELS   "IO/images/testPhrases/labels.tsv"
 
 // --- Benchmarking Parameters ---
 #define BENCHMARK_REPETITIONS 1

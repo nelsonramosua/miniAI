@@ -1,0 +1,97 @@
+#include "../../../headers/cli/Commands.h"
+#include "../../../headers/cli/Common.h"
+#include "../../../headers/dataset/Metrics.h"
+#include "../../../headers/image/ImageLoader.h"
+#include "../../../AIHeader.h"
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// Character error rate over the labelled phrases. labels.tsv columns:
+// image (relative to the file), dataset (alpha/digits), fonts (train/val/test), text
+static int evalPhrases(const CommandArgs *args, BaseModel *model, Arena *scratch) {
+    static const char *groups[] = { "train", "val", "test" };
+    FILE *f = fopen(PHRASE_LABELS, "r");
+    if (!f) { fprintf(stderr, "Error: Could not open %s\n", PHRASE_LABELS); return 1; }
+
+    int dirLen = (int)(strrchr(PHRASE_LABELS, '/') - PHRASE_LABELS);
+    const char *wantedData = args->dataset == DATASET_SPEC_DIGITS ? "digits" : "alpha";
+    int edits[3] = {0}, editsNoCase[3] = {0}, chars[3] = {0}, phrases[3] = {0};
+    int failed = 0;
+    char line[1024];
+
+    printf("\n--- PHRASES ---\n");
+    while (fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = '\0';
+        if (line[0] == '#' || line[0] == '\0') continue;
+        char *image = strtok(line, "\t"), *data = strtok(NULL, "\t");
+        char *fonts = strtok(NULL, "\t"), *text = strtok(NULL, "\t");
+        if (!text) { fprintf(stderr, "Error: malformed line in %s: %s\n", PHRASE_LABELS, line); failed = 1; continue; }
+        if (strcmp(data, wantedData) != 0) continue;
+
+        int g = 0;
+        while (g < 3 && strcmp(fonts, groups[g]) != 0) g++;
+        if (g == 3) { fprintf(stderr, "Error: unknown font group '%s' in %s\n", fonts, PHRASE_LABELS); failed = 1; continue; }
+        if (args->split != SPLIT_ALL && (int)args->split != g) continue;
+
+        char path[1024];
+        snprintf(path, sizeof(path), "%.*s/%s", dirLen, PHRASE_LABELS, image);
+        RawImage *img = imageLoad(path);
+        if (!img) { fprintf(stderr, "Error: Could not load %s\n", path); failed = 1; continue; }
+        CharSequence *seq = segmentPhrase(img, defaultSegmenterConfig(args->gridSize));
+        imageFree(img);
+
+        // A phrase that cannot be segmented counts as fully wrong, not as skipped
+        char *read = seq ? recognizeSequence(model, seq, charMapFor(args), scratch, NULL) : calloc(1, 1);
+        if (seq) freeCharSequence(seq);
+        if (!read) { failed = 1; continue; }
+
+        edits[g] += editDistance(text, read, 0);
+        editsNoCase[g] += editDistance(text, read, 1);
+        chars[g] += (int)strlen(text);
+        phrases[g]++;
+        if (args->verbose) printf("  %-28s \"%s\" -> \"%s\"\n", image, text, read);
+        free(read);
+    }
+    fclose(f);
+
+    for (int g = 0; g < 3; g++)
+        if (chars[g])
+            printf("%-5s fonts: CER %.1f%% (ignoring case %.1f%%), %d phrases, %d characters\n", groups[g],
+                   100.0f * edits[g] / chars[g], 100.0f * editsNoCase[g] / chars[g], phrases[g], chars[g]);
+    return failed;
+}
+
+int cmdEval(const CommandArgs *args) {
+    printf("=== EVALUATION MODE ===\n\n");
+    Arena *perm = arenaInit(16 * MB);
+    Arena *scratch = arenaInit(4 * MB);
+    Dataset *ds = NULL, *view = NULL;
+    int result = 1;
+    if (!perm || !scratch) { fprintf(stderr, "Error: Could not allocate memory\n"); goto cleanup; }
+
+    ds = openDataset(args);
+    if (!ds) goto cleanup;
+    BaseModel *model = openTrainedModel(args, perm);
+    if (!model) goto cleanup;
+
+    const char *splitName;
+    view = openEvalSplit(args, ds, &splitName);
+    Metrics m;
+    if (metricsEvaluate(model, view, scratch, &m) != 0) goto cleanup;
+    char title[64];
+    snprintf(title, sizeof(title), "CHARACTERS (%s)", splitName);
+    metricsPrint(&m, ds->charMap, title);
+    metricsFree(&m);
+
+    // Static models never see preprocessed images, so phrases do not apply to them
+    result = args->useStatic ? 0 : evalPhrases(args, model, scratch);
+
+cleanup:
+    if (view && view != ds) datasetFree(view);
+    datasetFree(ds);
+    arenaFree(perm);
+    arenaFree(scratch);
+    return result;
+}

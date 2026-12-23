@@ -9,6 +9,9 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- `eval` command: accuracy on held-out fonts and character error rate on labelled phrases. `--split train|val|test|all` applies to `eval` and `test`.
+- PNG datasets are split by font into training, validation and test. Training keeps the best validation checkpoint and stops early.
+- `make dataset`, `make dataset-download`, `make eval`; seeded dataset generation with a manifest of fonts.
 - **Polymorphic Model Interface**: New `ModelInterface.h` with virtual table dispatch supporting multiple model architectures through a common API (`modelForward`, `modelPredict`, `modelComputeLoss`, `modelAccumulateGradients`, `modelUpdateWeights`, `modelSaveBase`, `modelLoadBase`).
 - **Convolutional Neural Network (CNN)**: Full CNN implementation in `src/core/models/CNN.c` with convolution layers, ReLU activation, max pooling, and fully-connected layers. Supports automatic architecture scaling based on input size.
 - **FeedForward Model**: Refactored feed-forward network now implements the polymorphic interface in `src/core/models/FeedForward.c`.
@@ -22,15 +25,21 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Unit test suite with 9 suites and 160+ assertions covering Arena, Tensor, Grad, Shuffle, FeedForward Model, FeedForward Interface, CNN Model, CNN Interface, and ImagePreprocess. Run with `make unit-tests`.
 
 ### Removed
+- PNG training images and the built binary are no longer tracked in git (see `make dataset`).
+- `testPerfect` and the random confusion matrix, which checked one training image per class. Replaced by metrics over every sample.
 - **Legacy Model/Glue code**: Deleted `Model.h`, `Model.c`, `Glue.h`, `Glue.c`. All functionality now provided by the polymorphic model interface.
 - Model versioning in file format (backwards compatibility not needed).
 
 ### Changed
+- `benchmark` picks the best validation accuracy for PNG datasets instead of noise robustness on training images, skips the hidden-size sweep for CNN, and stores CNN results in a separate `_cnn` config file.
 - Renamed `*New()` functions in TestUtils to remove redundant suffix (`trainModel`, `testPerfect`, `testRobustness`, etc.).
 - Updated all command implementations (Train, Test, Benchmark, Recognize) to use the new BaseModel interface.
 - `trainModel` progress output now includes total passes (`Pass 500/3000`).
 
 ### Fixed
+- **Critical:** Training used ink = 0 while phrase segmentation produced ink = 1, so `recognize` read negatives of what the model had learned. **PNG models must be retrained.**
+- `--static` with a `--grid` other than the built-in size read past the end of the data; it is now rejected.
+- Training creates `IO/models` if missing and fails if the model cannot be saved.
 - **Critical:** Double `rand()` call in benchmark stress test caused random pixels to be read from one index and written to a different index. Both now flip the same pixel.
 - **Critical:** Learning rate decay in `runSingleExperiment` (benchmark) was `DECAY_STEP / outputSize` times faster than in `trainModel`. Both now decay at the same `DECAY_STEP` interval.
 - `actions/first-interaction`: altered workflow to work correctly.

@@ -944,6 +944,5 @@ CharSequence* segmentPhrase(RawImage *img, SegmenterConfig cfg) {
         return NULL;
     }
 
-    printf("Segmented %d elements (chars + spaces + newlines)\n", seq->count);
     return seq;
 }

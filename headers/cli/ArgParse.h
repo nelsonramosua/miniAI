@@ -2,11 +2,13 @@
 #define ARGPARSE_H
 
 #include "../core/ModelInterface.h"
+#include "../dataset/Dataset.h"
 
 // Command types
 typedef enum {
     CMD_TRAIN,
     CMD_TEST,
+    CMD_EVAL,
     CMD_BENCHMARK,
     CMD_RECOGNIZE,
     CMD_HELP,
@@ -39,6 +41,7 @@ typedef struct {
     const char *imageFile;     // Path to image file (for test/recognize)
     const char *configFile;    // Path to config file
     
+    DatasetSplit split;        // Which fonts test/eval measure (default: validation)
     int gridSize;              // Grid size (0 = auto-detect)
     int benchmarkReps;         // Benchmark repetitions (default 3)
     int loadModel;             // Load existing model (1) or train (0)

@@ -6,6 +6,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <dirent.h>
+#include <strings.h>
 
 // Character map constants
 const char *CHARMAP_DIGITS = "0123456789";
@@ -44,10 +45,120 @@ static float* loadAndPreprocess(const char *filename, PreprocessConfig cfg) {
     return processed;
 }
 
+// Held-out fonts. Lookalikes must stay on the same side, or the split leaks: Liberation
+// Sans/Serif are drawn after Arial/Times, so all four are training fonts.
+static const char *VAL_FONTS[]  = { "Comic", "Courier", "FreeMono", "Noto" };
+static const char *TEST_FONTS[] = { "Georgia", "Trebuc", "Ubuntu", "Roboto" };
+
+static int hasFontPrefix(const char *filename, const char *const *fonts, size_t count) {
+    for (size_t i = 0; i < count; i++)
+        if (strncasecmp(filename, fonts[i], strlen(fonts[i])) == 0) return 1;
+    return 0;
+}
+
+DatasetSplit datasetSplitForFile(const char *filename) {
+    if (hasFontPrefix(filename, VAL_FONTS, sizeof(VAL_FONTS) / sizeof(VAL_FONTS[0]))) return SPLIT_VAL;
+    if (hasFontPrefix(filename, TEST_FONTS, sizeof(TEST_FONTS) / sizeof(TEST_FONTS[0]))) return SPLIT_TEST;
+    return SPLIT_TRAIN;
+}
+
+// Allocates the sample arrays. Returns 0 on success.
+static int pngAllocArrays(Dataset *ds, int capacity) {
+    ds->png.samples = malloc((size_t)capacity * sizeof(float*));
+    ds->png.labels = malloc((size_t)capacity * sizeof(int));
+    ds->png.splits = malloc((size_t)capacity);
+    ds->png.numSamples = 0;
+    ds->png.capacity = capacity;
+    return (ds->png.samples && ds->png.labels && ds->png.splits) ? 0 : -1;
+}
+
+// Appends a sample, growing the arrays as needed. Returns 0 on success.
+static int pngAppend(Dataset *ds, float *sample, int label, DatasetSplit split) {
+    if (ds->png.numSamples >= ds->png.capacity) {
+        int capacity = ds->png.capacity * 2;
+        float **samples = realloc(ds->png.samples, (size_t)capacity * sizeof(float*));
+        if (samples) ds->png.samples = samples;
+        int *labels = realloc(ds->png.labels, (size_t)capacity * sizeof(int));
+        if (labels) ds->png.labels = labels;
+        unsigned char *splits = realloc(ds->png.splits, (size_t)capacity);
+        if (splits) ds->png.splits = splits;
+        if (!samples || !labels || !splits) return -1;
+        ds->png.capacity = capacity;
+    }
+    int n = ds->png.numSamples++;
+    ds->png.samples[n] = sample;
+    ds->png.labels[n] = label;
+    ds->png.splits[n] = (unsigned char)split;
+    return 0;
+}
+
+// Loads one file if it exists. Returns 1 if added, 0 if missing or unreadable, -1 if out of memory.
+static int pngAddFile(Dataset *ds, const char *path, int label, PreprocessConfig cfg) {
+    struct stat st;
+    if (stat(path, &st) != 0) return 0;
+    float *sample = loadAndPreprocess(path, cfg);
+    if (!sample) return 0;
+
+    const char *slash = strrchr(path, '/');
+    if (pngAppend(ds, sample, label, datasetSplitForFile(slash ? slash + 1 : path)) != 0) {
+        free(sample);
+        return -1;
+    }
+    return 1;
+}
+
+static int isPngFile(const struct dirent *entry) {
+    size_t len = strlen(entry->d_name);
+    return len >= 5 && strcmp(entry->d_name + len - 4, ".png") == 0;
+}
+
+// Directory order varies between machines; a fixed order keeps --seed meaningful
+static int byName(const struct dirent **a, const struct dirent **b) {
+    return strcmp((*a)->d_name, (*b)->d_name);
+}
+
+// Loads every image of one class. Returns how many, or -1 if out of memory.
+static int pngLoadClass(Dataset *ds, const char *dir, char c, int label, PreprocessConfig cfg) {
+    char path[1024];
+    int loaded = 0;
+
+    // dir/A/Font_N.png
+    snprintf(path, sizeof(path), "%s/%c", dir, c);
+    struct dirent **entries = NULL;
+    int n = scandir(path, &entries, isPngFile, byName);
+    int failed = 0;
+    for (int i = 0; i < n; i++) {
+        snprintf(path, sizeof(path), "%s/%c/%s", dir, c, entries[i]->d_name);
+        free(entries[i]);
+        int added = failed ? 0 : pngAddFile(ds, path, label, cfg);
+        if (added < 0) failed = 1;
+        else loaded += added;
+    }
+    if (n >= 0) free(entries);
+    if (failed) return -1;
+    if (loaded > 0) return loaded;
+
+    // Older flat layout: dir/A.png, or dir/065_A.png and dir/065_A_vN.png for 16x16
+    if (ds->gridSize != 16) {
+        snprintf(path, sizeof(path), "%s/%c.png", dir, c);
+        return pngAddFile(ds, path, label, cfg);
+    }
+    snprintf(path, sizeof(path), "%s/%03d_%c.png", dir, (int)c, c);
+    loaded = pngAddFile(ds, path, label, cfg);
+    for (int v = 1; loaded >= 0 && v <= 50; v++) {
+        snprintf(path, sizeof(path), "%s/%03d_%c_v%d.png", dir, (int)c, c, v);
+        int added = pngAddFile(ds, path, label, cfg);
+        if (added < 0) return -1;
+        if (added == 0) break;
+        loaded++;
+    }
+    return loaded;
+}
+
 Dataset* datasetCreatePNG(const char *dir, int gridSize, 
                          int outputSize, const char *name,
                          const char *saveFile, const char *charMap) {
-    Dataset *ds = (Dataset*)malloc(sizeof(Dataset));
+    Dataset *ds = (Dataset*)calloc(1, sizeof(Dataset));
     if (!ds) return NULL;
     
     ds->type = DATASET_PNG;
@@ -57,135 +168,50 @@ Dataset* datasetCreatePNG(const char *dir, int gridSize,
     ds->name = name;
     ds->saveFile = saveFile;
     ds->charMap = charMap;
-    ds->isStatic = 0;  // PNG dataset, not static
+    ds->png.ownsSamples = 1;
     
-    int numChars = strlen(charMap);
-    
-    // Initial capacity: assume up to 20 variants per class
-    int initialCapacity = numChars * 20;
-    ds->png.samples = (float**)malloc(initialCapacity * sizeof(float*));
-    ds->png.labels = (int*)malloc(initialCapacity * sizeof(int));
-    if (!ds->png.samples || !ds->png.labels) {
-        free(ds->png.samples);
-        free(ds->png.labels);
-        free(ds);
-        return NULL;
-    }
-    
-    ds->png.numSamples = 0;
-    ds->png.capacity = initialCapacity;
-    
+    int numChars = (int)strlen(charMap);
     PreprocessConfig cfg = {
         .targetSize = gridSize,
         .threshold = 0.5f,
         .invertColors = -1  // auto-detect; output is always ink = 1
     };
-    
+
     int classesLoaded = 0;
-    
-    for (int i = 0; i < numChars; i++) {
-        char filename[1024];
-        char c = charMap[i];
-        int variantsForClass = 0;
-        
-        // === NEW: Try directory-based format first (e.g., dir/e/*.png) ===
-        char charDir[512];
-        snprintf(charDir, sizeof(charDir), "%s/%c", dir, c);
-        
-        struct stat st;
-        if (stat(charDir, &st) == 0 && S_ISDIR(st.st_mode)) {
-            // Scan directory for all PNG files
-            DIR *d = opendir(charDir);
-            if (d) {
-                struct dirent *entry;
-                while ((entry = readdir(d)) != NULL) {
-                    // Check for .png extension
-                    size_t len = strlen(entry->d_name);
-                    if (len < 5) continue;
-                    if (strcmp(entry->d_name + len - 4, ".png") != 0) continue;
-                    
-                    snprintf(filename, sizeof(filename), "%s/%s", charDir, entry->d_name);
-                    
-                    float *processed = loadAndPreprocess(filename, cfg);
-                    if (processed) {
-                        // Grow arrays if needed
-                        if (ds->png.numSamples >= ds->png.capacity) {
-                            ds->png.capacity *= 2;
-                            float **tmpS = realloc(ds->png.samples, ds->png.capacity * sizeof(float*));
-                            int   *tmpL  = realloc(ds->png.labels,  ds->png.capacity * sizeof(int));
-                            if (!tmpS || !tmpL) { free(processed); break; }
-                            ds->png.samples = tmpS;
-                            ds->png.labels  = tmpL;
-                        }
-                        ds->png.samples[ds->png.numSamples] = processed;
-                        ds->png.labels[ds->png.numSamples] = i;
-                        ds->png.numSamples++;
-                        variantsForClass++;
-                    }
-                }
-                closedir(d);
-            }
-        }
-        
-        // === OLD: Fall back to flat file format (048_0.png) ===
-        if (variantsForClass == 0) {
-            if (gridSize == 16) {
-                snprintf(filename, sizeof(filename), "%s/%03d_%c.png", dir, (int)c, c);
-            } else {
-                snprintf(filename, sizeof(filename), "%s/%c.png", dir, c);
-            }
-            
-            if (stat(filename, &st) == 0) {
-                float *processed = loadAndPreprocess(filename, cfg);
-                if (processed) {
-                    if (ds->png.numSamples >= ds->png.capacity) {
-                        ds->png.capacity *= 2;
-                        float **tmpS = realloc(ds->png.samples, ds->png.capacity * sizeof(float*));
-                        int   *tmpL  = realloc(ds->png.labels,  ds->png.capacity * sizeof(int));
-                        if (!tmpS || !tmpL) { free(processed); break; }
-                        ds->png.samples = tmpS;
-                        ds->png.labels  = tmpL;
-                    }
-                    ds->png.samples[ds->png.numSamples] = processed;
-                    ds->png.labels[ds->png.numSamples] = i;
-                    ds->png.numSamples++;
-                    variantsForClass++;
-                }
-            }
-            
-            // Try variant format: 048_0_v1.png, etc.
-            if (gridSize == 16) {
-                for (int v = 1; v <= 50; v++) {
-                    snprintf(filename, sizeof(filename), "%s/%03d_%c_v%d.png", dir, (int)c, c, v);
-                    if (stat(filename, &st) != 0) break;
-                    
-                    float *processed = loadAndPreprocess(filename, cfg);
-                    if (processed) {
-                        if (ds->png.numSamples >= ds->png.capacity) {
-                            ds->png.capacity *= 2;
-                            float **tmpS = realloc(ds->png.samples, ds->png.capacity * sizeof(float*));
-                            int   *tmpL  = realloc(ds->png.labels,  ds->png.capacity * sizeof(int));
-                            if (!tmpS || !tmpL) { free(processed); break; }
-                            ds->png.samples = tmpS;
-                            ds->png.labels  = tmpL;
-                        }
-                        ds->png.samples[ds->png.numSamples] = processed;
-                        ds->png.labels[ds->png.numSamples] = i;
-                        ds->png.numSamples++;
-                        variantsForClass++;
-                    }
-                }
-            }
-        }
-        
-        if (variantsForClass > 0) {
-            classesLoaded++;
-        }
+    int ok = pngAllocArrays(ds, numChars * 20) == 0;
+    for (int i = 0; ok && i < numChars; i++) {
+        int loaded = pngLoadClass(ds, dir, charMap[i], i, cfg);
+        ok = loaded >= 0;
+        classesLoaded += loaded > 0;
+    }
+    if (!ok) {
+        fprintf(stderr, "Error: Out of memory loading %s\n", dir);
+        datasetFree(ds);
+        return NULL;
     }
     
     printf("Loaded %d samples (%d classes) from %s\n", ds->png.numSamples, classesLoaded, dir);
-    
     return ds;
+}
+
+Dataset* datasetSplit(Dataset *ds, DatasetSplit split) {
+    if (!ds || ds->type != DATASET_PNG) return NULL;
+
+    int count = 0;
+    for (int i = 0; i < ds->png.numSamples; i++)
+        count += split == SPLIT_ALL || ds->png.splits[i] == split;
+    if (count == 0) return NULL;
+
+    Dataset *view = malloc(sizeof(Dataset));
+    if (!view) return NULL;
+    *view = *ds;
+    view->png.ownsSamples = 0;
+    if (pngAllocArrays(view, count) != 0) { datasetFree(view); return NULL; }
+
+    for (int i = 0; i < ds->png.numSamples; i++)
+        if (split == SPLIT_ALL || ds->png.splits[i] == split)
+            pngAppend(view, ds->png.samples[i], ds->png.labels[i], ds->png.splits[i]);
+    return view;
 }
 
 // ===== PHRASE DATASET =====
@@ -223,6 +249,7 @@ Dataset* datasetCreatePhrase(const char *imagePath, int gridSize,
         return NULL;
     }
     
+    printf("Segmented %d elements (chars + spaces + newlines)\n", seq->count);
     ds->phrase.sequence = seq;
     ds->phrase.imagePath = strdup(imagePath);
     
@@ -329,17 +356,11 @@ void datasetFree(Dataset *ds) {
             break;
             
         case DATASET_PNG:
-            if (ds->png.samples) {
-                for (int i = 0; i < ds->png.numSamples; i++) {
-                    if (ds->png.samples[i]) {
-                        free(ds->png.samples[i]);
-                    }
-                }
-                free(ds->png.samples);
-            }
-            if (ds->png.labels) {
-                free(ds->png.labels);
-            }
+            if (ds->png.samples && ds->png.ownsSamples)
+                for (int i = 0; i < ds->png.numSamples; i++) free(ds->png.samples[i]);
+            free(ds->png.samples);
+            free(ds->png.labels);
+            free(ds->png.splits);
             break;
             
         case DATASET_PHRASE:

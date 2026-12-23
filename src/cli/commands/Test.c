@@ -1,17 +1,15 @@
 #include "../../../headers/cli/Commands.h"
-#include "../../../headers/dataset/Dataset.h"
+#include "../../../headers/cli/Common.h"
+#include "../../../headers/dataset/Metrics.h"
 #include "../../../headers/dataset/TestUtils.h"
 #include "../../../headers/core/ModelInterface.h"
 #include "../../../headers/utils/Utils.h"
 #include "../../../headers/image/ImageLoader.h"
 #include "../../../headers/image/ImagePreprocess.h"
 #include "../../../AIHeader.h"
-#include "../../../IO/MemoryDatasets.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-extern TrainingConfig g_trainConfig;
 
 // Forward declarations
 static int testSingleImage(const CommandArgs *args);
@@ -54,43 +52,11 @@ static int testSingleImage(const CommandArgs *args) {
         return 1;
     }
     
-    // Determine output size and character map
-    const char *charMap;
-    int outputSize;
-    
-    if (args->dataset == DATASET_SPEC_DIGITS) {
-        charMap = CHARMAP_DIGITS;
-        outputSize = 10;
-    } else {
-        charMap = CHARMAP_ALPHA;
-        outputSize = 62;
-    }
-    
+    const char *charMap = charMapFor(args);
+    int outputSize = (int)strlen(charMap);
     int inputSize = args->gridSize * args->gridSize;
-
-    // Load best configuration if available (for correct hidden size)
-    char configFile[256];
-    const char *datasetName = args->dataset == DATASET_SPEC_DIGITS ? "digits" : "alpha";
-    const char *datasetType = args->useStatic ? "static" : "png";
-    snprintf(configFile, sizeof(configFile), "IO/configs/best_config_%s_%s.txt",
-             datasetName, datasetType);
-    loadBestConfig(configFile);
-    
-    // Create model using new interface
-    printf("Model type: %s\n", modelTypeName(args->modelType));
-    BaseModel *model = createModel(perm, args->modelType, inputSize, g_trainConfig.hiddenSize, outputSize);
-    
+    BaseModel *model = openTrainedModel(args, perm);
     if (!model) {
-        fprintf(stderr, "Error: Could not create model\n");
-        arenaFree(perm);
-        arenaFree(scratch);
-        return 1;
-    }
-    
-    // Load model
-    printf("Loading model from %s\n", args->modelFile);
-    if (modelLoadBase(model, args->modelFile) != 0) {
-        fprintf(stderr, "Error: Could not load model\n");
         arenaFree(perm);
         arenaFree(scratch);
         return 1;
@@ -170,108 +136,33 @@ static int testSingleImage(const CommandArgs *args) {
 }
 
 static int testDataset(const CommandArgs *args) {
-    printf("Testing on dataset\n\n");
-    
-    // Create arenas
     Arena *perm = arenaInit(16 * MB);
     Arena *scratch = arenaInit(4 * MB);
-    
-    if (!perm || !scratch) {
-        fprintf(stderr, "Error: Could not allocate memory\n");
-        return 1;
-    }
-    
-    // Determine dataset parameters
-    const char *charMap;
-    int outputSize;
-    
-    if (args->dataset == DATASET_SPEC_DIGITS) {
-        charMap = CHARMAP_DIGITS;
-        outputSize = 10;
-    } else {
-        charMap = CHARMAP_ALPHA;
-        outputSize = 62;
-    }
-    
-    // Create dataset
-    Dataset *ds = NULL;
-    
-    if (args->useStatic) {
-        // Static in-memory dataset
-        printf("Dataset: Static in-memory\n");
-        printf("Grid: %dx%d (%d inputs)\n", args->gridSize, args->gridSize, args->gridSize * args->gridSize);
-        printf("Classes: %d\n\n", outputSize);
-        
-        float *data = (args->dataset == DATASET_SPEC_DIGITS) ? (float*)digits : (float*)dataset;
-        ds = datasetCreateMemory(args->gridSize * args->gridSize, outputSize, args->gridSize,
-                                data, args->dataset == DATASET_SPEC_DIGITS ? "DIGITS" : "ALPHANUMERIC",
-                                args->modelFile, charMap);
-    } else if (args->dataPath) {
-        // PNG directory
-        printf("Dataset: PNG from %s\n", args->dataPath);
-        printf("Grid: %dx%d (%d inputs)\n", args->gridSize, args->gridSize, args->gridSize * args->gridSize);
-        printf("Classes: %d\n\n", outputSize);
-        
-        ds = datasetCreatePNG(args->dataPath, args->gridSize, outputSize,
-                             args->dataset == DATASET_SPEC_DIGITS ? "DIGITS" : "ALPHANUMERIC",
-                             args->modelFile, charMap);
-    } else {
-        fprintf(stderr, "Error: No dataset specified (use --static or --data)\n");
-        arenaFree(perm);
-        arenaFree(scratch);
-        return 1;
-    }
-    
-    if (!ds) {
-        fprintf(stderr, "Error: Could not create dataset\n");
-        arenaFree(perm);
-        arenaFree(scratch);
-        return 1;
-    }
+    Dataset *ds = NULL, *view = NULL;
+    int result = 1;
+    if (!perm || !scratch) { fprintf(stderr, "Error: Could not allocate memory\n"); goto cleanup; }
 
-    // Load best configuration if available (for correct hidden size)
-    char configFile[256];
-    const char *datasetName = args->dataset == DATASET_SPEC_DIGITS ? "digits" : "alpha";
-    const char *datasetType = args->useStatic ? "static" : "png";
-    snprintf(configFile, sizeof(configFile), "IO/configs/best_config_%s_%s.txt",
-             datasetName, datasetType);
-    loadBestConfig(configFile);
-    
-    // Create model using new interface
-    printf("Model type: %s\n", modelTypeName(args->modelType));
-    BaseModel *model = createModel(perm, args->modelType, ds->inputSize, g_trainConfig.hiddenSize, ds->outputSize);
-    
-    if (!model) {
-        fprintf(stderr, "Error: Could not create model\n");
-        datasetFree(ds);
-        arenaFree(perm);
-        arenaFree(scratch);
-        return 1;
-    }
-    
-    printf("Input: %d, Hidden: %d, Output: %d\n", ds->inputSize, g_trainConfig.hiddenSize, ds->outputSize);
-    printf("Loading model from %s\n\n", args->modelFile);
+    ds = openDataset(args);
+    if (!ds) goto cleanup;
+    BaseModel *model = openTrainedModel(args, perm);
+    if (!model) goto cleanup;
 
-    // Load model
-    if (modelLoadBase(model, args->modelFile) != 0) {
-        fprintf(stderr, "Error: Could not load model\n");
-        datasetFree(ds);
-        arenaFree(perm);
-        arenaFree(scratch);
-        return 1;
-    }
-    
-    // Run full test suite
-    testPerfect(model, ds, scratch);
-    testRobustness(model, ds, scratch);
-    visualDemo(model, ds, scratch);
-    displayConfusionMatrix(model, ds, scratch);
-    
-    // Cleanup
+    const char *splitName;
+    view = openEvalSplit(args, ds, &splitName);
+    Metrics m;
+    if (metricsEvaluate(model, view, scratch, &m) != 0) goto cleanup;
+    metricsPrint(&m, ds->charMap, splitName);
+    metricsFree(&m);
+    testRobustness(model, view, scratch);
+    visualDemo(model, view, scratch);
+
+    printf("\nTesting complete!\n");
+    result = 0;
+
+cleanup:
+    if (view && view != ds) datasetFree(view);
     datasetFree(ds);
     arenaFree(perm);
     arenaFree(scratch);
-    
-    printf("\nTesting complete!\n");
-    return 0;
+    return result;
 }

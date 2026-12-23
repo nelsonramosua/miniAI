@@ -6,12 +6,13 @@
 #include "../core/Arena.h"
 
 // Training functions
-void trainModel(BaseModel *model, Dataset *ds, Arena *scratch);
+// Trains on `train` and writes the model to `saveFile`. With `val`, keeps the weights that scored best
+// on it, stops once it no longer improves, and returns that accuracy in percent.
+// Without `val` it runs every pass and returns 0. Returns a negative value on failure.
+float trainModel(BaseModel *model, Dataset *train, Dataset *val, Arena *scratch, const char *saveFile);
 
 // Testing functions
-void testPerfect(BaseModel *model, Dataset *ds, Arena *scratch);
 void testRobustness(BaseModel *model, Dataset *ds, Arena *scratch);
-void displayConfusionMatrix(BaseModel *model, Dataset *ds, Arena *scratch);
 void visualDemo(BaseModel *model, Dataset *ds, Arena *scratch);
 
 // Benchmark functions
@@ -22,12 +23,10 @@ typedef struct {
     float stdDev;
 } BenchmarkResult;
 
-void runBenchmark(Dataset *ds, Arena *perm, Arena *scratch, int repetitions, ModelType modelType);
-BenchmarkResult runSingleExperiment(int hiddenSize, float lr, Dataset *ds, 
-                                    Arena *perm, Arena *scratch, int repetitions,
-                                    ModelType modelType);
+int runBenchmark(Dataset *ds, Arena *perm, Arena *scratch, int repetitions, ModelType modelType);
 
 // Configuration management
+void bestConfigPath(char *out, size_t size, int isDigits, int isStatic, ModelType modelType);
 void loadBestConfig(const char *configFile);
 void saveBestConfig(const char *configFile, int hiddenSize, float lr);
 

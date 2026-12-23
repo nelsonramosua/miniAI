@@ -9,7 +9,69 @@ CHAR_SIZE = 16
 MARGIN_RATIO = 0.85
 OUTPUT_DIR = "IO/testPhrases"
 
+# Evaluation phrases: ordinary text lines in fonts the model never trains on. The fonts
+# match VAL_FONTS and TEST_FONTS in src/dataset/Dataset.c.
+EVAL_DIR = "IO/images/testPhrases"
+EVAL_FONTS = {
+    "val": ["msttcorefonts/Comic_Sans_MS.ttf", "msttcorefonts/Courier_New.ttf"],
+    "test": ["msttcorefonts/Georgia.ttf", "msttcorefonts/Trebuchet_MS.ttf",
+             "ubuntu/Ubuntu-R.ttf", "ubuntu/UbuntuMono-R.ttf"],
+}
+EVAL_TEXTS = {
+    "alpha": ["Hello World", "The quick brown fox", "jumps over the lazy dog", "Room 42 is open",
+              "Pack my box with five", "dozen liquor jugs", "Invoice 2024 total 1375", "PORTO LISBOA"],
+    "digits": ["0123456789", "31415 92653", "2024 1987", "60 48 75"],
+}
+# Text of the older images in EVAL_DIR. crazy2.png is random and its text was never recorded.
+ARIAL_LABELS = [
+    ("hello_train.png", "alpha", "HELLO"),
+    ("world_train.png", "alpha", "WORLD"),
+    ("mixed_train.png", "alpha", "Test123"),
+    ("hello_world_train.png", "alpha", "HELLO WORLD"),
+    ("full_test_train.png", "alpha", "ABC abc 123"),
+    ("aed_train.png", "alpha", "AEDproject"),
+    ("nelraf.png", "alpha", "NeLsOn e Eng RaFeIrO"),
+    ("crazy1.png", "alpha", "a1b2C3D4f5C 6 7 fF gG9HjitI HNijk"),
+    ("crazy_train.png", "alpha", "CrAzY xYz 987 QwErTy"),
+    ("digits_train.png", "digits", "12345"),
+    ("digits2_train.png", "digits", "67890"),
+    ("all_digits_train.png", "digits", "0123456789"),
+]
+
+def render_line(text, font_path, size):
+    """Render a text line the way a document would: natural spacing, antialiased."""
+    font = ImageFont.truetype(font_path, size)
+    left, top, right, bottom = font.getbbox(text)
+    pad = size // 2
+    img = Image.new("L", (right - left + 2 * pad, bottom - top + 2 * pad), 255)
+    ImageDraw.Draw(img).text((pad - left, pad - top), text, fill=0, font=font)
+    return img
+
+def generate_eval_phrases():
+    """Write the held-out phrases and labels.tsv, which `miniAI eval` reads."""
+    rows = [(name, data, "train", text) for name, data, text in ARIAL_LABELS]
+    sizes = [24, 32, 48]
+    for split, fonts in EVAL_FONTS.items():
+        os.makedirs(os.path.join(EVAL_DIR, split), exist_ok=True)
+        for font in fonts:
+            stem = os.path.splitext(os.path.basename(font))[0]
+            for data, texts in EVAL_TEXTS.items():
+                for i, text in enumerate(texts):
+                    name = f"{split}/{stem}_{data}{i}.png"
+                    img = render_line(text, "/usr/share/fonts/truetype/" + font, sizes[i % len(sizes)])
+                    img.save(os.path.join(EVAL_DIR, name), optimize=True)
+                    rows.append((name, data, split, text))
+    with open(os.path.join(EVAL_DIR, "labels.tsv"), "w") as f:
+        f.write("# image\tdataset\tfonts\ttext (written by tools/generatePhrases.py --eval)\n")
+        for row in rows:
+            f.write("\t".join(row) + "\n")
+    print(f"Wrote {len(rows)} labelled phrases to {EVAL_DIR}/labels.tsv")
+
 def main():
+    if sys.argv[1:] == ["--eval"]:
+        generate_eval_phrases()
+        return
+
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     
     # Test phrases to generate - 16x16 for alphanumeric

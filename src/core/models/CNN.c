@@ -931,7 +931,6 @@ static int cnnSave(BaseModel *self, const char *filename) {
     }
     
     fclose(f);
-    printf("CNN model saved to %s\n", filename);
     return 0;
 }
 
@@ -1050,7 +1049,6 @@ static int cnnLoad(BaseModel *self, const char *filename) {
     }
     
     fclose(f);
-    printf("CNN model loaded from %s\n", filename);
     return 0;
 }
 

@@ -429,8 +429,6 @@ static int ffSave(BaseModel *self, const char *filename) {
     }
     
     fclose(f);
-    printf("Model saved to %s (FeedForward: %d -> %d -> %d)\n", 
-           filename, self->inputSize, ff->hiddenSize, self->outputSize);
     return 0;
 }
 
@@ -502,7 +500,6 @@ static int ffLoad(BaseModel *self, const char *filename) {
         }
         
         fclose(f);
-        printf("Model loaded from %s (legacy format)\n", filename);
         return 0;
     }
     
@@ -557,7 +554,6 @@ static int ffLoad(BaseModel *self, const char *filename) {
     }
     
     fclose(f);
-    printf("Model loaded from %s (FeedForward)\n", filename);
     return 0;
 }
 

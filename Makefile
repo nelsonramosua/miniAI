@@ -120,9 +120,9 @@ $(TARGET): $(OBJ_ALL)
 
 # Build and run unit test binary
 # Test sources are compiled directly in a single command.
-unit-tests: $(OBJ_CORE) $(OBJ_CORE_MODELS) $(OBJ_IMAGE) $(OBJ_UTILS) | $(OBJDIR)
+unit-tests: $(OBJ_CORE) $(OBJ_CORE_MODELS) $(OBJ_DATASET) $(OBJ_IMAGE) $(OBJ_UTILS) | $(OBJDIR)
 	@echo "Compiling and linking test binary..."
-	$(CC) $(CFLAGS) $(TEST_SRCS) $(OBJ_CORE) $(OBJ_CORE_MODELS) $(OBJ_IMAGE) $(OBJ_UTILS) \
+	$(CC) $(CFLAGS) $(TEST_SRCS) $(OBJ_CORE) $(OBJ_CORE_MODELS) $(OBJ_DATASET) $(OBJ_IMAGE) $(OBJ_UTILS) \
 		-o $(TARGET_TESTS) $(LDFLAGS) $(LIBS)
 	@echo ""
 	@./$(TARGET_TESTS)
@@ -202,6 +202,10 @@ test-image-digits: $(TARGET)
 	else \
 		./$(TARGET) test --image $(IMG) --dataset digits; \
 	fi
+
+# Accuracy on held-out fonts plus character error rate on phrases (SPLIT=val|test|train|all)
+eval: $(TARGET)
+	@./$(TARGET) eval --data --split $(or $(SPLIT),val)
 
 benchmark: $(TARGET)
 	@echo "Usage examples:"
@@ -359,7 +363,7 @@ help:
 	train train-static-digits train-static train-png train-png-digits \
 	train-resume-static train-resume-static-digits train-resume-png train-resume-png-digits \
 	test test-static test-static-digits test-png test-png-digits test-image test-image-digits \
-	benchmark benchmark-static benchmark-static-digits benchmark-png benchmark-png-digits \
+	eval benchmark benchmark-static benchmark-static-digits benchmark-png benchmark-png-digits \
 	recognize recognize-phrase \
 	dataset dataset-archive dataset-download \
 	structure loc help

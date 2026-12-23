@@ -11,6 +11,7 @@ void printUsage(const char *progName) {
     printf("Commands:\n");
     printf("  train      Train a new model\n");
     printf("  test       Test an existing model (on dataset or specific image)\n");
+    printf("  eval       Measure accuracy on unseen fonts and character error rate on phrases\n");
     printf("  benchmark  Run hyperparameter optimization\n");
     printf("  recognize  Recognize characters/phrases in images\n");
     printf("  help       Show this help message\n");
@@ -27,6 +28,7 @@ void printUsage(const char *progName) {
     printf("  --static            Use static in-memory dataset\n");
     printf("  --model <path>      Path to model file\n");
     printf("  --image <path>      Path to image file (optional for test, required for recognize)\n");
+    printf("  --split <fonts>     Fonts used by test and eval: train, val, test, all (default: val)\n");
     printf("  --grid <size>       Grid size: 8 or 16 (default: auto)\n\n");
     
     printf("Training Options:\n");
@@ -138,6 +140,7 @@ CommandArgs parseArgs(int argc, char **argv) {
         .modelFile = NULL,
         .imageFile = NULL,
         .configFile = NULL,
+        .split = SPLIT_VAL,
         .gridSize = 0,
         .benchmarkReps = 3,
         .loadModel = 0,
@@ -158,6 +161,8 @@ CommandArgs parseArgs(int argc, char **argv) {
         args.command = CMD_TRAIN;
     } else if (strcmp(cmd, "test") == 0) {
         args.command = CMD_TEST;
+    } else if (strcmp(cmd, "eval") == 0) {
+        args.command = CMD_EVAL;
     } else if (strcmp(cmd, "benchmark") == 0 || strcmp(cmd, "bench") == 0) {
         args.command = CMD_BENCHMARK;
     } else if (strcmp(cmd, "recognize") == 0 || strcmp(cmd, "rec") == 0) {
@@ -205,6 +210,18 @@ CommandArgs parseArgs(int argc, char **argv) {
             args.imageFile = argv[++i]; i++;
         } else if (strcmp(argv[i], "--config") == 0 && i + 1 < argc) {
             args.configFile = argv[++i]; i++;
+        } else if (strcmp(argv[i], "--split") == 0 && i + 1 < argc) {
+            static const char *names[] = { "train", "val", "test", "all" };
+            int s = 0;
+            i++;
+            while (s < 4 && strcmp(argv[i], names[s]) != 0) s++;
+            if (s == 4) {
+                fprintf(stderr, "Error: --split must be train, val, test or all (got '%s')\n", argv[i]);
+                args.command = CMD_INVALID;
+                return args;
+            }
+            args.split = (DatasetSplit)s;
+            i++;
         } else if (strcmp(argv[i], "--grid") == 0 && i + 1 < argc) {
             args.gridSize = atoi(argv[++i]); i++;
         } else if (strcmp(argv[i], "--reps") == 0 && i + 1 < argc) {
