@@ -6,6 +6,7 @@
 #define FLAT_STEP 3          // neighbours that differ by at most this belong to the same background
 #define PANEL_AREA 4096      // wide or high plain areas this large are background
 #define INK_CONTRAST 40      // from the background, to be a letter
+#define MARK_LEVEL 160       // on photographs, letters are lighter than this, or as dark
 #define MAX_LETTER 160       // taller things are pictures
 
 static int minI(int a, int b) { return a < b ? a : b; }
@@ -126,10 +127,35 @@ cleanup:
     return result;
 }
 
+int isolateMarks(const uint8_t *gray, int width, int height, int light, uint8_t *marks) {
+    int total = width * height, n = 0;
+    for (int i = 0; i < total; i++) {
+        int level = light ? gray[i] : 255 - gray[i];
+        marks[i] = level <= MARK_LEVEL ? 255 : (uint8_t)(255 - (level - MARK_LEVEL) * 255 / (255 - MARK_LEVEL));
+    }
+    int *label = malloc((size_t)total * sizeof(int));
+    Region *regions = label ? findRegions(marks, width, height, -1, label, &n) : NULL;
+    for (int i = 0; regions && i < total; i++) {   // the sky is no letter
+        if (label[i] < 0) continue;
+        GlyphBox b = regions[label[i]].box;
+        if (b.y1 - b.y0 >= MAX_LETTER || b.x1 - b.x0 >= 2 * MAX_LETTER) marks[i] = 255;
+    }
+    int result = regions ? 0 : -1;
+    free(regions);
+    free(label);
+    return result;
+}
+
 // ---- Letters to pieces ----
 
+// Connected shapes that belong together: first letters, in the end pieces of text
+typedef struct {
+    GlyphBox box;
+    int shapes;
+} Group;
+
 static int byLeft(const void *a, const void *b) {
-    const GlyphBox *p = a, *q = b;
+    const GlyphBox *p = &((const Group*)a)->box, *q = &((const Group*)b)->box;
     return p->x0 != q->x0 ? p->x0 - q->x0 : p->y0 - q->y0;
 }
 
@@ -179,49 +205,61 @@ static void unite(int *parent, int i, int k) {
     parent[maxI(p, q)] = minI(p, q);
 }
 
+// Whether a shape stands alone and is far larger than the letters of the page
+static int isPicture(const Group *g, int usual) {
+    return g->shapes == 1 && heightOf(g->box) > 3 * usual;
+}
+
 // The letter a mark belongs to: the nearest, so that pieces of an underline do not tie two lines
 // together. Returns -1 if there is none.
-static int letterOf(const GlyphBox *boxes, int n, int mark) {
-    GlyphBox m = boxes[mark];
+static int letterOf(const Group *groups, int n, int mark, int usual) {
+    GlyphBox m = groups[mark].box;
     int best = -1, nearest = 0;
-    for (int i = 0; i < n && boxes[i].x0 - m.x1 <= MAX_LETTER; i++) {
-        GlyphBox b = boxes[i];
+    for (int i = 0; i < n && groups[i].box.x0 - m.x1 <= MAX_LETTER; i++) {
+        GlyphBox b = groups[i].box;
         int aside = maxI(0, maxI(b.x0 - m.x1, m.x0 - b.x1)), above = maxI(0, maxI(b.y0 - m.y1, m.y0 - b.y1));
-        if (i == mark || aside > heightOf(b) || !isMarkOf(m, b)) continue;
+        if (i == mark || isPicture(&groups[i], usual) || aside > heightOf(b) || !isMarkOf(m, b)) continue;
         int distance = aside + 2 * above;
         if (best < 0 || distance < nearest) { best = i; nearest = distance; }
     }
     return best;
 }
 
-// Joins boxes, sorted by their left side, that belong together. Returns how many are left.
-static int joinBoxes(GlyphBox *boxes, int n, int *parent, Join how) {
+// Joins groups, sorted by their left side, that belong together. Returns how many are left.
+static int joinGroups(Group *groups, int n, int *parent, int usual, Join how) {
     for (int i = 0; i < n; i++) parent[i] = i;
     for (int i = 0; i < n; i++) {
         if (how == JOIN_MARKS) {
-            int letter = letterOf(boxes, n, i);
+            int letter = letterOf(groups, n, i, usual);
             if (letter >= 0) unite(parent, i, letter);
             continue;
         }
-        for (int k = i + 1; k < n && boxes[k].x0 - boxes[i].x1 <= 2 * MAX_LETTER; k++) {
+        GlyphBox a = groups[i].box;
+        for (int k = i + 1; k < n && groups[k].box.x0 - a.x1 <= 2 * MAX_LETTER; k++) {
+            GlyphBox b = groups[k].box;
             if (how == JOIN_INSIDE) {
-                if (isInside(boxes[i], boxes[k])) unite(parent, i, k);
+                if (isInside(a, b) && !isPicture(&groups[i], usual) && !isPicture(&groups[k], usual)) unite(parent, i, k);
                 continue;
             }
-            int gap = boxes[k].x0 - boxes[i].x1, high = maxI(heightOf(boxes[i]), heightOf(boxes[k]));
+            int gap = b.x0 - a.x1, high = maxI(heightOf(a), heightOf(b));
             // Words may be further apart; what stands above or below is not beside
-            if (gap * 4 >= -high && gap * 2 <= high * (how == JOIN_WORDS ? 3 : 2) && sideBySide(boxes[i], boxes[k])) unite(parent, i, k);
+            if (gap * 4 >= -high && gap * 2 <= high * (how == JOIN_WORDS ? 3 : 2) && sideBySide(a, b)) unite(parent, i, k);
         }
     }
-    for (int i = 0; i < n; i++) if (rootOf(parent, i) != i) growBox(&boxes[rootOf(parent, i)], boxes[i]);
+    for (int i = 0; i < n; i++) {
+        int root = rootOf(parent, i);
+        if (root == i) continue;
+        growBox(&groups[root].box, groups[i].box);
+        groups[root].shapes += groups[i].shapes;
+    }
     int kept = 0;
-    for (int i = 0; i < n; i++) if (parent[i] == i) boxes[kept++] = boxes[i];
-    qsort(boxes, (size_t)kept, sizeof(GlyphBox), byLeft);
+    for (int i = 0; i < n; i++) if (parent[i] == i) groups[kept++] = groups[i];
+    qsort(groups, (size_t)kept, sizeof(Group), byLeft);
     return kept;
 }
 
-// Puts pieces in reading order by laying out their boxes as a page
-static int orderPieces(TextPiece *pieces, int n, int width, int height) {
+// Lays out the boxes of the pieces as a page
+int orderPieces(TextPiece *pieces, int n, int width, int height) {
     int count = 0;
     uint8_t *page = malloc((size_t)width * (size_t)height);
     if (!page) return -1;
@@ -254,40 +292,51 @@ static int orderPieces(TextPiece *pieces, int n, int width, int height) {
     return 0;
 }
 
+// The middle height of the shapes that can be letters; specks do not count
+static int usualHeight(const Group *groups, int n) {
+    int count[MAX_LETTER + 1] = {0}, total = 0, seen = 0, height = 5;
+    for (int i = 0; i < n; i++) {
+        int h = heightOf(groups[i].box);
+        if (h >= 5) { count[minI(h, MAX_LETTER)]++; total++; }
+    }
+    while (height < MAX_LETTER && (seen += count[height]) * 2 < total) height++;
+    return height;
+}
+
 TextPiece* findTextPieces(const uint8_t *flat, int width, int height, int *count) {
     int n = 0, letters = 0, pieces = 0;
     int *label = malloc((size_t)width * (size_t)height * sizeof(int));
     Region *regions = label ? findRegions(flat, width, height, -1, label, &n) : NULL;
-    GlyphBox *boxes = malloc(((size_t)n + 1) * sizeof(GlyphBox));
+    Group *groups = malloc(((size_t)n + 1) * sizeof(Group));
     int *parent = malloc(((size_t)n + 1) * sizeof(int));
     TextPiece *found = malloc(((size_t)n + 1) * sizeof(TextPiece));
     *count = 0;
     free(label);
-    if (!regions || !boxes || !parent || !found) goto failed;
+    if (!regions || !groups || !parent || !found) goto failed;
 
     for (int i = 0; i < n; i++) {
         GlyphBox b = regions[i].box;
         int w = b.x1 - b.x0 + 1, h = b.y1 - b.y0 + 1;
         int isRule = w > 16 * h || h > 16 * w, isFrame = isRectangle(&regions[i]) && regions[i].area * 10 < w * h * 4;
-        if (h <= MAX_LETTER && !isRule && !isFrame && regions[i].area > 1) boxes[letters++] = b;
+        if (h <= MAX_LETTER && !isRule && !isFrame && regions[i].area > 1) groups[letters++] = (Group){ b, 1 };
     }
-    qsort(boxes, (size_t)letters, sizeof(GlyphBox), byLeft);
-    letters = joinBoxes(boxes, letters, parent, JOIN_LETTERS);
-    letters = joinBoxes(boxes, letters, parent, JOIN_MARKS);
-    letters = joinBoxes(boxes, letters, parent, JOIN_WORDS);
-    letters = joinBoxes(boxes, letters, parent, JOIN_INSIDE);
+    qsort(groups, (size_t)letters, sizeof(Group), byLeft);
+    int usual = usualHeight(groups, letters);
+    letters = joinGroups(groups, letters, parent, usual, JOIN_LETTERS);
+    letters = joinGroups(groups, letters, parent, usual, JOIN_MARKS);
+    letters = joinGroups(groups, letters, parent, usual, JOIN_WORDS);
+    letters = joinGroups(groups, letters, parent, usual, JOIN_INSIDE);
     for (int i = 0; i < letters; i++)
-        if (heightOf(boxes[i]) >= 5) found[pieces++] = (TextPiece){ boxes[i], 0 };   // not lone specks
-    if (pieces > 0 && orderPieces(found, pieces, width, height) != 0) goto failed;
+        if (heightOf(groups[i].box) >= 5) found[pieces++] = (TextPiece){ .box = groups[i].box };   // not lone specks
     free(regions);
-    free(boxes);
+    free(groups);
     free(parent);
     *count = pieces;
     return found;
 
 failed:
     free(regions);
-    free(boxes);
+    free(groups);
     free(parent);
     free(found);
     return NULL;

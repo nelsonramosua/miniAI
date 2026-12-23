@@ -577,8 +577,9 @@ The validation sites guided the design, so the test column is the one to trust. 
 on the same test sites.
 
 **Whole pages:** `recognize` also takes a full screenshot. It finds the text among panels, buttons and pictures, and
-reads column by column. On windows of 24 test sites it finds 84% of the words. About a quarter of what it prints is not
-on the page: mostly bits of photographs, and punctuation read as letters.
+reads column by column. On windows of 24 test sites it finds 81% of the words, and 81% of what it prints is right. The
+rest is mostly punctuation read as letters and bits of photographs. Text on photographs is read if it is light or dark
+throughout.
 
 **How it works:** `lineNormalize()` turns a line into 24 rows of ink. Convolutions slide along it and give, for every
 two columns, a score per character plus "nothing new here". `ctcLoss()` (`src/core/Ctc.c`) adds up every way those

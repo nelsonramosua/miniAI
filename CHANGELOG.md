@@ -10,7 +10,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 - **Line reader**: `train --lines` trains a network that reads whole lines of text without cutting them into letters (CTC). `recognize` and `eval` accept its models. `make lines`, `make train-lines`.
-- The line reader takes whole screenshots: text on panels and buttons, beside pictures, and in columns.
+- The line reader takes whole screenshots: text on panels and buttons, beside and on pictures, and in columns.
 - Layers for images of any width: `LAYER_LINE_CONV`, `LAYER_LINE_POOL`, `LAYER_RESIDUAL`.
 - `tools/captureScreens.py` cuts labelled lines out of real web pages; `eval --phrases <file>` reads them.
 - Word context settles lookalikes: `PubIic` is read as `Public`.
