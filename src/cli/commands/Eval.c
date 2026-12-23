@@ -8,35 +8,36 @@
 #include <stdlib.h>
 #include <string.h>
 
-// Character error rate over the labelled phrases. labels.tsv columns:
+// Character error rate over the labelled phrases. Columns of the labels file:
 // image (relative to the file), dataset (alpha/digits), fonts (train/val/test), text
-static int evalPhrases(const CommandArgs *args, BaseModel *model, Arena *scratch) {
+static int evalPhrases(const CommandArgs *args, BaseModel *model, Arena *scratch,
+                       const char *labels, const char *title) {
     static const char *groups[] = { "train", "val", "test" };
-    FILE *f = fopen(PHRASE_LABELS, "r");
-    if (!f) { fprintf(stderr, "Error: Could not open %s\n", PHRASE_LABELS); return 1; }
+    FILE *f = fopen(labels, "r");
+    if (!f) { fprintf(stderr, "Error: Could not open %s\n", labels); return 1; }
 
-    int dirLen = (int)(strrchr(PHRASE_LABELS, '/') - PHRASE_LABELS);
+    int dirLen = (int)(strrchr(labels, '/') - labels);
     const char *wantedData = args->dataset == DATASET_SPEC_DIGITS ? "digits" : "alpha";
     int edits[3] = {0}, editsNoCase[3] = {0}, chars[3] = {0}, phrases[3] = {0};
     int failed = 0;
     char line[1024];
 
-    printf("\n--- PHRASES ---\n");
+    printf("\n--- %s ---\n", title);
     while (fgets(line, sizeof(line), f)) {
         line[strcspn(line, "\r\n")] = '\0';
         if (line[0] == '#' || line[0] == '\0') continue;
         char *image = strtok(line, "\t"), *data = strtok(NULL, "\t");
         char *fonts = strtok(NULL, "\t"), *text = strtok(NULL, "\t");
-        if (!text) { fprintf(stderr, "Error: malformed line in %s: %s\n", PHRASE_LABELS, line); failed = 1; continue; }
+        if (!text) { fprintf(stderr, "Error: malformed line in %s: %s\n", labels, line); failed = 1; continue; }
         if (strcmp(data, wantedData) != 0) continue;
 
         int g = 0;
         while (g < 3 && strcmp(fonts, groups[g]) != 0) g++;
-        if (g == 3) { fprintf(stderr, "Error: unknown font group '%s' in %s\n", fonts, PHRASE_LABELS); failed = 1; continue; }
+        if (g == 3) { fprintf(stderr, "Error: unknown font group '%s' in %s\n", fonts, labels); failed = 1; continue; }
         if (args->split != SPLIT_ALL && (int)args->split != g) continue;
 
         char path[1024];
-        snprintf(path, sizeof(path), "%.*s/%s", dirLen, PHRASE_LABELS, image);
+        snprintf(path, sizeof(path), "%.*s/%s", dirLen, labels, image);
         RawImage *img = imageLoad(path);
         if (!img) { fprintf(stderr, "Error: Could not load %s\n", path); failed = 1; continue; }
         CharSequence *seq = segmentPhrase(img, defaultSegmenterConfig(args->gridSize));
@@ -86,7 +87,12 @@ int cmdEval(const CommandArgs *args) {
     metricsFree(&m);
 
     // Static models never see preprocessed images, so phrases do not apply to them
-    result = args->useStatic ? 0 : evalPhrases(args, model, scratch);
+    result = 0;
+    if (!args->useStatic) {
+        result |= evalPhrases(args, model, scratch, PHRASE_LABELS, "PHRASES");
+        if (args->dataset != DATASET_SPEC_DIGITS)   // it has no digit-only lines
+            result |= evalPhrases(args, model, scratch, SCREEN_LABELS, "WEB-STYLE LINES");
+    }
 
 cleanup:
     if (view && view != ds) datasetFree(view);

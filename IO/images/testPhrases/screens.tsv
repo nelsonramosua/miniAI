@@ -1,0 +1,81 @@
+# image	dataset	fonts	text (written by tools/generatePhrases.py --screens)
+screens/val-AlexBrush-Regular.png	alpha	val	Sign in to your account
+screens/val-Alexandria.png	alpha	val	Top 10 Places to Visit in 2025
+screens/val-Almarai-Regular.png	alpha	val	Weather in Lisbon 21 degrees
+screens/val-AnonymousPro-Regular.png	alpha	val	Follow us on Instagram
+screens/val-Arapey-Regular.png	alpha	val	Version 3 is available
+screens/val-Asap.png	alpha	val	Zoom in for details
+screens/val-Besley.png	alpha	val	Free shipping on orders over 50
+screens/val-Biryani-Regular.png	alpha	val	Privacy Policy and Terms of Use
+screens/val-BricolageGrotesque.png	alpha	val	SALE ENDS TONIGHT
+screens/val-Castoro.png	alpha	val	Quick and easy recipes
+screens/val-ChakraPetch-Regular.png	alpha	val	Learn to code in 30 days
+screens/val-ChangaOne-Regular.png	alpha	val	Just now
+screens/val-Comfortaa.png	alpha	val	Posted 3 hours ago by Maria
+screens/val-Delius-Regular.png	alpha	val	View all 248 comments
+screens/val-FrankRuhlLibre.png	alpha	val	Last updated January 2024
+screens/val-GolosText.png	alpha	val	Join the conversation
+screens/val-GrandHotel-Regular.png	alpha	val	WELCOME BACK
+screens/val-GreatVibes-Regular.png	alpha	val	Kids and family
+screens/val-Jost.png	alpha	val	Watch later
+screens/val-Kalam-Regular.png	alpha	val	Search results for JavaScript
+screens/val-Kanit-Regular.png	alpha	val	Open Source Software
+screens/val-MajorMonoDisplay-Regular.png	alpha	val	Book your flight today
+screens/val-Pangolin-Regular.png	alpha	val	Explore the Amazon rainforest
+screens/val-PatuaOne-Regular.png	alpha	val	Read more about this topic
+screens/val-Playball-Regular.png	alpha	val	Add to cart
+screens/val-PlusJakartaSans.png	alpha	val	Trending now
+screens/val-Poppins-Regular.png	alpha	val	Page 7 of 96
+screens/val-Quattrocento-Regular.png	alpha	val	Contact support
+screens/val-STIXTwoText.png	alpha	val	Forgot password
+screens/val-Sanchez-Regular.png	alpha	val	Subscribe to our newsletter
+screens/val-ShadowsIntoLightTwo-Regular.png	alpha	val	Breaking News
+screens/val-ShantellSans.png	alpha	val	Create new project
+screens/val-SplineSansMono.png	alpha	val	Your order has been shipped
+screens/val-Tektur.png	alpha	val	Most popular videos
+screens/val-TenorSans-Regular.png	alpha	val	Exclusive offer for members
+screens/val-TiltWarp.png	alpha	val	Download the latest version
+screens/val-TiroDevanagariHindi-Regular.png	alpha	val	How to bake fresh bread
+screens/val-Ultra-Regular.png	alpha	val	Customer reviews
+screens/val-Yantramanav-Regular.png	alpha	val	Next generation graphics
+screens/val-YesevaOne-Regular.png	alpha	val	Similar items you might like
+screens/test-AbrilFatface-Regular.png	alpha	test	Subscribe to our newsletter
+screens/test-Alata-Regular.png	alpha	test	Breaking News
+screens/test-AlfaSlabOne-Regular.png	alpha	test	Create new project
+screens/test-Almendra-Regular.png	alpha	test	Your order has been shipped
+screens/test-Anton-Regular.png	alpha	test	Most popular videos
+screens/test-Audiowide-Regular.png	alpha	test	Exclusive offer for members
+screens/test-B612Mono-Regular.png	alpha	test	Download the latest version
+screens/test-Bitter.png	alpha	test	How to bake fresh bread
+screens/test-BreeSerif-Regular.png	alpha	test	Customer reviews
+screens/test-Calistoga-Regular.png	alpha	test	Next generation graphics
+screens/test-ChelseaMarket-Regular.png	alpha	test	Similar items you might like
+screens/test-Corben-Regular.png	alpha	test	Sign in to your account
+screens/test-Corinthia-Regular.png	alpha	test	Top 10 Places to Visit in 2025
+screens/test-CutiveMono-Regular.png	alpha	test	Weather in Lisbon 21 degrees
+screens/test-Faustina.png	alpha	test	Follow us on Instagram
+screens/test-FrederickatheGreat-Regular.png	alpha	test	Version 3 is available
+screens/test-Fredoka.png	alpha	test	Zoom in for details
+screens/test-Gelasio.png	alpha	test	Free shipping on orders over 50
+screens/test-Heebo.png	alpha	test	Privacy Policy and Terms of Use
+screens/test-HomemadeApple-Regular.png	alpha	test	SALE ENDS TONIGHT
+screens/test-HostGrotesk.png	alpha	test	Quick and easy recipes
+screens/test-Itim-Regular.png	alpha	test	Learn to code in 30 days
+screens/test-Kameron.png	alpha	test	Just now
+screens/test-Lalezar-Regular.png	alpha	test	Posted 3 hours ago by Maria
+screens/test-MarckScript-Regular.png	alpha	test	View all 248 comments
+screens/test-Oswald.png	alpha	test	Last updated January 2024
+screens/test-Oxanium.png	alpha	test	Join the conversation
+screens/test-Parisienne-Regular.png	alpha	test	WELCOME BACK
+screens/test-Quicksand.png	alpha	test	Kids and family
+screens/test-ReadexPro.png	alpha	test	Watch later
+screens/test-Sarabun-Regular.png	alpha	test	Search results for JavaScript
+screens/test-Schoolbell-Regular.png	alpha	test	Open Source Software
+screens/test-Sora.png	alpha	test	Book your flight today
+screens/test-TitilliumWeb-Regular.png	alpha	test	Explore the Amazon rainforest
+screens/test-Trirong-Regular.png	alpha	test	Read more about this topic
+screens/test-Unna-Regular.png	alpha	test	Add to cart
+screens/test-VT323-Regular.png	alpha	test	Trending now
+screens/test-Vidaloka-Regular.png	alpha	test	Page 7 of 96
+screens/test-WorkSans.png	alpha	test	Contact support
+screens/test-Yellowtail-Regular.png	alpha	test	Forgot password

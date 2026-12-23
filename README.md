@@ -190,6 +190,8 @@ miniAI/
 │
 ├── tools/                     # Development tools
 │   ├── generateChars.py       # Generate character PNGs (single font)
+│   ├── downloadFonts.py       # Download the training fonts (make fonts)
+│   ├── googleFonts.tsv        # Which fonts, with split and checksum
 │   ├── generateCharsMultiFont.py # Generate the PNG datasets (make dataset)
 │   └── generatePhrases.py     # Generate phrase PNGs
 │
@@ -211,7 +213,8 @@ miniAI/
 The PNG training images are not tracked in git. Create them once after cloning:
 
 ```bash
-make dataset            # generate from the fonts installed on this machine (needs Python 3 + Pillow)
+make fonts              # download about 400 free fonts from Google Fonts (82 MB, into IO/fonts)
+make dataset            # render them and the installed fonts: 62,000 letters (needs Python 3 + Pillow)
 make dataset-download   # or download the archive attached to the latest release
 ```
 
@@ -443,7 +446,8 @@ Training keeps the weights that scored best on the validation fonts and stops wh
 Images whose names match no held-out font are all used for training.
 
 `eval` also reports the character error rate (CER: edits needed to fix the text, divided by its length) on the
-phrases in `IO/images/testPhrases/labels.tsv`. Recreate them with `python3 tools/generatePhrases.py --eval`.
+phrases in `IO/images/testPhrases/labels.tsv`, and on 80 web-style lines in `screens.tsv`: small and coloured text,
+dark mode, one held-out font each. Recreate them with `python3 tools/generatePhrases.py --eval` and `--screens`.
 
 #### Test on Single Image
 ```bash

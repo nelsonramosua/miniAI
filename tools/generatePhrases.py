@@ -67,9 +67,61 @@ def generate_eval_phrases():
             f.write("\t".join(row) + "\n")
     print(f"Wrote {len(rows)} labelled phrases to {EVAL_DIR}/labels.tsv")
 
+# Colours seen on web pages: (text, background)
+SCREEN_COLOURS = [
+    ("#202124", "#ffffff"), ("#e8eaed", "#202124"), ("#0645ad", "#ffffff"), ("#ffffff", "#1a73e8"),
+    ("#777777", "#ffffff"), ("#24292f", "#f6f8fa"), ("#ffffff", "#d32f2f"), ("#8b949e", "#0d1117"),
+]
+SCREEN_SIZES = [16, 14, 20, 18, 28, 16, 24, 36]
+SCREEN_TEXTS = [
+    "Sign in to your account", "Read more about this topic", "Free shipping on orders over 50",
+    "Subscribe to our newsletter", "Posted 3 hours ago by Maria", "Download the latest version",
+    "Watch later", "Top 10 Places to Visit in 2025", "Add to cart", "Privacy Policy and Terms of Use",
+    "Breaking News", "View all 248 comments", "How to bake fresh bread", "Search results for JavaScript",
+    "Weather in Lisbon 21 degrees", "Trending now", "SALE ENDS TONIGHT", "Create new project",
+    "Last updated January 2024", "Customer reviews", "Open Source Software", "Follow us on Instagram",
+    "Page 7 of 96", "Quick and easy recipes", "Your order has been shipped", "Join the conversation",
+    "Next generation graphics", "Book your flight today", "Version 3 is available", "Contact support",
+    "Learn to code in 30 days", "Most popular videos", "WELCOME BACK", "Similar items you might like",
+    "Explore the Amazon rainforest", "Zoom in for details", "Forgot password", "Just now",
+    "Exclusive offer for members", "Kids and family",
+]
+
+
+def generate_screens():
+    """Write screens.tsv: web-style lines in the held-out Google fonts (tools/downloadFonts.py)."""
+    import glob
+    os.makedirs(os.path.join(EVAL_DIR, "screens"), exist_ok=True)
+    rows = []
+    for split in ("val", "test"):
+        fonts = sorted(glob.glob(f"IO/fonts/{split}-*.ttf"))
+        if not fonts:
+            raise SystemExit("No fonts in IO/fonts: run tools/downloadFonts.py first")
+        for i, path in enumerate(fonts):
+            # Coprime steps, so sizes and colours do not repeat together
+            text = SCREEN_TEXTS[(i * 7 + (split == "test") * 3) % len(SCREEN_TEXTS)]
+            ink, paper = SCREEN_COLOURS[(i * 3 + i // 8) % len(SCREEN_COLOURS)]
+            size = SCREEN_SIZES[(i + i // 8) % len(SCREEN_SIZES)]
+            font = ImageFont.truetype(path, size)
+            left, top, right, bottom = font.getbbox(text)
+            img = Image.new("RGB", (right - left + 2 * size, bottom - top + size), paper)
+            ImageDraw.Draw(img).text((size - left, size // 2 - top), text, fill=ink, font=font)
+            name = f"screens/{os.path.splitext(os.path.basename(path))[0]}.png"
+            img.save(os.path.join(EVAL_DIR, name), optimize=True)
+            rows.append((name, "alpha", split, text))
+    with open(os.path.join(EVAL_DIR, "screens.tsv"), "w") as f:
+        f.write("# image\tdataset\tfonts\ttext (written by tools/generatePhrases.py --screens)\n")
+        for row in rows:
+            f.write("\t".join(row) + "\n")
+    print(f"Wrote {len(rows)} web-style lines to {EVAL_DIR}/screens.tsv")
+
+
 def main():
     if sys.argv[1:] == ["--eval"]:
         generate_eval_phrases()
+        return
+    if sys.argv[1:] == ["--screens"]:
+        generate_screens()
         return
 
     os.makedirs(OUTPUT_DIR, exist_ok=True)
