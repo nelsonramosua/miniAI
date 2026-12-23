@@ -1,4 +1,5 @@
 #include "../../headers/tests/Tests.h"
+#include "../../headers/core/Words.h"
 #include "../../headers/core/Arena.h"
 #include "../../headers/core/Tensor.h"
 #include "../../headers/core/Grad.h"
@@ -1466,6 +1467,50 @@ int testLookalikes(void) {
     return g_failed;
 }
 
+int testWords(void) {
+    suiteBegin("Known words");
+    const char *path = "/tmp/miniAI_words_test.txt";
+    FILE *f = fopen(path, "w");
+    if (f) { fputs("bacab\naç\n", f); fclose(f); }
+    EXPECT(wordsLoad(path) == 2 && wordsKnow("BaCab", 5) && wordsKnow("A\307", 2) && !wordsKnow("baca", 4), "a list is loaded, whatever the case");
+
+    // The image says b a c c b, with doubts about the second c: a is nearly as likely
+    enum { COLUMNS = 10, CLASSES = 5 };   // a, b, c, space and nothing new
+    BaseModel model = { .charMap = "abc ", .outputSize = CLASSES };
+    static const int seen[] = { 1, 0, 2, 2, 1 };
+    float scores[CLASSES * COLUMNS] = {0};
+    for (int c = 0; c < COLUMNS; c++) scores[(c % 2 ? 4 : seen[c / 2]) * COLUMNS + c] = 9.0f;
+    scores[0 * COLUMNS + 6] = 8.0f;
+    for (int listed = 0; listed < 2; listed++) {
+        int classes[COLUMNS];
+        char *text = calloc(COLUMNS + 1, 1);
+        float *sure = calloc(COLUMNS, sizeof(float));
+        if (!text || !sure) { free(text); free(sure); break; }
+        int length = ctcRead(scores, CLASSES, COLUMNS, classes, sure);
+        for (int i = 0; i < length; i++) text[i] = model.charMap[classes[i]];
+        if (!listed) wordsFree();
+        else wordsLoad(path);
+        EXPECT(wordsRepair(scores, &model, COLUMNS, &text, &sure) == 0 && strcmp(text, listed ? "bacab" : "baccb") == 0,
+               listed ? "a doubtful word becomes the listed one that fits" : "without a list the text stays as read");
+        free(text);
+        free(sure);
+    }
+    // No doubt: the word stays, listed or not
+    scores[0 * COLUMNS + 6] = 0.0f;
+    char *text = calloc(COLUMNS + 1, 1);
+    float *sure = calloc(COLUMNS, sizeof(float));
+    if (text && sure) {
+        strcpy(text, "baccb");
+        for (int i = 0; i < 5; i++) sure[i] = 0.999f;
+        EXPECT(wordsRepair(scores, &model, COLUMNS, &text, &sure) == 0 && strcmp(text, "baccb") == 0, "a clear word stays as read");
+    }
+    free(text);
+    free(sure);
+    wordsFree();
+    remove(path);
+    return g_failed;
+}
+
 int testLoneShapes(void) {
     suiteBegin("Shapes that stand alone");
     enum { WIDTH = 24, COLUMNS = 12, CLASSES = 3 };   // 'O', ' ' and nothing new
@@ -1860,6 +1905,7 @@ int runAllTests(void) {
     testLineLayers();
     testTextEncoding();
     testLookalikes();
+    testWords();
     testLoneShapes();
     testLineImages();
     testScreenPieces();

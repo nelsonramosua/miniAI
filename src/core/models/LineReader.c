@@ -1,5 +1,6 @@
 #include "../../../headers/core/models/LineReader.h"
 #include "../../../headers/core/Ctc.h"
+#include "../../../headers/core/Words.h"
 #include "../../../headers/image/ImagePreprocess.h"
 #include "../../../headers/image/LineImage.h"
 #include "../../../headers/image/ScreenText.h"
@@ -90,8 +91,8 @@ char* lineReaderRead(BaseModel *model, const uint8_t *line, int width, Arena *sc
     if (!scores) return NULL;
     int *classes = malloc((size_t)columns * sizeof(int));
     char *text = malloc((size_t)columns + 1);
-    float *sure = confidences ? malloc((size_t)columns * sizeof(float)) : NULL;
-    if (!classes || !text || (confidences && !sure)) {
+    float *sure = malloc((size_t)columns * sizeof(float));
+    if (!classes || !text || !sure) {
         free(classes); free(text); free(sure);
         return NULL;
     }
@@ -101,9 +102,11 @@ char* lineReaderRead(BaseModel *model, const uint8_t *line, int width, Arena *sc
     int length = ctcRead(scores->data, model->outputSize, columns, classes, sure);
     for (int i = 0; i < length; i++) text[i] = model->charMap[classes[i]];
     text[length] = '\0';
-    fixLookalikes(text);
     free(classes);
+    fixLookalikes(text);
+    if (wordsRepair(scores->data, model, columns, &text, &sure) != 0) { free(text); free(sure); return NULL; }
     if (confidences) *confidences = sure;
+    else free(sure);
     return text;
 }
 

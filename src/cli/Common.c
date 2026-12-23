@@ -1,5 +1,6 @@
 #include "../../headers/cli/Common.h"
 #include "../../headers/dataset/TestUtils.h"
+#include "../../headers/core/Words.h"
 #include "../../headers/core/models/LineReader.h"
 #include "../../headers/image/LineImage.h"
 #include "../../AIHeader.h"
@@ -83,6 +84,7 @@ BaseModel* openTrainedModel(const CommandArgs *args, Arena *perm) {
                     reads ? "of another miniAI version; train it again" : "and works with eval, recognize and train --lines only");
             return NULL;
         }
+        if (!args->linesFolder) wordsLoadBeside(args->modelFile);
         if (!args->json) printf("Loaded %s model from %s\n", modelTypeName(model->type), args->modelFile);
         return model;
     }

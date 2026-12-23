@@ -204,6 +204,7 @@ miniAI/
 │   ├── downloadFonts.py       # Download the training fonts (make fonts)
 │   ├── googleFonts.tsv        # Which fonts, with split and checksum
 │   ├── generateCharsMultiFont.py # Generate the PNG datasets (make dataset)
+│   ├── makeWords.py           # Make the list of known words (make words)
 │   ├── generateLines.py       # Draw labelled lines for the line reader (make lines)
 │   └── generatePhrases.py     # Generate phrase PNGs
 │
@@ -586,6 +587,11 @@ throughout.
 and marks the text it finds. It also shows why cutting text into letters fails, and lets a feed-forward network and a CNN
 name a letter you draw. `make web` compiles miniAI to WebAssembly (needs Emscripten); then serve
 `.github/workflows/website/demo` with any web server.
+
+**Known words (optional):** `make words` makes a list of English and Portuguese words, `IO/models/words.txt`. If it is
+beside the line reader, a doubtful word that is not on it becomes a listed one at most two letters away, provided it fits
+the image nearly as well: `condicaonadas` is read as `condicionadas`. Clear words stay as they are, listed or not. The
+Portuguese words come from a dictionary with its own licence (GPL, LGPL or MPL), so the list is made on your machine.
 
 **For other programs:** `--json` prints only JSON, with places in pixels:
 

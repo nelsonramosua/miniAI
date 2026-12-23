@@ -13,6 +13,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Demo page: miniAI reads images in the browser, marks the text found, and compares a feed-forward network with a CNN on single letters. `make web` compiles it to WebAssembly.
 - The line reader knows 133 characters: punctuation, symbols and Portuguese accents. Model files made by earlier versions, of any kind, no longer open and have to be trained again.
 - `recognize` decides by itself whether an image is a screen or a photograph of a page, and `--json` gives the places of text on photographs too.
+- `make words`: with a list of known words beside the line reader, doubtful words are settled by the ones that fit the image.
 - `recognize --json` prints the text, place and confidence of each line, for other programs.
 - The line reader takes whole screenshots: text on panels and buttons, beside and on pictures, and in columns.
 - Layers for images of any width: `LAYER_LINE_CONV`, `LAYER_LINE_POOL`, `LAYER_RESIDUAL`.
