@@ -14,6 +14,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `recognize --json` prints the text, place and confidence of each line, for other programs.
 - The line reader takes whole screenshots: text on panels and buttons, beside and on pictures, and in columns.
 - Layers for images of any width: `LAYER_LINE_CONV`, `LAYER_LINE_POOL`, `LAYER_RESIDUAL`.
+- `recognize --photo` (experimental) reads photographed sheets of paper: removes the table and shadows, straightens the page, erases ruled lines and levels bent lines of text.
 - `tools/captureScreens.py` cuts labelled lines out of real web pages; `eval --phrases <file>` reads them.
 - Word context settles lookalikes: `PubIic` is read as `Public`.
 - `make fonts` downloads about 400 free fonts from Google Fonts, pinned by commit and checksum. Related families stay on the same side of the training/validation/test split.

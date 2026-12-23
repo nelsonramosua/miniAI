@@ -45,4 +45,7 @@ char* lineReaderReadImage(BaseModel *model, RawImage *img, Arena *scratch, float
 // nothing new along all of it, the likeliest character is put forward, unless it is very unlikely.
 void nameLoneShapes(float *scores, const BaseModel *model, const uint8_t *line, int width, int columns);
 
+// The same for a photographed sheet of paper (Page.h), which is straightened and cleaned first.
+char* lineReaderReadPhoto(BaseModel *model, const RawImage *img, Arena *scratch);
+
 #endif // LINEREADER_H

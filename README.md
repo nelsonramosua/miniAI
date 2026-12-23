@@ -598,6 +598,17 @@ throughout.
 two columns, a score per character plus "nothing new here". `ctcLoss()` (`src/core/Ctc.c`) adds up every way those
 columns can spell the right text, so training needs only the text, not where each letter is.
 
+#### Photographs of Paper (experimental)
+
+```bash
+./miniAI recognize --photo --model IO/models/line_reader.bin --image letter.png
+```
+
+`--photo` evens out the light, removes what surrounds the sheet, straightens it by its ruled lines, erases those lines
+and levels each line of text by its letters (`src/image/Page.c`). The sheet should be clearly brighter than the table.
+Leave it out for screenshots, and for flat scans, which read as well without it. On 12 photographed receipts (CORD) not
+used for tuning it finds 64% of the words, and 64% of what it prints is right. It does not read handwriting.
+
 ### 5. Hyperparameter Benchmarking
 
 The system includes automatic grid search for optimal hyperparameters (benchmarking):

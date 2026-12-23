@@ -43,13 +43,14 @@ static int recognizeLines(const CommandArgs *args, BaseModel *model, Arena *scra
         return failed;
     }
     float *confidences = NULL;
-    char *text = lineReaderReadImage(model, img, scratch, &confidences);
+    char *text = args->photo ? lineReaderReadPhoto(model, img, scratch)
+                             : lineReaderReadImage(model, img, scratch, &confidences);
     imageFree(img);
     if (!text) { fprintf(stderr, "Error: Could not read the image\n"); return 1; }
     char *shown = textToUtf8(text);
     if (shown) printf("\n%s\n", shown);
     free(shown);
-    for (int i = 0; args->verbose && text[i]; i++)
+    for (int i = 0; args->verbose && confidences && text[i]; i++)
         if (text[i] != ' ' && text[i] != '\n') {
             char *one = textToUtf8((char[]){ text[i], '\0' });
             if (one) printf("%3d |  %s   |   %.2f%%\n", i, one, confidences[i] * 100);
@@ -94,8 +95,8 @@ int cmdRecognize(const CommandArgs *args) {
         arenaFree(scratch);
         return failed;
     }
-    if (args->json) {
-        fprintf(stderr, "Error: --json needs a line reader model\n");
+    if (args->json || args->photo) {
+        fprintf(stderr, "Error: %s needs a line reader model (train --lines)\n", args->json ? "--json" : "--photo");
         arenaFree(perm);
         arenaFree(scratch);
         return 1;
