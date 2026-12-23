@@ -1549,6 +1549,20 @@ int testPhotographedPage(void) {
         pageFree(&page);
     }
 
+    // A deep shadow over the left half is not table
+    img = photographSheet(0.0f, 0);
+    for (int y = 0; y < img.height; y++)
+        for (int x = 0; x < 300; x++)
+            for (int c = 0; c < 3; c++) img.data[3 * (y * img.width + x) + c] = img.data[3 * (y * img.width + x) + c] * 2 / 5;
+    if (pageFromPhoto(&img, &page) == 0) {
+        PageText *texts = pageFindText(&page, &count);
+        int left = page.width, right = 0;
+        for (int i = 0; i < count; i++) { if (texts[i].box.x0 < left) left = texts[i].box.x0; if (texts[i].box.x1 > right) right = texts[i].box.x1; }
+        EXPECT(count >= 2 && right - left > 290, "text in the shadow is kept");
+        pageTextFree(texts, count);
+        pageFree(&page);
+    }
+
     unsigned char blank[3 * 20 * 20];
     memset(blank, 240, sizeof(blank));
     RawImage empty = { .width = 20, .height = 20, .channels = 3, .data = blank };

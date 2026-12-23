@@ -9,6 +9,7 @@
 typedef struct {
     uint8_t *gray;      // [height x width], ink dark, paper 255
     int width, height;
+    int ink;            // darker than this is writing; higher on faded prints
 } Page;
 
 // One stretch of text on a page. Stretches of the same row share `row`, counted from the top.

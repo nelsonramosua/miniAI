@@ -5,8 +5,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define INK 185              // on evenly lit paper (255), anything darker is ink
-#define RULE_INK 215         // printed rules are often paler than writing
+#define INK 185              // on evenly lit paper (255), anything darker is ink...
+#define PALE_INK 228         // ...up to this on faded prints
+#define RULE_PALER 30        // printed rules are often paler than writing
 #define MAX_COMPONENTS 20000
 
 static int minI(int a, int b) { return a < b ? a : b; }
@@ -36,9 +37,10 @@ static uint8_t* measureLight(const uint8_t *v, int width, int height, int cols, 
     return light;
 }
 
-// Marks the blocks of the sheet: the largest bright area, if the rest is clearly darker.
+// Marks the blocks of the sheet: the largest bright area, if the rest is clearly darker, and its
+// shadows. light and strongest are the weakest and strongest colour of each block.
 // Leaves every block marked when the paper fills the photograph.
-static int findPaper(const uint8_t *light, int cols, int rows, uint8_t *paper) {
+static int findPaper(const uint8_t *light, const uint8_t *strongest, int cols, int rows, uint8_t *paper) {
     int n = cols * rows, best = 0, bestId = 0, id = 0, threshold = calculateOtsuThreshold(light, n);
     int *label = calloc((size_t)n, sizeof(int)), *stack = malloc((size_t)n * sizeof(int));
     if (!label || !stack) { free(label); free(stack); return -1; }
@@ -70,6 +72,24 @@ static int findPaper(const uint8_t *light, int cols, int rows, uint8_t *paper) {
                 for (int x = 0; x < cols; x++) paper[y * cols + x] = x >= first && x <= last;
             }
     }
+    if (best * 5 > n) {
+        // Shadows on the sheet keep its colour. Anything much darker or of another colour is table.
+        double tint = 0.0, bright = sum[1] / count[1];
+        for (int i = 0; i < n; i++) if (label[i] == bestId) tint += (double)light[i] / maxI(1, strongest[i]) / best;
+        for (int i = 0; i < n; i++)
+            if (!paper[i]) paper[i] = light[i] * 5 > bright && fabs((double)light[i] / maxI(1, strongest[i]) / tint - 1.0) < 0.2;
+        // Single blocks follow their surroundings
+        for (int round = 0; round < 3; round++) {
+            for (int i = 0; i < n; i++) stack[i] = paper[i];
+            for (int y = 0; y < rows; y++)
+                for (int x = 0; x < cols; x++) {
+                    int in = 0, all = 0;
+                    for (int v = maxI(0, y - 1); v <= minI(rows - 1, y + 1); v++)
+                        for (int u = maxI(0, x - 1); u <= minI(cols - 1, x + 1); u++, all++) in += stack[v * cols + u];
+                    paper[y * cols + x] = in * 2 > all;
+                }
+        }
+    }
     // Blocks at the edge are part table
     if (best * 5 > n) {
         for (int i = 0; i < n; i++) label[i] = paper[i];
@@ -92,17 +112,19 @@ static uint8_t* evenLight(const RawImage *img) {
     int cols = (width + block - 1) / block, rows = (height + block - 1) / block;
     size_t total = (size_t)width * height;
     uint8_t *gray = convertToGrayscale((RawImage*)img), *weakest = malloc(total);
-    uint8_t *light = NULL, *pale = NULL, *paper = malloc((size_t)cols * rows);
-    int ok = gray && weakest && paper;
+    uint8_t *light = NULL, *pale = NULL, *hue = NULL, *strongest = malloc(total), *paper = malloc((size_t)cols * rows);
+    int ok = gray && weakest && strongest && paper;
     if (ok) {
         // Paper is bright in every colour; wood, skin and cloth are weak in at least one
         for (size_t i = 0; i < total; i++) {
             const uint8_t *p = img->data + i * img->channels;
+            strongest[i] = img->channels >= 3 ? (uint8_t)maxI(p[0], maxI(p[1], p[2])) : p[0];
             weakest[i] = img->channels >= 3 ? (uint8_t)minI(p[0], minI(p[1], p[2])) : p[0];
         }
         light = measureLight(gray, width, height, cols, rows, block, 1);
         pale = measureLight(weakest, width, height, cols, rows, block, 0);
-        ok = light && pale && findPaper(pale, cols, rows, paper) == 0;
+        hue = measureLight(strongest, width, height, cols, rows, block, 0);
+        ok = light && pale && hue && findPaper(pale, hue, cols, rows, paper) == 0;
     }
     for (int y = 0; ok && y < height; y++)
         for (int x = 0; x < width; x++) {
@@ -118,6 +140,8 @@ static uint8_t* evenLight(const RawImage *img) {
             gray[at] = (uint8_t)(v > 255.0f ? 255.0f : v);
         }
     free(weakest);
+    free(strongest);
+    free(hue);
     free(light);
     free(pale);
     free(paper);
@@ -148,7 +172,7 @@ static void strokesFree(Strokes *s) {
 }
 
 // Collects strokes at least minLength long and at most maxThickness thick. Returns 0 on success.
-static int findStrokes(const uint8_t *gray, int width, int height, int minLength, int maxThickness, Strokes *found) {
+static int findStrokes(const uint8_t *gray, int width, int height, int ruleInk, int minLength, int maxThickness, Strokes *found) {
     *found = (Strokes){0};
     int *open = malloc((size_t)height * sizeof(int)), openCount = 0, ok = open != NULL;
     for (int x = 0; ok && x <= width; x++) {
@@ -160,9 +184,9 @@ static int findStrokes(const uint8_t *gray, int width, int height, int minLength
         }
         if (x == width) break;
         for (int y = 0; ok && y < height; ) {
-            if (gray[(size_t)y * width + x] >= RULE_INK) { y++; continue; }
+            if (gray[(size_t)y * width + x] >= ruleInk) { y++; continue; }
             int y0 = y;
-            while (y < height && gray[(size_t)y * width + x] < RULE_INK) y++;
+            while (y < height && gray[(size_t)y * width + x] < ruleInk) y++;
             if (y - y0 > maxThickness) continue;
             float centre = (float)(y0 + y - 1) / 2.0f;
             Stroke *s = NULL;
@@ -280,11 +304,11 @@ static int straighten(Page *page) {
     int width = page->width, height = page->height, side = maxI(width, height);
     float across, acrossBend, down, downBend;
     Strokes strokes;
-    if (findStrokes(page->gray, width, height, maxI(16, side / 15), maxI(4, side / 200), &strokes) != 0) return -1;
+    if (findStrokes(page->gray, width, height, page->ink + RULE_PALER, maxI(16, side / 15), maxI(4, side / 200), &strokes) != 0) return -1;
     fitSlopes(&strokes, width, height, &across, &acrossBend);
     strokesFree(&strokes);
     uint8_t *turned = transpose(page->gray, width, height);
-    if (!turned || findStrokes(turned, height, width, maxI(16, side / 15), maxI(4, side / 200), &strokes) != 0) { free(turned); return -1; }
+    if (!turned || findStrokes(turned, height, width, page->ink + RULE_PALER, maxI(16, side / 15), maxI(4, side / 200), &strokes) != 0) { free(turned); return -1; }
     fitSlopes(&strokes, height, width, &down, &downBend);
     int uprights = strokes.count;
     strokesFree(&strokes);
@@ -320,7 +344,7 @@ static int straighten(Page *page) {
             *to = (uint8_t)((p[0] * (1 - fx) + p[1] * fx) * (1 - fy) + (p[width] * (1 - fx) + p[width + 1] * fx) * fy + 0.5f);
         }
     free(page->gray);
-    *page = (Page){ out, outW, outH };
+    *page = (Page){ out, outW, outH, page->ink };
     return 0;
 }
 
@@ -331,7 +355,7 @@ static int flatten(Page *page) {
     int width = page->width, height = page->height, side = maxI(width, height);
     int cols = width / STEP + 2, rows = height / STEP + 2;
     Strokes s;
-    if (findStrokes(page->gray, width, height, maxI(16, side / 15), maxI(4, side / 200), &s) != 0) return -1;
+    if (findStrokes(page->gray, width, height, page->ink + RULE_PALER, maxI(16, side / 15), maxI(4, side / 200), &s) != 0) return -1;
     float *slope = calloc((size_t)cols * rows, sizeof(float)), *weight = malloc((size_t)cols * rows * sizeof(float));
     uint8_t *out = malloc((size_t)width * height);
     int ok = slope && weight && out;
@@ -388,26 +412,26 @@ static int flatten(Page *page) {
 
 // Erases a rule in one column, `y` being its centre. Where a letter touches or crosses the rule the
 // ink is taller than the rule alone, and stays: a trace of rule under a letter does little harm.
-static void eraseColumn(uint8_t *gray, const uint8_t *before, int width, int height, int x, float y, int thickness) {
+static void eraseColumn(uint8_t *gray, const uint8_t *before, int width, int height, int x, float y, int thickness, int ruleInk) {
     int at = -1, middle = (int)lroundf(y);
     for (int d = 0; d <= 2 && at < 0; d++) {
-        if (middle - d >= 0 && middle - d < height && before[(size_t)(middle - d) * width + x] < RULE_INK) at = middle - d;
-        else if (middle + d >= 0 && middle + d < height && before[(size_t)(middle + d) * width + x] < RULE_INK) at = middle + d;
+        if (middle - d >= 0 && middle - d < height && before[(size_t)(middle - d) * width + x] < ruleInk) at = middle - d;
+        else if (middle + d >= 0 && middle + d < height && before[(size_t)(middle + d) * width + x] < ruleInk) at = middle + d;
     }
     if (at < 0) at = maxI(0, minI(height - 1, middle));   // too faint to count as ink
     int top = at, bottom = at;
-    while (top > 0 && before[(size_t)(top - 1) * width + x] < RULE_INK) top--;
-    while (bottom + 1 < height && before[(size_t)(bottom + 1) * width + x] < RULE_INK) bottom++;
+    while (top > 0 && before[(size_t)(top - 1) * width + x] < ruleInk) top--;
+    while (bottom + 1 < height && before[(size_t)(bottom + 1) * width + x] < ruleInk) bottom++;
     if (bottom - top + 1 > thickness + 1) return;
     for (int k = maxI(0, top - 2); k <= minI(height - 1, bottom + 2); k++) gray[(size_t)k * width + x] = 255;
 }
 
 // Joins strokes that continue each other and erases those too long to be part of a letter
-static int eraseRules(uint8_t *gray, int width, int height, int side) {
+static int eraseRules(uint8_t *gray, int width, int height, int side, int ruleInk) {
     int minLength = maxI(24, side / 12), reach = side / 12, maxThickness = maxI(4, side / 200);
     Strokes s;
     uint8_t *before = malloc((size_t)width * height);
-    if (!before || findStrokes(gray, width, height, maxI(5, side / 200), maxThickness, &s) != 0) { free(before); return -1; }
+    if (!before || findStrokes(gray, width, height, ruleInk, maxI(5, side / 200), maxThickness, &s) != 0) { free(before); return -1; }
     memcpy(before, gray, (size_t)width * height);
 
     // Strokes come ordered by where they start, so a continuation always comes later
@@ -448,11 +472,11 @@ static int eraseRules(uint8_t *gray, int width, int height, int side) {
         usual = (usual + weight / 2) / weight;
         for (int k = i; k >= 0; k = s.items[k].next) {
             const Stroke *a = &s.items[k];
-            for (int x = a->x0; x <= a->x1; x++) eraseColumn(gray, before, width, height, x, a->y[x - a->x0], usual);
+            for (int x = a->x0; x <= a->x1; x++) eraseColumn(gray, before, width, height, x, a->y[x - a->x0], usual, ruleInk);
             if (a->next < 0) continue;
             const Stroke *b = &s.items[a->next];
             for (int x = a->x1 + 1; x < b->x0; x++)
-                eraseColumn(gray, before, width, height, x, a->yEnd + (b->y[0] - a->yEnd) * (float)(x - a->x1) / (float)(b->x0 - a->x1), usual);
+                eraseColumn(gray, before, width, height, x, a->yEnd + (b->y[0] - a->yEnd) * (float)(x - a->x1) / (float)(b->x0 - a->x1), usual, ruleInk);
         }
     }
     strokesFree(&s);
@@ -460,12 +484,22 @@ static int eraseRules(uint8_t *gray, int width, int height, int side) {
     return 0;
 }
 
+// Halfway between paper and the darkest writing, within bounds
+static int inkLevel(const Page *page) {
+    long histogram[256] = {0}, seen = 0, total = (long)page->width * page->height;
+    for (long i = 0; i < total; i++) histogram[page->gray[i]]++;
+    int darkest = 0;
+    while (darkest < 255 && (seen += histogram[darkest]) * 200 < total) darkest++;
+    return maxI(INK, minI(PALE_INK, 255 - (255 - darkest) * 2 / 5));
+}
+
 int pageFromPhoto(const RawImage *img, Page *page) {
-    *page = (Page){ evenLight(img), img->width, img->height };
+    *page = (Page){ evenLight(img), img->width, img->height, INK };
+    if (page->gray) page->ink = inkLevel(page);
     int side = maxI(img->width, img->height), ok = page->gray && straighten(page) == 0 && flatten(page) == 0;
     uint8_t *turned = ok ? transpose(page->gray, page->width, page->height) : NULL;
-    ok = turned && eraseRules(page->gray, page->width, page->height, side) == 0 &&
-         eraseRules(turned, page->height, page->width, side) == 0;
+    ok = turned && eraseRules(page->gray, page->width, page->height, side, page->ink + RULE_PALER) == 0 &&
+         eraseRules(turned, page->height, page->width, side, page->ink + RULE_PALER) == 0;
     // Each pass sees the untouched page, so crossings do not cut the other direction into pieces
     if (ok)
         for (int y = 0; y < page->height; y++)
@@ -591,7 +625,7 @@ PageText* pageFindText(const Page *page, int *count) {
     if (!label || !stack || !heights || !blobs) goto cleanup;
 
     for (size_t i = 0; i < total && n < MAX_COMPONENTS; i++) {
-        if (label[i] || page->gray[i] >= INK) continue;
+        if (label[i] || page->gray[i] >= page->ink) continue;
         int top = 0;
         Blob b = { { width, height, -1, -1 }, 0, n };
         stack[top++] = (int)i;
@@ -605,7 +639,7 @@ PageText* pageFindText(const Page *page, int *count) {
                 for (int dx = -1; dx <= 1; dx++) {
                     if (x + dx < 0 || x + dx >= width || y + dy < 0 || y + dy >= height) continue;
                     int to = at + dy * width + dx;
-                    if (!label[to] && page->gray[to] < INK) { label[to] = n + 1; stack[top++] = to; }
+                    if (!label[to] && page->gray[to] < page->ink) { label[to] = n + 1; stack[top++] = to; }
                 }
         }
         blobs[n++] = b;
