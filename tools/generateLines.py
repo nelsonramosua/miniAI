@@ -242,7 +242,21 @@ def punctuate(words, rng, portuguese):
     return text
 
 
+def short_text(rng):
+    """What stands alone on maps, buttons, tables and badges."""
+    n = rng.randint
+    return rng.choice((
+        lambda: str(n(0, 99)), lambda: str(n(0, 9)), lambda: str(n(100, 999)),
+        lambda: f"{n(-9, 45)}°", lambda: f"{n(0, 100)}%", lambda: f"{n(1, 20)}.", lambda: f"({n(1, 99)})",
+        lambda: rng.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZ"), lambda: rng.choice("aeoàéAEOÀÉ"),
+        lambda: rng.choice("OK Ok ok No On Off Go Up EN PT ES FR en pt Min Max min max All New Top Sim Não Ver Mar Sul CSS PDF RSS FAQ UTC".split()),
+        lambda: rng.choice([w for w in rng.sample(COMMON + COMMON_PT, 40) if len(w) < 4] or ["in"]),
+    ))()
+
+
 def random_text(rng):
+    if rng.random() < 0.08:
+        return short_text(rng)
     portuguese = rng.random() < 0.45
     words = [random_word(rng, portuguese) for _ in range(rng.choice((1, 1, 2, 2, 3, 3, 4, 5, 6)))]
     style = rng.random()
@@ -291,18 +305,21 @@ def draw_line(text, font_path, rng):
     zoom = 1 if rng.random() < 0.3 else rng.choice((3, 4))
     font = chars.load_font(font_path, max(8, round(size * zoom)), rng.choice((None, 300, 400, 500, 600, 700, 800)))
     spacing = 0.0
-    if rng.random() < 0.25:
-        spacing = rng.choice((rng.uniform(-0.05, 0), rng.uniform(0, 0.1), rng.uniform(0.1, 0.35))) * size * zoom
+    if rng.random() < (0.5 if text.isupper() else 0.32):   # capitals are often spread out
+        spacing = rng.choice((rng.uniform(-0.07, 0), rng.uniform(-0.04, 0), rng.uniform(0, 0.1), rng.uniform(0.1, 0.35))) * size * zoom
+    # Some pages set words closer together or further apart than the font does
+    between = rng.uniform(-0.35, 0.6) * font.getlength(" ") if " " in text and rng.random() < 0.3 else 0.0
     stroke = 0
     if zoom > 1 and rng.random() < 0.12:
         stroke = max(1, round(size * zoom / 40))   # a browser's imitation of bold
 
-    if spacing:
+    if spacing or between:
         # Kerning included: each letter starts where the text before it ends
-        starts = [font.getlength(text[:i + 1]) - font.getlength(text[i]) + i * spacing for i in range(len(text))]
+        starts = [font.getlength(text[:i + 1]) - font.getlength(text[i]) + i * spacing + text[:i].count(" ") * between
+                  for i in range(len(text))]
     else:
         starts = [0]
-    pieces = list(text) if spacing else [text]
+    pieces = list(text) if spacing or between else [text]
     ascent, descent = font.getmetrics()
     margin = int(size * zoom)
     width = int(starts[-1] + font.getlength(pieces[-1])) + 2 * margin
