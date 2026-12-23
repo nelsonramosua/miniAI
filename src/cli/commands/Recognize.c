@@ -12,18 +12,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-static void printJsonText(const char *text) {
-    char *utf8 = textToUtf8(text);
-    putchar('"');
-    for (const char *c = utf8 ? utf8 : ""; *c; c++) {
-        if (*c == '"' || *c == '\\') printf("\\%c", *c);
-        else if ((unsigned char)*c < 0x20) printf("\\u%04x", *c);
-        else putchar(*c);
-    }
-    putchar('"');
-    free(utf8);
-}
-
 // Only JSON goes to the standard output, so other programs can read it
 static int recognizeJson(BaseModel *model, RawImage *img, Arena *scratch) {
     int count = 0;
@@ -35,8 +23,9 @@ static int recognizeJson(BaseModel *model, RawImage *img, Arena *scratch) {
         int letters = 0;
         float sum = 0.0f;
         for (int k = 0; lines[i].text[k]; k++) if (lines[i].text[k] != ' ') { sum += lines[i].confidence[k]; letters++; }
-        printf("%s\n  {\"text\": ", i ? "," : "");
-        printJsonText(lines[i].text);
+        char *text = textToJson(lines[i].text);
+        printf("%s\n  {\"text\": %s", i ? "," : "", text ? text : "\"\"");
+        free(text);
         printf(", \"x\": %d, \"y\": %d, \"width\": %d, \"height\": %d, \"confidence\": %.3f}",
                b.x0, b.y0, b.x1 - b.x0 + 1, b.y1 - b.y0 + 1, letters ? sum / (float)letters : 0.0f);
     }

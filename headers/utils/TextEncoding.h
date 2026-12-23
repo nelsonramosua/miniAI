@@ -14,4 +14,7 @@ char* textFromUtf8(const char *utf8);
 // One byte per character to UTF-8. Returns malloc'd text.
 char* textToUtf8(const char *text);
 
+// The same as a JSON string, with its quotes. Returns malloc'd text.
+char* textToJson(const char *text);
+
 #endif // TEXTENCODING_H

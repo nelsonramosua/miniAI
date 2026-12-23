@@ -1,4 +1,5 @@
 #include "../../headers/utils/TextEncoding.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -65,4 +66,20 @@ char* textToUtf8(const char *text) {
     }
     *out = '\0';
     return utf8;
+}
+
+char* textToJson(const char *text) {
+    char *utf8 = textToUtf8(text), *json = utf8 ? malloc(strlen(utf8) * 6 + 3) : NULL, *out = json;
+    if (json) {
+        *out++ = '"';
+        for (const char *c = utf8; *c; c++) {
+            if ((unsigned char)*c < 0x20) { out += sprintf(out, "\\u%04x", (unsigned)*c); continue; }
+            if (*c == '"' || *c == '\\') *out++ = '\\';
+            *out++ = *c;
+        }
+        *out++ = '"';
+        *out = '\0';
+    }
+    free(utf8);
+    return json;
 }

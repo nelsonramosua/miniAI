@@ -581,6 +581,18 @@ reads column by column. On windows of 24 test sites it finds 81% of the words, a
 rest is mostly punctuation read as letters and bits of photographs. Text on photographs is read if it is light or dark
 throughout.
 
+**For other programs:** `--json` prints only JSON, with places in pixels:
+
+```bash
+./miniAI recognize --json --model IO/models/line_reader.bin --image screenshot.png
+```
+
+```json
+{"width": 1280, "height": 800, "lines": [
+  {"text": "README (Docs)", "x": 100, "y": 273, "width": 105, "height": 13, "confidence": 0.996}
+]}
+```
+
 **How it works:** `lineNormalize()` turns a line into 24 rows of ink. Convolutions slide along it and give, for every
 two columns, a score per character plus "nothing new here". `ctcLoss()` (`src/core/Ctc.c`) adds up every way those
 columns can spell the right text, so training needs only the text, not where each letter is.
