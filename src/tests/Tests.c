@@ -1840,6 +1840,24 @@ int testPhotographedPage(void) {
         pageFree(&page);
     }
 
+    // A pale comma under the last letter of the first line, and a dot as dark as ink over the first
+    img = photographSheet(0.0f, 0);
+    for (int y = 0; y < 5; y++)
+        for (int x = 0; x < 4; x++)
+            for (int c = 0; c < 3; c++) {
+                img.data[3 * ((174 + y) * img.width + 480 + x) + c] = (unsigned char)(img.data[3 * ((174 + y) * img.width + 480 + x) + c] * 0.88f);
+                img.data[3 * ((143 + y) * img.width + 163 + x) + c] = 40;
+            }
+    if (pageFromPhoto(&img, &page) == 0) {
+        PageText *texts = pageFindText(&page, &count);
+        int first = 1000, last = 0;
+        for (int i = 0; texts && count == 2 && i < texts[0].width * texts[0].height; i++)
+            if (texts[0].gray[i] < 240) { int y = i / texts[0].width; if (y < first) first = y; if (y > last) last = y; }
+        EXPECT(last - first >= 32, "pale commas and loose dots stay with their line");
+        pageTextFree(texts, count);
+        pageFree(&page);
+    }
+
     // A deep shadow over the left half is not table
     img = photographSheet(0.0f, 0);
     for (int y = 0; y < img.height; y++)

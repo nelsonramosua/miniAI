@@ -29,6 +29,7 @@ typedef struct {
     uint8_t *gray;      // only this text, on white
     int width, height;
     GlyphBox box;       // where on the page
+    int margin;         // of gray around the box
     float top, bottom;  // of the letters, on the page and in the middle of the box
     float slope, bend;  // how far they are lower at the right end, and at both ends
     int row;

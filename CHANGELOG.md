@@ -61,6 +61,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `trainModel` progress output now includes total passes (`Pass 500/3000`).
 
 ### Fixed
+- Photographs of paper: thin strokes, commas and the dots of letters were lost when a line was cut out of the page.
 - Light text on mid-tone colours was read as background, underlined links as letters, and small `m`, `n` and `h` were split in two.
 - Spaces appeared inside words with tight letters.
 - The ink threshold overflowed an `int` on images above roughly 90,000 pixels and could come out wrong.
