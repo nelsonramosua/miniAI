@@ -1466,6 +1466,26 @@ int testLookalikes(void) {
     return g_failed;
 }
 
+int testLoneShapes(void) {
+    suiteBegin("Shapes that stand alone");
+    enum { WIDTH = 24, COLUMNS = 12, CLASSES = 3 };   // 'O', ' ' and nothing new
+    BaseModel model = { .charMap = "O ", .outputSize = CLASSES };
+    uint8_t line[LINE_HEIGHT * WIDTH] = {0};
+    for (int x = 4; x < 14; x++) line[10 * WIDTH + x] = 255;   // columns 2 to 6
+    int text[COLUMNS];
+    float unsure[CLASSES * COLUMNS] = {0}, unlikely[CLASSES * COLUMNS] = {0}, named[CLASSES * COLUMNS] = {0};
+    for (int c = 0; c < COLUMNS; c++) unsure[2 * COLUMNS + c] = named[2 * COLUMNS + c] = 7.0f, unlikely[2 * COLUMNS + c] = 20.0f;
+    unsure[4] = 3.0f;
+    named[7] = 9.0f;   // named one column late
+    nameLoneShapes(unsure, &model, line, WIDTH, COLUMNS);
+    EXPECT(ctcRead(unsure, CLASSES, COLUMNS, text, NULL) == 1 && text[0] == 0, "A clear shape gets its likeliest character");
+    nameLoneShapes(unlikely, &model, line, WIDTH, COLUMNS);
+    EXPECT(ctcRead(unlikely, CLASSES, COLUMNS, text, NULL) == 0, "A shape like no character stays unread");
+    nameLoneShapes(named, &model, line, WIDTH, COLUMNS);
+    EXPECT(ctcRead(named, CLASSES, COLUMNS, text, NULL) == 1, "A shape already named is not named twice");
+    return g_failed;
+}
+
 int testTextEncoding(void) {
     suiteBegin("Text encoding");
     char *text = textFromUtf8("Ação — 5 €"), *back = text ? textToUtf8(text) : NULL;
@@ -1606,6 +1626,29 @@ int testScreenPieces(void) {
     int words = 0;
     for (int i = 0; found && i < count; i++) words += found[i].box.x0 == 130 && found[i].box.y1 - found[i].box.y0 == 11;
     EXPECT(words == 3, "a photograph does not collect the letters around it");
+    free(found);
+
+    // Photographs in a row, with a title above each
+    memset(page, 255, W * H);
+    for (int i = 0; i < 3; i++) {
+        drawWord(page, W, 20 + i * 125, 40, 5, 0);
+        for (int y = 60; y < 130; y++) for (int x = 0; x < 115; x++) page[y * W + 15 + i * 125 + x] = (unsigned char)(90 + (x + y) % 60);
+    }
+    found = findTextPieces(page, W, H, &count);
+    int titles = 0;
+    for (int i = 0; found && i < count; i++) titles += found[i].box.y0 == 40 && found[i].box.y1 == 51;
+    EXPECT(titles == 3, "photographs in a row do not take the titles above them");
+    free(found);
+
+    // A heavy title, whose letters nearly fill their boxes, over small text
+    memset(page, 255, W * H);
+    for (int l = 0; l < 3; l++) drawWord(page, W, 20, 150 + l * 20, 8, 0);
+    for (int l = 0; l < 4; l++)
+        for (int y = 0; y < 60; y++) for (int x = 0; x < 40; x++) if (y < 48 || x < 20) page[(y + 40) * W + 20 + l * 46 + x] = 0;
+    found = findTextPieces(page, W, H, &count);
+    int heavy = 0;
+    for (int i = 0; found && i < count; i++) heavy += found[i].box.x0 == 20 && found[i].box.x1 == 197 && found[i].box.y0 == 40;
+    EXPECT(heavy == 1, "the letters of a heavy title stay together");
     free(found);
 
     // White letters on a picture that is dark to grey, and a bright sky
@@ -1760,6 +1803,7 @@ int runAllTests(void) {
     testLineLayers();
     testTextEncoding();
     testLookalikes();
+    testLoneShapes();
     testLineImages();
     testScreenPieces();
     testPhotographedPage();
