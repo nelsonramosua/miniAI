@@ -3,6 +3,7 @@
 
 #include "Sequential.h"
 #include "../../image/ImageLoader.h"
+#include "../../image/Glyph.h"
 
 // Reads a whole line of text at once: convolutions slide along it and CTC (Ctc.h) turns the
 // scores of its columns into text. Nothing cuts the letters apart, so touching ones are no problem.
@@ -25,6 +26,17 @@ Tensor* lineReaderForward(SequentialModel *m, const uint8_t *line, int width, Ar
 
 // Reads a prepared line. Returns malloc'd text, one byte per character (textToUtf8() to show it); confidences (malloc'd, one per character) may be NULL.
 char* lineReaderRead(BaseModel *model, const uint8_t *line, int width, Arena *scratch, float **confidences);
+
+// A line of text on an image
+typedef struct {
+    char *text;           // one byte per character
+    float *confidence;    // one per character
+    GlyphBox box;         // in pixels, both corners included
+} TextLine;
+
+// Reads every line of an image in reading order. Returns a malloc'd array, or NULL on failure.
+TextLine* lineReaderReadLines(BaseModel *model, RawImage *img, Arena *scratch, int *count);
+void textLinesFree(TextLine *lines, int count);
 
 // Reads every line of an image, separated by newlines. Returns malloc'd text, "" if there is none.
 char* lineReaderReadImage(BaseModel *model, RawImage *img, Arena *scratch, float **confidences);

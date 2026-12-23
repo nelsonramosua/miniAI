@@ -12,9 +12,47 @@
 #include <stdlib.h>
 #include <string.h>
 
+static void printJsonText(const char *text) {
+    char *utf8 = textToUtf8(text);
+    putchar('"');
+    for (const char *c = utf8 ? utf8 : ""; *c; c++) {
+        if (*c == '"' || *c == '\\') printf("\\%c", *c);
+        else if ((unsigned char)*c < 0x20) printf("\\u%04x", *c);
+        else putchar(*c);
+    }
+    putchar('"');
+    free(utf8);
+}
+
+// Only JSON goes to the standard output, so other programs can read it
+static int recognizeJson(BaseModel *model, RawImage *img, Arena *scratch) {
+    int count = 0;
+    TextLine *lines = lineReaderReadLines(model, img, scratch, &count);
+    if (!lines) { fprintf(stderr, "Error: Could not read the image\n"); return 1; }
+    printf("{\"width\": %d, \"height\": %d, \"lines\": [", img->width, img->height);
+    for (int i = 0; i < count; i++) {
+        GlyphBox b = lines[i].box;
+        int letters = 0;
+        float sum = 0.0f;
+        for (int k = 0; lines[i].text[k]; k++) if (lines[i].text[k] != ' ') { sum += lines[i].confidence[k]; letters++; }
+        printf("%s\n  {\"text\": ", i ? "," : "");
+        printJsonText(lines[i].text);
+        printf(", \"x\": %d, \"y\": %d, \"width\": %d, \"height\": %d, \"confidence\": %.3f}",
+               b.x0, b.y0, b.x1 - b.x0 + 1, b.y1 - b.y0 + 1, letters ? sum / (float)letters : 0.0f);
+    }
+    printf("%s]}\n", count ? "\n" : "");
+    textLinesFree(lines, count);
+    return 0;
+}
+
 static int recognizeLines(const CommandArgs *args, BaseModel *model, Arena *scratch) {
     RawImage *img = imageLoad(args->imageFile);
     if (!img) { fprintf(stderr, "Error: Could not load %s\n", args->imageFile); return 1; }
+    if (args->json) {
+        int failed = recognizeJson(model, img, scratch);
+        imageFree(img);
+        return failed;
+    }
     float *confidences = NULL;
     char *text = lineReaderReadImage(model, img, scratch, &confidences);
     imageFree(img);
@@ -34,7 +72,7 @@ static int recognizeLines(const CommandArgs *args, BaseModel *model, Arena *scra
 }
 
 int cmdRecognize(const CommandArgs *args) {
-    printf("=== PHRASE RECOGNITION MODE ===\n\n");
+    if (!args->json) printf("=== PHRASE RECOGNITION MODE ===\n\n");
     
     if (!args->imageFile) {
         fprintf(stderr, "Error: recognize command requires --image option\n");
@@ -66,6 +104,12 @@ int cmdRecognize(const CommandArgs *args) {
         arenaFree(perm);
         arenaFree(scratch);
         return failed;
+    }
+    if (args->json) {
+        fprintf(stderr, "Error: --json needs a line reader model\n");
+        arenaFree(perm);
+        arenaFree(scratch);
+        return 1;
     }
 
     const char *charMap = charMapFor(args);

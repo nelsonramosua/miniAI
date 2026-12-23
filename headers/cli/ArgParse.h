@@ -52,6 +52,7 @@ typedef struct {
     int resumeModel;           // Load existing model and continue training (1)
     int useStatic;             // Use static in-memory dataset (1) or PNG (0)
     int verbose;               // Verbose output
+    int json;                  // recognize: lines with their places, as JSON
     int seed;                  // Random seed (0 = random, >0 = fixed for reproducibility)
 } CommandArgs;
 

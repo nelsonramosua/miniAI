@@ -83,7 +83,7 @@ BaseModel* openTrainedModel(const CommandArgs *args, Arena *perm) {
                     reads ? "of another miniAI version; train it again" : "and works with eval, recognize and train --lines only");
             return NULL;
         }
-        printf("Loaded %s model from %s\n", modelTypeName(model->type), args->modelFile);
+        if (!args->json) printf("Loaded %s model from %s\n", modelTypeName(model->type), args->modelFile);
         return model;
     }
     if (model->inputSize != args->gridSize * args->gridSize || strcmp(model->charMap, charMapFor(args)) != 0) {
@@ -96,6 +96,6 @@ BaseModel* openTrainedModel(const CommandArgs *args, Arena *perm) {
         fprintf(stderr, "Error: %s was trained on differently prepared images; train it again\n", args->modelFile);
         return NULL;
     }
-    printf("Loaded %s model from %s\n", modelTypeName(model->type), args->modelFile);
+    if (!args->json) printf("Loaded %s model from %s\n", modelTypeName(model->type), args->modelFile);
     return model;
 }

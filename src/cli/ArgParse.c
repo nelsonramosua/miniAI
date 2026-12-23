@@ -41,6 +41,7 @@ void printUsage(const char *progName) {
     printf("  --load              Load existing model instead of training\n");
     printf("  --resume            Load existing model and continue training\n");
     printf("  --seed <n>          Fixed random seed for reproducibility (default: random)\n");
+    printf("  --json              recognize, line reader: print lines, places and confidence as JSON\n");
     printf("  --verbose           Verbose output (loss every pass, extra detail)\n\n");
     
     printf("Dataset Types:\n");
@@ -156,6 +157,7 @@ CommandArgs parseArgs(int argc, char **argv) {
         .resumeModel = 0,
         .useStatic = -1,  // -1 = not specified, will be determined later
         .verbose = 0,
+        .json = 0,
         .seed = 0
     };
     
@@ -257,6 +259,8 @@ CommandArgs parseArgs(int argc, char **argv) {
             args.resumeModel = 1; i++;
         } else if (strcmp(argv[i], "--seed") == 0 && i + 1 < argc) {
             args.seed = atoi(argv[++i]); i++;
+        } else if (strcmp(argv[i], "--json") == 0) {
+            args.json = 1; i++;
         } else if (strcmp(argv[i], "--verbose") == 0 || strcmp(argv[i], "-v") == 0) {
             args.verbose = 1; i++;
         } else if (strcmp(argv[i], "--model-type") == 0 && i + 1 < argc) {
