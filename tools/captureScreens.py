@@ -32,7 +32,7 @@ MARKS = r"[!-~—•©®°ªº«»€£×ÀÁÂÃÇÉÊÍÓÔÕÚÜàáâãçé�
 # Runs of clean words on one line, with their style. Text hidden behind something else is skipped.
 FIND_LINES = r"""
 allowed => {
-  // Without a set of characters: every word, also those that might be covered
+  // Without a set of characters: every word on its own, also those that might be covered
   const found = [], word = allowed && new RegExp('^' + allowed + '+$'), nodes = [];
   const collect = root => {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
@@ -46,6 +46,7 @@ allowed => {
   for (const node of nodes) {
     const el = node.parentElement;
     if (!el || !/[A-Za-z0-9]/.test(node.data) && allowed) continue;
+    if (!allowed && !el.checkVisibility()) continue;   // such as closed menus
     const style = getComputedStyle(el);
     if (style.visibility !== 'visible' || style.fontVariantCaps !== 'normal' || style.writingMode !== 'horizontal-tb') continue;
     if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA', 'OPTION'].includes(el.tagName)) continue;
@@ -57,7 +58,7 @@ allowed => {
       if (!background && s.backgroundImage !== 'none') background = 'image';
       if (!background && (c.length < 4 || c[3] > 0.9)) background = c.slice(0, 3).join(',');
     }
-    if (allowed && (opacity < 0.5 || tilted)) continue;
+    if (opacity < (allowed ? 0.5 : 0.2) || allowed && tilted) continue;
 
     let run = null;
     const flush = () => { if (run) found.push(run); run = null; };
@@ -69,13 +70,14 @@ allowed => {
       const clean = allowed ? word.test(match[0]) && rects.length === 1 && r.width > 2 && r.height >= 8 : r && r.width > 1;
       if (!clean) { flush(); continue; }
       const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-      if (allowed && (!top || !(top === el || el.contains(top) || top.contains(el)))) { flush(); continue; }
+      const onTop = top && (top === el || el.contains(top) || top.contains(el));
+      if (allowed && !onTop) { flush(); continue; }
       let text = match[0];
       if (style.textTransform === 'uppercase') text = text.toUpperCase();
       if (style.textTransform === 'lowercase') text = text.toLowerCase();
       if (style.textTransform === 'capitalize') text = text[0].toUpperCase() + text.slice(1);
-      if (run && (Math.abs(run.y - r.y) > 1 || run.words >= 6)) flush();
-      if (!run) run = { text, words: 1, x: r.x, y: r.y, right: r.right, bottom: r.bottom,
+      if (run && (Math.abs(run.y - r.y) > 1 || run.words >= (allowed ? 6 : 1))) flush();
+      if (!run) run = { text, onTop, words: 1, x: r.x, y: r.y, right: r.right, bottom: r.bottom,
                         font: style.fontFamily.split(',')[0].replace(/["']/g, ''), size: parseFloat(style.fontSize),
                         weight: style.fontWeight, colour: rgb(style.color).slice(0, 3).join(','), background: background || '255,255,255' };
       else { run.text += ' ' + text; run.words++; run.right = r.right; run.bottom = Math.max(run.bottom, r.bottom); }
@@ -127,7 +129,22 @@ def is_shown(shown, hidden, line, scale):
     if box[2] - box[0] < 2 or box[3] - box[1] < 2:
         return False
     ink = ImageChops.difference(shown.crop(box), hidden.crop(box)).convert("L").point(lambda v: 255 if v > 24 else 0).getbbox()
-    return bool(ink) and ink[2] - ink[0] >= 0.6 * (box[2] - box[0])
+    return bool(ink) and ink[2] - ink[0] >= 0.8 * (box[2] - box[0]) - 2
+
+
+def drop_covered(words):
+    """Of words in the same place, such as a hidden copy of a menu, keeps those on top, or the last."""
+    def same_place(a, b):
+        across = min(a["right"], b["right"]) - max(a["x"], b["x"])
+        down = min(a["bottom"], b["bottom"]) - max(a["y"], b["y"])
+        return across > 0.4 * min(a["right"] - a["x"], b["right"] - b["x"]) and down > 0.5 * min(a["bottom"] - a["y"], b["bottom"] - b["y"])
+    kept = []
+    for word in sorted(words, key=lambda w: not w["onTop"]):   # stable: last in the page wins below
+        rivals = [k for k in kept if same_place(k, word)]
+        if any(k["onTop"] for k in rivals):
+            continue
+        kept = [k for k in kept if k not in rivals] + [word]
+    return sorted(kept, key=lambda w: (w["y"], w["x"]))
 
 
 def pick_lines(lines, count, rng):
@@ -173,7 +190,7 @@ async def capture(browser, limit, args, number, split, theme, scale, url, wanted
             hidden = Image.open(io.BytesIO(await page.screenshot())).convert("RGB")
             if args.pages:   # the whole window, and the words in it
                 shown.save(os.path.join(args.output, f"{name}.png"))
-                found = [line for line in found if is_shown(shown, hidden, line, float(scale))]
+                found = drop_covered([line for line in found if is_shown(shown, hidden, line, float(scale))])
                 with open(os.path.join(args.output, f"{name}.txt"), "w", encoding="utf-8") as f:
                     f.writelines(line["text"] + "\n" for line in found)
                 print(f"  {name}: {sum(line['text'].count(' ') + 1 for line in found)} words", flush=True)

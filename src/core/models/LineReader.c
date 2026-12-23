@@ -10,6 +10,7 @@
 #define PIECE_MIN_CONFIDENCE 0.88f   // on average, for a piece of a page to be text
 #define MARK_MIN_CONFIDENCE 0.95f    // the same on photographs, which are full of marks
 #define TRUSTED_LENGTH 40            // characters
+#define SPACE_ADVANTAGE 2.0f          // added to its score: narrow spaces are missed more often than invented
 
 // Two columns of the image become one column of scores. The three residual blocks see
 // about 60 columns, some five letters, on either side.
@@ -57,6 +58,8 @@ char* lineReaderRead(BaseModel *model, const uint8_t *line, int width, Arena *sc
         free(classes); free(text); free(sure);
         return NULL;
     }
+    const char *space = strchr(model->charMap, ' ');
+    for (int c = 0; space && c < columns; c++) scores->data[(space - model->charMap) * columns + c] += SPACE_ADVANTAGE;
     int length = ctcRead(scores->data, model->outputSize, columns, classes, sure);
     for (int i = 0; i < length; i++) text[i] = model->charMap[classes[i]];
     text[length] = '\0';
