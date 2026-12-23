@@ -1448,6 +1448,23 @@ int testLineLayers(void) {
     return g_failed;
 }
 
+int testLookalikes(void) {
+    suiteBegin("Lookalikes in text");
+    static const char *cases[][2] = {
+        { "Artemis lll Short", "Artemis III Short" }, { "AP| Reference", "API Reference" }, { "Il", "II" },
+        { "CONTROlS", "CONTROIS" }, { "he|lo", "hello" },
+        { "we'll I'll", "we'll I'll" }, { "a | b || c", "a | b || c" }, { "getItem Illinois all", "getItem Illinois all" },
+        { "ls -l", "ls -l" }, { "Al", "Al" }, { "", "" },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char text[64];
+        snprintf(text, sizeof(text), "%s", cases[i][0]);
+        fixLookalikes(text);
+        EXPECT(strcmp(text, cases[i][1]) == 0, cases[i][1]);
+    }
+    return g_failed;
+}
+
 int testTextEncoding(void) {
     suiteBegin("Text encoding");
     char *text = textFromUtf8("Ação — 5 €"), *back = text ? textToUtf8(text) : NULL;
@@ -1647,6 +1664,7 @@ int runAllTests(void) {
     testCtc();
     testLineLayers();
     testTextEncoding();
+    testLookalikes();
     testLineImages();
     testScreenPieces();
 

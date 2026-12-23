@@ -62,3 +62,39 @@ void wordContextRescore(float *probs, const unsigned char *starts, int n, const 
     free(score);
     free(from);
 }
+
+static int isCapital(char c) {
+    unsigned char u = (unsigned char)c;
+    return (u >= 'A' && u <= 'Z') || (u >= 0xC0 && u <= 0xDE && u != 0xD7);
+}
+
+static int isSmall(char c) {
+    unsigned char u = (unsigned char)c;
+    return (u >= 'a' && u <= 'z') || (u >= 0xDF && u != 0xF7);
+}
+
+static int isBar(char c) { return c == 'I' || c == 'l' || c == '|'; }
+
+void fixLookalikes(char *text) {
+    for (int start = 0; text[start]; ) {
+        if (!isCapital(text[start]) && !isSmall(text[start]) && text[start] != '|') { start++; continue; }
+        int end = start, bars = 0, capitals = 0, small = 0;
+        for (; isCapital(text[end]) || isSmall(text[end]) || text[end] == '|'; end++) {
+            bars += isBar(text[end]);
+            capitals += isCapital(text[end]) && !isBar(text[end]);
+            small += isSmall(text[end]) && !isBar(text[end]);
+        }
+        int length = end - start, contracted = start > 0 && text[start - 1] == '\'', pipes = 0;
+        for (int i = start; i < end; i++) pipes += text[i] == '|';
+        if (bars == length) {
+            // Roman numerals, but not the end of "we'll", nor the "||" of programs
+            if (length > 1 && length < 4 && !contracted && pipes < length)
+                for (int i = start; i < end; i++) text[i] = 'I';
+        } else if (small == 0 && capitals > 1) {
+            for (int i = start; i < end; i++) if (isBar(text[i])) text[i] = 'I';
+        } else if (capitals == 0 && pipes > 0) {
+            for (int i = start; i < end; i++) if (text[i] == '|') text[i] = 'l';
+        }
+        start = end;
+    }
+}

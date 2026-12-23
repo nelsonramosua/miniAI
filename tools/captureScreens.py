@@ -186,6 +186,10 @@ async def capture(browser, limit, args, number, split, theme, scale, url, wanted
             await page.evaluate(ADD_STYLE, STILL)
             found = await page.evaluate(FIND_LINES, None if args.pages else MARKS if args.marks else PLAIN)
             shown = Image.open(io.BytesIO(await page.screenshot())).convert("RGB")
+            # Slides may have moved on while the picture was taken
+            again = {(line["text"], round(line["x"]), round(line["y"]))
+                     for line in await page.evaluate(FIND_LINES, None if args.pages else MARKS if args.marks else PLAIN)}
+            found = [line for line in found if (line["text"], round(line["x"]), round(line["y"])) in again]
             await page.evaluate(ADD_STYLE, NO_TEXT)
             hidden = Image.open(io.BytesIO(await page.screenshot())).convert("RGB")
             if args.pages:   # the whole window, and the words in it

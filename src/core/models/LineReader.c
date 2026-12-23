@@ -3,6 +3,7 @@
 #include "../../../headers/image/ImagePreprocess.h"
 #include "../../../headers/image/LineImage.h"
 #include "../../../headers/image/ScreenText.h"
+#include "../../../headers/image/WordContext.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -63,6 +64,7 @@ char* lineReaderRead(BaseModel *model, const uint8_t *line, int width, Arena *sc
     int length = ctcRead(scores->data, model->outputSize, columns, classes, sure);
     for (int i = 0; i < length; i++) text[i] = model->charMap[classes[i]];
     text[length] = '\0';
+    fixLookalikes(text);
     free(classes);
     if (confidences) *confidences = sure;
     return text;
