@@ -630,6 +630,20 @@ letters out of focus are often misread, and it does not read handwriting.
 With `--json`, places are on the photograph as it came. As lines slope and bend there, each part also has `edges`: nine
 points `[x, top, x, bottom]` from left to right.
 
+#### Why Convolutions?
+
+CTC works with any network that gives scores along the line. To see what the convolutions add, a feed-forward network
+was trained the same way: its fully connected layers look at a window of 31 columns that slides along the line. Both had
+the same 480,000 lines, one pass (the model above had six) and nearly as many weights. One run each, on the test sites:
+
+| | Feed-forward + CTC | CNN + CTC |
+|---|---|---|
+| Weights | 689,204 | 691,686 |
+| Errors, lines in English | 3.1% | **1.4%** |
+| Errors, lines in Portuguese | 1.2% | **0.3%** |
+| Words found on whole pages | 86.2% | **93.7%** |
+| Printed words that are right | 84.6% | **87.6%** |
+
 ### 5. Hyperparameter Benchmarking
 
 The system includes automatic grid search for optimal hyperparameters (benchmarking):
