@@ -32,12 +32,20 @@ MARKS = r"[!-~—•©®°ªº«»€£×ÀÁÂÃÇÉÊÍÓÔÕÚÜàáâãçé�
 # Runs of clean words on one line, with their style. Text hidden behind something else is skipped.
 FIND_LINES = r"""
 allowed => {
-  const found = [], word = new RegExp('^' + allowed + '+$');
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  // Without a set of characters: every word, also those that might be covered
+  const found = [], word = allowed && new RegExp('^' + allowed + '+$'), nodes = [];
+  const collect = root => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    while (walker.nextNode()) {
+      if (walker.currentNode.nodeType === Node.TEXT_NODE) nodes.push(walker.currentNode);
+      else if (!allowed && walker.currentNode.shadowRoot) collect(walker.currentNode.shadowRoot);
+    }
+  };
+  collect(document.body);
   const rgb = c => { const n = c.match(/[\d.]+/g) || [0, 0, 0]; return n.map(Number); };
-  while (walker.nextNode()) {
-    const node = walker.currentNode, el = node.parentElement;
-    if (!el || !/[A-Za-z0-9]/.test(node.data)) continue;
+  for (const node of nodes) {
+    const el = node.parentElement;
+    if (!el || !/[A-Za-z0-9]/.test(node.data) && allowed) continue;
     const style = getComputedStyle(el);
     if (style.visibility !== 'visible' || style.fontVariantCaps !== 'normal' || style.writingMode !== 'horizontal-tb') continue;
     if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEXTAREA', 'OPTION'].includes(el.tagName)) continue;
@@ -49,7 +57,7 @@ allowed => {
       if (!background && s.backgroundImage !== 'none') background = 'image';
       if (!background && (c.length < 4 || c[3] > 0.9)) background = c.slice(0, 3).join(',');
     }
-    if (opacity < 0.5 || tilted) continue;
+    if (allowed && (opacity < 0.5 || tilted)) continue;
 
     let run = null;
     const flush = () => { if (run) found.push(run); run = null; };
@@ -58,10 +66,10 @@ allowed => {
       range.setStart(node, match.index);
       range.setEnd(node, match.index + match[0].length);
       const rects = range.getClientRects(), r = rects[0];
-      const clean = word.test(match[0]) && rects.length === 1 && r.width > 2 && r.height >= 8;
+      const clean = allowed ? word.test(match[0]) && rects.length === 1 && r.width > 2 && r.height >= 8 : r && r.width > 1;
       if (!clean) { flush(); continue; }
       const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-      if (!top || !(top === el || el.contains(top) || top.contains(el))) { flush(); continue; }
+      if (allowed && (!top || !(top === el || el.contains(top) || top.contains(el)))) { flush(); continue; }
       let text = match[0];
       if (style.textTransform === 'uppercase') text = text.toUpperCase();
       if (style.textTransform === 'lowercase') text = text.toLowerCase();
@@ -74,7 +82,7 @@ allowed => {
     }
     flush();
   }
-  return found.filter(f => f.x >= 3 && f.y >= 3 && f.right < innerWidth - 3 && f.bottom < innerHeight - 3);
+  return found.filter(f => !allowed || f.x >= 3 && f.y >= 3 && f.right < innerWidth - 3 && f.bottom < innerHeight - 3);
 }
 """
 
@@ -109,6 +117,17 @@ def cut_line(shown, hidden, line, scale):
     top = max([b[1] for b in bands if b[0] == 0 and b != main], default=0)
     bottom = min([b[0] for b in bands if b[1] == ink.height and b != main], default=ink.height)
     return crop.crop((0, top, crop.width, bottom))
+
+
+def is_shown(shown, hidden, line, scale):
+    """Whether hiding the text of the page changes the place of this line."""
+    from PIL import ImageChops
+    box = [max(0, round(v * scale)) for v in (line["x"], line["y"], line["right"], line["bottom"])]
+    box[2:] = min(box[2], shown.width), min(box[3], shown.height)
+    if box[2] - box[0] < 2 or box[3] - box[1] < 2:
+        return False
+    ink = ImageChops.difference(shown.crop(box), hidden.crop(box)).convert("L").point(lambda v: 255 if v > 24 else 0).getbbox()
+    return bool(ink) and ink[2] - ink[0] >= 0.6 * (box[2] - box[0])
 
 
 def pick_lines(lines, count, rng):
@@ -148,12 +167,13 @@ async def capture(browser, limit, args, number, split, theme, scale, url, wanted
             if language and not language.lower().startswith(wanted):
                 raise RuntimeError(f"page is in '{language}'")
             await page.evaluate(ADD_STYLE, STILL)
-            found = await page.evaluate(FIND_LINES, MARKS if args.marks else PLAIN)
+            found = await page.evaluate(FIND_LINES, None if args.pages else MARKS if args.marks else PLAIN)
             shown = Image.open(io.BytesIO(await page.screenshot())).convert("RGB")
             await page.evaluate(ADD_STYLE, NO_TEXT)
             hidden = Image.open(io.BytesIO(await page.screenshot())).convert("RGB")
             if args.pages:   # the whole window, and the words in it
                 shown.save(os.path.join(args.output, f"{name}.png"))
+                found = [line for line in found if is_shown(shown, hidden, line, float(scale))]
                 with open(os.path.join(args.output, f"{name}.txt"), "w", encoding="utf-8") as f:
                     f.writelines(line["text"] + "\n" for line in found)
                 print(f"  {name}: {sum(line['text'].count(' ') + 1 for line in found)} words", flush=True)
