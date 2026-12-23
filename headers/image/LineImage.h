@@ -13,8 +13,8 @@
 // Changes `gray`: afterwards it is dark on light.
 uint8_t* lineNormalize(uint8_t *gray, int imageWidth, int imageHeight, int *width);
 
-// Splits an image into lines of text, top to bottom. Returns a malloc'd array of boxes.
-// Dots, accents and underlines stay with their line.
+// Splits an image into lines of text, top to bottom and column by column. The cells of a table are
+// read across. Returns a malloc'd array of boxes. Dots, accents and underlines stay with their line.
 GlyphBox* findTextLines(const uint8_t *gray, int width, int height, int *count);
 
 #endif // LINEIMAGE_H

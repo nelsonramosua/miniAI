@@ -1481,6 +1481,26 @@ int testLineImages(void) {
         free(page);
     }
 
+    // A menu on the left whose items stand between the lines on the right, then the same as a table
+    enum { WIDE = 200, HIGH = 160 };
+    for (int table = 0; table < 2; table++) {
+        unsigned char *sheet = malloc(WIDE * HIGH);
+        if (!sheet) break;
+        memset(sheet, 230, WIDE * HIGH);
+        for (int y = 0; y < HIGH; y++)
+            for (int x = 0; x < WIDE; x++) {
+                int item = x >= 5 && x < 45 && (table ? y % 40 >= 10 && y % 40 < 22 : (y + 8) % 40 >= 10 && (y + 8) % 40 < 22);
+                int text = x >= 100 && x < 190 && y % 40 >= 10 && y % 40 < 22;
+                if ((item || text) && x % 8 < 4) sheet[y * WIDE + x] = 20;
+            }
+        int count = 0;
+        GlyphBox *lines = findTextLines(sheet, WIDE, HIGH, &count);
+        EXPECT(lines && count == (table ? 4 : 8), table ? "the cells of a table are one line" : "a menu beside text is a column of its own");
+        if (lines && !table && count == 8) EXPECT(lines[3].x1 < 60 && lines[4].x0 > 90, "columns are read one after the other");
+        free(lines);
+        free(sheet);
+    }
+
     int a = 0, b = 0;
     unsigned char *light = lineNormalize(gray, W, H, &a), *dark = lineNormalize(inverted, W, H, &b);
     int worst = 0;

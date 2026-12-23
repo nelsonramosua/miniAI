@@ -68,11 +68,12 @@ char* lineReaderReadImage(BaseModel *model, RawImage *img, Arena *scratch, float
     if (confidences) *confidences = NULL;
 
     for (int i = 0; lines && all && i < count; i++) {
-        int rows = lines[i].y1 - lines[i].y0 + 1, width = 0;
-        uint8_t *part = malloc((size_t)rows * (size_t)img->width);
+        int rows = lines[i].y1 - lines[i].y0 + 1, cols = lines[i].x1 - lines[i].x0 + 1, width = 0;
+        uint8_t *part = malloc((size_t)rows * (size_t)cols);
         if (!part) { failed = 1; break; }
-        memcpy(part, gray + (size_t)lines[i].y0 * img->width, (size_t)rows * (size_t)img->width);
-        uint8_t *line = lineNormalize(part, img->width, rows, &width);
+        for (int y = 0; y < rows; y++)
+            memcpy(part + (size_t)y * cols, gray + (size_t)(lines[i].y0 + y) * img->width + lines[i].x0, (size_t)cols);
+        uint8_t *line = lineNormalize(part, cols, rows, &width);
         free(part);
         if (!line) continue;   // nothing but paper
 
