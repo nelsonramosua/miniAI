@@ -1893,6 +1893,29 @@ int testPhotographedPage(void) {
         pageFree(&page);
     }
 
+    // The tops of a row of letters like z and n line up as a rule does, but are no rule
+    img = photographSheet(0.0f, 0);
+    for (int letter = 0; letter < 16; letter++)
+        for (int y = 0; y < 14; y++)
+            for (int x = 0; x < 14; x++)
+                if (y < 2 || (letter % 4 && (x < 3 || x > 10)) || (letter % 4 == 0 && y > 11))
+                    for (int c = 0; c < 3; c++) img.data[3 * ((200 + y) * img.width + 165 + letter * 18 + x) + c] = 40;
+    if (pageFromPhoto(&img, &page) == 0) {
+        int tops = 0;
+        for (int x = 0; x < 16 * 18 && x + 165 < page.width; x++) {
+            float px, py;
+            int inked = 0;
+            for (int y = 0; y < page.height; y++) {
+                if (page.gray[y * page.width + x + 165] >= 128) continue;
+                pageToPhoto(&page, (float)(x + 165), (float)y, &px, &py);
+                inked |= py > 198.0f && py < 203.0f;
+            }
+            tops += inked;
+        }
+        EXPECT(tops > 200, "the tops of a row of letters are not erased as a rule");
+        pageFree(&page);
+    }
+
     // A deep shadow over the left half is not table
     img = photographSheet(0.0f, 0);
     for (int y = 0; y < img.height; y++)

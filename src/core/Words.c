@@ -6,8 +6,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define DOUBT 0.97f         // a word is looked up if one of its letters is less sure than this
+#define DOUBT 0.97f         // a digit in a word may be any letter if it is less sure than this
 #define WORD_BONUS 5.0f     // how much worse (log) a listed word may fit the image
+#define LENGTH_BONUS 1.0f   // more of it per letter beyond FREE_LENGTH: long words have few neighbours
+#define FREE_LENGTH 5
 #define EDIT_PENALTY 1.0f   // less of it for the second letter changed
 #define SHORTEST 4          // letters; shorter words have too many neighbours
 #define LONGEST 24
@@ -117,6 +119,7 @@ static int nearestWord(const float *logs, const BaseModel *model, const int *cla
     int capitals = isUpper((unsigned char)word[isDigit((unsigned char)word[1]) ? 2 : 1]);
     int capital = isUpper((unsigned char)word[0]), either = isDigit((unsigned char)word[0]);   // 1 may be I or l
     float top = fit(logs, classOf, blank, columns, from, to, word, length);
+    float bonus = WORD_BONUS + LENGTH_BONUS * (float)(length > FREE_LENGTH ? length - FREE_LENGTH : 0);
     Spelling near[NEAR], found[NEAR];
     // No word fits better than its least likely letter does in its best column
     float seen[256];
@@ -136,7 +139,7 @@ static int nearestWord(const float *logs, const BaseModel *model, const int *cla
                     if (change == REMOVE && (near[n].length <= SHORTEST || isDigit((unsigned char)near[n].word[at]))) continue;
                     for (int k = 0; k < (change == REMOVE ? 1 : blank); k++) {
                         char c = model->charMap[k];
-                        if (change != REMOVE && seen[k] + WORD_BONUS <= top) continue;
+                        if (change != REMOVE && seen[k] + bonus <= top) continue;
                         if (change != REMOVE && !isLetter((unsigned char)c)) continue;
                         if (change != REMOVE && !(at == 0 && either) && isUpper((unsigned char)c) != (capitals || (at == 0 && capital))) continue;
                         Spelling s = { .length = near[n].length + (change == INSERT) - (change == REMOVE) };
@@ -147,7 +150,7 @@ static int nearestWord(const float *logs, const BaseModel *model, const int *cla
                         int listed = wordsKnow(s.word, s.length);
                         if (round == 1 && !listed) continue;
                         s.score = fit(logs, classOf, blank, columns, from, to, s.word, s.length);
-                        float value = s.score + WORD_BONUS - EDIT_PENALTY * (float)round;
+                        float value = s.score + bonus - EDIT_PENALTY * (float)round;
                         if (listed && value > top) { top = value; bestLength = s.length; memcpy(best, s.word, (size_t)s.length); }
                         if (round == 1) continue;
                         int place = count;
@@ -183,10 +186,14 @@ static int spellOut(const char *word, int length, int digit, char *best) {
     return 0;
 }
 
+static int isBest(const float *logs, int classes, int columns, int column, int class) {
+    for (int k = 0; k < classes; k++) if (logs[(size_t)k * columns + column] > logs[(size_t)class * columns + column]) return 0;
+    return 1;
+}
+
 int wordsRepair(const float *scores, const BaseModel *model, int columns, char **text, float **sure) {
-    int length = (int)strlen(*text), classes = model->outputSize, blank = classes - 1, letters = 0, doubts = 0;
-    for (int i = 0; i < length; i++) doubts += (*sure)[i] < DOUBT;
-    if (!g_words || doubts == 0) return 0;
+    int length = (int)strlen(*text), classes = model->outputSize, blank = classes - 1, letters = 0;
+    if (!g_words || length == 0) return 0;
     float *logs = malloc((size_t)classes * columns * sizeof(float)), *outSure = malloc(((size_t)length * 2 + 1) * sizeof(float));
     int *start = malloc(((size_t)columns + 1) * sizeof(int)), classOf[256] = {0};
     char *out = malloc((size_t)length * 2 + 1);
@@ -205,11 +212,9 @@ int wordsRepair(const float *scores, const BaseModel *model, int columns, char *
 
     int used = 0;
     for (int i = 0, end; i < length; i = end) {
-        float least = 1.0f;
         // A digit among letters may be a misread letter, so it belongs to the word
         int digits = 0, clear = 0, digit = 0;
         for (end = i; end < length && (isLetter((unsigned char)(*text)[end]) || isDigit((unsigned char)(*text)[end])); end++) {
-            if ((*sure)[end] < least) least = (*sure)[end];
             if (!isDigit((unsigned char)(*text)[end])) continue;
             digits++;
             digit = end - i;
@@ -220,8 +225,10 @@ int wordsRepair(const float *scores, const BaseModel *model, int columns, char *
         int old = end - i, now = old;
         const char *word = *text + i;
         if (digits == 1 && old >= SHORTEST && old <= LONGEST && spellOut(word, old, digit, best)) word = best;
-        else if (letters == length && old >= SHORTEST && old <= LONGEST && least < DOUBT && digits < 2 && !clear && !wordsKnow(word, old)) {
+        else if (letters == length && old >= SHORTEST && old <= LONGEST && digits < 2 && !clear && !wordsKnow(word, old)) {
             int from = i > 0 ? start[i - 1] + 1 : 0, to = end < length ? start[end] : columns;
+            // The character before may go on for some columns
+            while (i > 0 && from < to && isBest(logs, classes, columns, from, classOf[(unsigned char)(*text)[i - 1]])) from++;
             now = nearestWord(logs, model, classOf, columns, from, to, word, old, best);
             word = best;
         }

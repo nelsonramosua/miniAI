@@ -414,20 +414,49 @@ static int flatten(Page *page) {
 
 // ---- Erasing rules ----
 
-// Erases a rule in one column, `y` being its centre. Where a letter touches or crosses the rule the
-// ink is taller than the rule alone, and stays: a trace of rule under a letter does little harm.
-static void eraseColumn(uint8_t *gray, const uint8_t *before, int width, int height, int x, float y, int thickness, int ruleInk) {
+// Finds the ink of a rule in one column, `y` being its centre. Returns its height, 0 if there is none.
+static int inkAt(const uint8_t *gray, int width, int height, int x, float y, int ruleInk, int *top, int *bottom) {
     int at = -1, middle = (int)lroundf(y);
     for (int d = 0; d <= 2 && at < 0; d++) {
-        if (middle - d >= 0 && middle - d < height && before[(size_t)(middle - d) * width + x] < ruleInk) at = middle - d;
-        else if (middle + d >= 0 && middle + d < height && before[(size_t)(middle + d) * width + x] < ruleInk) at = middle + d;
+        if (middle - d >= 0 && middle - d < height && gray[(size_t)(middle - d) * width + x] < ruleInk) at = middle - d;
+        else if (middle + d >= 0 && middle + d < height && gray[(size_t)(middle + d) * width + x] < ruleInk) at = middle + d;
     }
-    if (at < 0) at = maxI(0, minI(height - 1, middle));   // too faint to count as ink
-    int top = at, bottom = at;
-    while (top > 0 && before[(size_t)(top - 1) * width + x] < ruleInk) top--;
-    while (bottom + 1 < height && before[(size_t)(bottom + 1) * width + x] < ruleInk) bottom++;
-    if (bottom - top + 1 > thickness + 1) return;
+    *top = *bottom = at < 0 ? maxI(0, minI(height - 1, middle)) : at;   // too faint to count as ink
+    if (at < 0) return 0;
+    while (*top > 0 && gray[(size_t)(*top - 1) * width + x] < ruleInk) (*top)--;
+    while (*bottom + 1 < height && gray[(size_t)(*bottom + 1) * width + x] < ruleInk) (*bottom)++;
+    return *bottom - *top + 1;
+}
+
+// Where a letter touches or crosses the rule the ink is taller than the rule alone, and stays:
+// a trace of rule under a letter does little harm.
+static void eraseColumn(uint8_t *gray, const uint8_t *before, int width, int height, int x, float y, int thickness, int ruleInk) {
+    int top, bottom;
+    if (inkAt(before, width, height, x, y, ruleInk, &top, &bottom) > thickness + 1) return;
     for (int k = maxI(0, top - 2); k <= minI(height - 1, bottom + 2); k++) gray[(size_t)k * width + x] = 255;
+}
+
+// The height of a chain of strokes at a column from the start of stroke `a` to the start of the next
+static float heightAt(const Strokes *s, const Stroke *a, int x) {
+    if (x <= a->x1) return a->y[x - a->x0];
+    const Stroke *b = &s->items[a->next];
+    return a->yEnd + (b->y[0] - a->yEnd) * (float)(x - a->x1) / (float)(b->x0 - a->x1);
+}
+
+// The tops or feet of a row of letters also line up. Unlike along a rule, stems rise or hang from
+// many of the columns and there is no ink in many others.
+static int isRowOfLetters(const uint8_t *gray, int width, int height, const Strokes *s, int first, int span, int thickness, int ruleInk) {
+    int stems = 0, empty = 0, top, bottom;
+    for (int k = first; k >= 0; k = s->items[k].next) {
+        const Stroke *a = &s->items[k];
+        int end = a->next < 0 ? a->x1 + 1 : s->items[a->next].x0;
+        for (int x = a->x0; x < end; x++) {
+            int ink = inkAt(gray, width, height, x, heightAt(s, a, x), ruleInk, &top, &bottom);
+            stems += ink > thickness + 1;
+            empty += ink == 0;
+        }
+    }
+    return stems * 5 > span && empty * 7 > span;
 }
 
 // Joins strokes that continue each other and erases those too long to be part of a letter
@@ -464,7 +493,7 @@ static int eraseRules(uint8_t *gray, int width, int height, int side, int ruleIn
         }
         int span = s.items[last].x1 - s.items[i].x0 + 1;
         float rise = fabsf(s.items[last].yEnd - s.items[i].y[0]);
-        // A row of letter tops also forms a chain, but a broken one
+        // Too short, not level, or too broken for a rule
         if (span < minLength || rise > 0.05f * (float)span + 2.0f || inked * 5 < span * 2 || longest * 4 < minLength) continue;
         int usual = 0, weight = 0;   // thickness of the rule, from its longer pieces
         for (int k = i; k >= 0; k = s.items[k].next) {
@@ -474,13 +503,11 @@ static int eraseRules(uint8_t *gray, int width, int height, int side, int ruleIn
             weight += n;
         }
         usual = (usual + weight / 2) / weight;
+        if (isRowOfLetters(before, width, height, &s, i, span, usual, ruleInk)) continue;
         for (int k = i; k >= 0; k = s.items[k].next) {
             const Stroke *a = &s.items[k];
-            for (int x = a->x0; x <= a->x1; x++) eraseColumn(gray, before, width, height, x, a->y[x - a->x0], usual, ruleInk);
-            if (a->next < 0) continue;
-            const Stroke *b = &s.items[a->next];
-            for (int x = a->x1 + 1; x < b->x0; x++)
-                eraseColumn(gray, before, width, height, x, a->yEnd + (b->y[0] - a->yEnd) * (float)(x - a->x1) / (float)(b->x0 - a->x1), usual, ruleInk);
+            int end = a->next < 0 ? a->x1 + 1 : s.items[a->next].x0;
+            for (int x = a->x0; x < end; x++) eraseColumn(gray, before, width, height, x, heightAt(&s, a, x), usual, ruleInk);
         }
     }
     strokesFree(&s);
