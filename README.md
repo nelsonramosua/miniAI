@@ -554,31 +554,32 @@ Pos | Char | Confidence
 ### 4. Line Reader
 
 Reads whole lines of text without cutting them into letters, so letters that touch, underlines and tight fonts are no
-problem. It knows `A-Z`, `a-z`, `0-9` and the space.
+problem. It knows 133 characters: letters, digits, punctuation, common symbols and the accents of Portuguese.
 
 ```bash
 make fonts          # about 400 free fonts
-make lines          # draw 300,000 labelled lines (2 GB in IO/lines)
-make train-lines    # about an hour on 16 cores; saves IO/models/line_reader.bin
+make lines          # draw 480,000 labelled lines (4 GB in IO/lines)
+make train-lines    # about two hours on 16 cores; saves IO/models/line_reader.bin
 
 ./miniAI recognize --model IO/models/line_reader.bin --image screenshot.png   # one or more lines
 ./miniAI eval --model IO/models/line_reader.bin                               # phrases, validation fonts
 ```
 
-Character error rate after 6 passes (`--passes 6`, 66 minutes on 16 cores), in fonts and sites never used for training:
+Character error rate after 6 passes (`--passes 6`, 110 minutes on 16 cores), in fonts and sites never used for training:
 
 | | Validation | Test |
 |---|---|---|
 | Clean phrases | 0.4% | 0.0% |
-| Drawn web-style lines | 3.1% | 3.5% |
-| Lines cut out of real web pages | 0.3% | 2.5% |
+| Drawn web-style lines | 3.2% | 6.0% |
+| Lines cut out of real web pages, English | 0.6% | 1.3% |
+| Lines cut out of real web pages, Portuguese | 0.3% | 0.3% |
 
-The validation sites guided the design, so the test column is the one to trust. The letter-by-letter reader gets 15.2%
-on the same test sites.
+The validation sites guided the design, so the test column is the one to trust. Lines from real pages count
+punctuation and accents too.
 
 **Whole pages:** `recognize` also takes a full screenshot. It finds the text among panels, buttons and pictures, and
-reads column by column. On windows of 24 test sites it finds 81% of the words, and 81% of what it prints is right. The
-rest is mostly punctuation read as letters and bits of photographs. Text on photographs is read if it is light or dark
+reads column by column. On windows of 24 test sites it finds 94% of the words, and 87% of what it prints is right. The
+rest is mostly small text in icons and bits of photographs. Text on photographs is read if it is light or dark
 throughout.
 
 **For other programs:** `--json` prints only JSON, with places in pixels:
