@@ -8,6 +8,7 @@
 #include "../../../headers/utils/TextEncoding.h"
 #include "../../../headers/image/Page.h"
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -300,38 +301,58 @@ void textLinesFree(TextLine *lines, int count) {
     free(lines);
 }
 
+// Text that grows as it is written; after a failure it stays NULL
+typedef struct { char *text; size_t used, size; int failed; } Writer;
+
+static void add(Writer *w, const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    int length = w->failed ? -1 : vsnprintf(NULL, 0, format, args);
+    va_end(args);
+    if (length < 0) { w->failed = 1; return; }
+    size_t needed = w->used + (size_t)length + 1;
+    if (needed > w->size) {
+        char *grown = realloc(w->text, needed * 2);
+        if (!grown) { w->failed = 1; return; }
+        w->text = grown;
+        w->size = needed * 2;
+    }
+    va_start(args, format);
+    vsnprintf(w->text + w->used, w->size - w->used, format, args);
+    va_end(args);
+    w->used = needed - 1;
+}
+
 char* textLinesToJson(const TextLine *lines, int count, int width, int height) {
-    size_t size = 128, used;
-    for (int i = 0; i < count; i++) size += strlen(lines[i].text) * 6 + 192 + (size_t)lines[i].partCount * (lines[i].edges ? 56 + EDGE_POINTS * 48 : 56);   // at most six bytes per character
-    char *json = malloc(size);
-    if (!json) return NULL;
-    used = (size_t)snprintf(json, size, "{\"width\": %d, \"height\": %d, \"lines\": [", width, height);
-    for (int i = 0; i < count; i++) {
+    Writer w = {0};
+    add(&w, "{\"width\": %d, \"height\": %d, \"lines\": [", width, height);
+    for (int i = 0; i < count && !w.failed; i++) {
         GlyphBox b = lines[i].box;
         int letters = 0;
         float sum = 0.0f;
         for (int k = 0; lines[i].text[k]; k++) if (lines[i].text[k] != ' ') { sum += lines[i].confidence[k]; letters++; }
         char *text = textToJson(lines[i].text);
-        if (!text) { free(json); return NULL; }
-        used += (size_t)snprintf(json + used, size - used, "%s\n  {\"text\": %s, \"x\": %d, \"y\": %d, \"width\": %d, \"height\": %d, \"confidence\": %.3f, \"parts\": [",
-                                 i ? "," : "", text, b.x0, b.y0, b.x1 - b.x0 + 1, b.y1 - b.y0 + 1, letters ? sum / (float)letters : 0.0f);
+        if (!text) { w.failed = 1; break; }
+        add(&w, "%s\n  {\"text\": %s, \"x\": %d, \"y\": %d, \"width\": %d, \"height\": %d, \"confidence\": %.3f, \"parts\": [",
+            i ? "," : "", text, b.x0, b.y0, b.x1 - b.x0 + 1, b.y1 - b.y0 + 1, letters ? sum / (float)letters : 0.0f);
         free(text);
         for (int k = 0; k < lines[i].partCount; k++) {
             GlyphBox p = lines[i].parts[k];
-            used += (size_t)snprintf(json + used, size - used, "%s[%d, %d, %d, %d]", k ? ", " : "", p.x0, p.y0, p.x1 - p.x0 + 1, p.y1 - p.y0 + 1);
+            add(&w, "%s[%d, %d, %d, %d]", k ? ", " : "", p.x0, p.y0, p.x1 - p.x0 + 1, p.y1 - p.y0 + 1);
         }
-        used += (size_t)snprintf(json + used, size - used, "]");
+        add(&w, "]");
         for (int k = 0; lines[i].edges && k < lines[i].partCount; k++) {
             const TextEdges *e = &lines[i].edges[k];
-            used += (size_t)snprintf(json + used, size - used, "%s", k ? "], [" : ", \"edges\": [[");
+            add(&w, "%s", k ? "], [" : ", \"edges\": [[");
             for (int n = 0; n < EDGE_POINTS; n++)
-                used += (size_t)snprintf(json + used, size - used, "%s[%.0f, %.0f, %.0f, %.0f]", n ? ", " : "",
-                                         (double)e->x[n], (double)e->top[n], (double)e->lowerX[n], (double)e->bottom[n]);
+                add(&w, "%s[%.0f, %.0f, %.0f, %.0f]", n ? ", " : "",
+                    (double)e->x[n], (double)e->top[n], (double)e->lowerX[n], (double)e->bottom[n]);
         }
-        used += (size_t)snprintf(json + used, size - used, lines[i].edges ? "]]}" : "}");
+        add(&w, "%s", lines[i].edges ? "]]}" : "}");
     }
-    snprintf(json + used, size - used, "%s]}", count ? "\n" : "");
-    return json;
+    add(&w, "%s]}", count ? "\n" : "");
+    if (w.failed) { free(w.text); return NULL; }
+    return w.text;
 }
 
 char* textLinesToText(const TextLine *lines, int count, float **confidences) {

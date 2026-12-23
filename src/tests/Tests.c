@@ -1915,6 +1915,10 @@ int testPhotographedPage(void) {
     char *json = textLinesToJson(&line, 1, 40, 20);
     EXPECT(json && strstr(json, "\"parts\": [[1, 2, 30, 13]], \"edges\": [[[1, 2, 3, 14], [0, 0, 0, 0],") && strstr(json, "[0, 0, 0, 0]]]}\n]}"), "edges of text on a photograph as JSON");
     free(json);
+    for (int n = 0; n < EDGE_POINTS; n++) edges.x[n] = edges.top[n] = edges.lowerX[n] = edges.bottom[n] = -1e38f;
+    json = textLinesToJson(&line, 1, 40, 20);
+    EXPECT(json && strlen(json) > EDGE_POINTS * 4 * 39 && strstr(json, "]]]}\n]}"), "numbers of any length fit in the JSON");
+    free(json);
 
     unsigned char blank[3 * 20 * 20];
     memset(blank, 240, sizeof(blank));
