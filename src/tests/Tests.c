@@ -1768,6 +1768,11 @@ int testPhotographedPage(void) {
             EXPECT(texts[1].box.y1 - texts[1].box.y0 < 27, "the page was straightened");
             int width = texts[0].box.x1 - texts[0].box.x0;
             EXPECT(width > 290 && width < 330 && texts[0].box.y1 - texts[0].box.y0 >= 20, "letters standing on a rule stay whole");
+            // The upper left corner of the second line is at (163, 250) on the sheet
+            float slope = turned ? 0.06f : 0.0f, u = 163.0f - 330.0f, v = 250.0f - 210.0f, x, y;
+            pageToPhoto(&page, (float)texts[1].box.x0, texts[1].top - texts[1].slope + texts[1].bend, &x, &y);
+            EXPECT(fabsf(x - (330.0f + (u - slope * v) / (1 + slope * slope))) < 4.0f && fabsf(y - (210.0f + (v + slope * u) / (1 + slope * slope))) < 4.0f,
+                   "a place on the page is found again on the photograph");
         }
         pageTextFree(texts, count);
         pageFree(&page);
@@ -1803,6 +1808,15 @@ int testPhotographedPage(void) {
         pageTextFree(texts, count);
         pageFree(&page);
     }
+
+    char word[] = "a";
+    float sure[] = { 1.0f };
+    GlyphBox part = { 1, 2, 30, 14 };
+    TextEdges edges = { .x = { 1 }, .top = { 2 }, .lowerX = { 3 }, .bottom = { 14 } };
+    TextLine line = { word, sure, part, &part, 1, &edges };
+    char *json = textLinesToJson(&line, 1, 40, 20);
+    EXPECT(json && strstr(json, "\"parts\": [[1, 2, 30, 13]], \"edges\": [[[1, 2, 3, 14], [0, 0, 0, 0],") && strstr(json, "[0, 0, 0, 0]]]}\n]}"), "edges of text on a photograph as JSON");
+    free(json);
 
     unsigned char blank[3 * 20 * 20];
     memset(blank, 240, sizeof(blank));

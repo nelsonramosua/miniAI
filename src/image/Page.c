@@ -344,14 +344,16 @@ static int straighten(Page *page) {
             *to = (uint8_t)((p[0] * (1 - fx) + p[1] * fx) * (1 - fy) + (p[width] * (1 - fx) + p[width + 1] * fx) * fy + 0.5f);
         }
     free(page->gray);
-    *page = (Page){ out, outW, outH, page->ink };
+    *page = (Page){ .gray = out, .width = outW, .height = outH, .ink = page->ink,
+                    .view = { .left = left, .top = top, .across = across, .acrossBend = acrossBend, .down = down, .downBend = downBend,
+                              .width = width, .height = height } };
     return 0;
 }
 
 // Paper also bends. Follows the slope of nearby rules across the page and moves every column up or
 // down until they are level.
 static int flatten(Page *page) {
-    enum { STEP = 32, PIECE = 64 };
+    enum { STEP = PAGE_RISE_STEP, PIECE = 64 };
     int width = page->width, height = page->height, side = maxI(width, height);
     int cols = width / STEP + 2, rows = height / STEP + 2;
     Strokes s;
@@ -401,8 +403,10 @@ static int flatten(Page *page) {
                 (uint8_t)(page->gray[(size_t)y0 * width + x] * (1 - f) + page->gray[(size_t)(y0 + 1) * width + x] * f + 0.5f);
         }
     free(slope);
-    free(weight);
-    if (!ok) { free(out); return -1; }
+    if (!ok) { free(weight); free(out); return -1; }
+    page->view.rise = weight;
+    page->view.riseCols = cols;
+    page->view.riseRows = rows;
     free(page->gray);
     page->gray = out;
     return 0;
@@ -494,7 +498,8 @@ static int inkLevel(const Page *page) {
 }
 
 int pageFromPhoto(const RawImage *img, Page *page) {
-    *page = (Page){ evenLight(img), img->width, img->height, INK };
+    *page = (Page){ .gray = evenLight(img), .width = img->width, .height = img->height, .ink = INK,
+                    .view = { .left = -(float)img->width / 2, .top = -(float)img->height / 2, .width = img->width, .height = img->height } };
     if (page->gray) page->ink = inkLevel(page);
     int side = maxI(img->width, img->height), ok = page->gray && straighten(page) == 0 && flatten(page) == 0;
     uint8_t *turned = ok ? transpose(page->gray, page->width, page->height) : NULL;
@@ -512,7 +517,22 @@ int pageFromPhoto(const RawImage *img, Page *page) {
 
 void pageFree(Page *page) {
     free(page->gray);
+    free(page->view.rise);
     *page = (Page){0};
+}
+
+void pageToPhoto(const Page *page, float x, float y, float *photoX, float *photoY) {
+    const PageView *v = &page->view;
+    if (v->rise) {
+        float gx = fminf(fmaxf(x / PAGE_RISE_STEP, 0.0f), (float)v->riseCols - 1.001f), gy = fminf(fmaxf(y / PAGE_RISE_STEP, 0.0f), (float)v->riseRows - 1.001f);
+        int c = (int)gx, r = (int)gy;
+        float fx = gx - (float)c, fy = gy - (float)r;
+        const float *a = v->rise + r * v->riseCols + c, *b = a + v->riseCols;
+        y += (a[0] * (1 - fx) + a[1] * fx) * (1 - fy) + (b[0] * (1 - fx) + b[1] * fx) * fy;
+    }
+    float X = v->left + x, Y = v->top + y, q = fmaxf(0.2f, 1 + v->acrossBend * X + v->downBend * Y);
+    *photoX = (X + v->down * Y) / q + (float)v->width / 2;
+    *photoY = (v->across * X + Y) / q + (float)v->height / 2;
 }
 
 // ---- Text ----
@@ -608,6 +628,17 @@ static int levelText(PageText *t, const Blob *blobs, const int *textOf, int kept
             out[(size_t)y * t->width + x] = (uint8_t)((float)a * (1 - f) + (float)b * f + 0.5f);
         }
     }
+    // The letters now stand between two rows of the levelled text
+    int first = height, last = -1;
+    for (int y = 0; y < height; y++)
+        for (int x = 0; x < t->width; x++)
+            if (out[(size_t)y * t->width + x] < PALE_INK) { if (y < first) first = y; last = y; break; }
+    if (last >= first) {
+        t->top = (float)(t->box.y0 - 2 - extra + first);
+        t->bottom = (float)(t->box.y0 - 2 - extra + last);
+        t->slope = (float)curve[1];
+        t->bend = (float)curve[2];
+    }
     free(t->gray);
     t->gray = out;
     t->height = height;
@@ -682,6 +713,8 @@ PageText* pageFindText(const Page *page, int *count) {
         PageText *t = &texts[i];
         t->width = t->box.x1 - t->box.x0 + 5;
         t->height = t->box.y1 - t->box.y0 + 5;
+        t->top = (float)t->box.y0;
+        t->bottom = (float)t->box.y1;
         // Dashes and dirt: lower than half a letter
         if (t->height - 4 < usual / 2) continue;
         t->gray = malloc((size_t)t->width * (size_t)t->height);

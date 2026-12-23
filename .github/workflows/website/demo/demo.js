@@ -74,6 +74,39 @@
     return canvas;
   }
 
+  // On a photograph lines slope and bend, and the light changes along them: paper is measured piece by piece
+  function highlightPhoto(img, box, edges) {
+    const pad = Math.max(2, Math.round(0.16 * (edges[4][3] - edges[4][1])));
+    const x = Math.max(0, box[0] - 2 * pad), y = Math.max(0, box[1] - pad), w = Math.min(img.width, box[0] + box[2] + 2 * pad) - x, h = Math.min(img.height, box[1] + box[3] + pad) - y;
+    const canvas = el('canvas'), pen = Object.assign(canvas, { width: w, height: h }).getContext('2d'), out = pen.createImageData(w, h);
+    const light = (i, j) => { const at = 4 * (j * img.width + i); return 0.3 * img.data[at] + 0.59 * img.data[at + 1] + 0.11 * img.data[at + 2]; };
+    const step = Math.max(8, Math.round((edges[4][3] - edges[4][1]) * 1.5)), rows = [], levels = [];
+    for (let i = 0; i < w; i++) {   // upper and lower edge in this column
+      const at = Math.min(7.999, Math.max(0, 8 * (x + i - edges[0][0]) / Math.max(1, edges[8][0] - edges[0][0]))), k = Math.floor(at), f = at - k;
+      const mix = n => edges[k][n] * (1 - f) + edges[k + 1][n] * f;
+      rows.push([Math.max(0, Math.round(mix(1)) - pad - y), Math.min(h, Math.round(mix(3)) + pad + 1 - y)]);
+    }
+    for (let i = 0; i < w; i += step) {
+      const values = [];
+      for (let k = i; k < Math.min(w, i + step); k++) for (let j = rows[k][0]; j < rows[k][1]; j++) values.push(light(x + k, y + j));
+      values.sort((a, b) => a - b);
+      levels.push([values[Math.floor(values.length * 0.03)] || 0, values[Math.floor(values.length * 0.75)] || 255]);
+    }
+    for (let i = 0; i < w; i++) {
+      const at = Math.min(levels.length - 1, Math.max(0, (i + 0.5) / step - 0.5)), k = Math.floor(at), f = at - k, a = levels[k], b = levels[Math.min(levels.length - 1, k + 1)];
+      const low = a[0] * (1 - f) + b[0] * f, paper = a[1] * (1 - f) + b[1] * f;
+      for (let j = rows[i][0]; j < rows[i][1]; j++) {
+        const ink = Math.min(1, Math.max(0, (paper - light(x + i, y + j)) / Math.max(24, paper - low))), to = 4 * (j * w + i);
+        for (let c = 0; c < 3; c++) out.data[to + c] = MARKER[c] + (10 - MARKER[c]) * ink;
+        out.data[to + 3] = 255;
+      }
+    }
+    pen.putImageData(out, 0, 0);
+    canvas.className = 'part bent';
+    place(canvas, [x, y, w, h], img);
+    return canvas;
+  }
+
   function show(lines, time) {
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches, list = $('lines'), marks = $('marks');
     const total = lines.reduce((n, l) => n + (l.parts || []).length, 0), step = Math.min(0.06, 1.4 / Math.max(1, total));
@@ -84,7 +117,7 @@
     list.replaceChildren();
     marks.replaceChildren();
     for (const line of lines) {
-      const item = el('li'), button = el('button', line.text), strokes = (line.parts || []).map(p => highlight(image, p));
+      const item = el('li'), button = el('button', line.text), strokes = (line.parts || []).map((p, i) => line.edges ? highlightPhoto(image, p, line.edges[i]) : highlight(image, p));
       button.type = 'button';
       button.title = 'Copy this line';
       for (const s of strokes) if (!still) s.style.setProperty('--wait', (n++ * step).toFixed(3) + 's');
@@ -119,7 +152,7 @@
     $('copy').disabled = true;
     $('status').textContent = 'Reading';
     try {
-      const { result, time } = await request(image, 'ctc', { photo: $('photo').checked });
+      const { result, time } = await request(image, 'ctc');
       if (mine === round) show(result.lines || result.text.split('\n').filter(Boolean).map(text => ({ text })), time);
     } catch (error) { if (mine === round) $('status').textContent = error.message; }
   }
@@ -136,7 +169,6 @@
   const openFile = file => { if (file) { open(file, null); scrollTo({ top: 0 }); } };
 
   $('file').onchange = e => { openFile(e.target.files[0]); e.target.value = ''; };
-  $('photo').onchange = () => image && read();
   $('copy').onclick = () => copy(found.map(l => l.text).join('\n'), 'All text copied');
   addEventListener('paste', e => openFile([...e.clipboardData.files].find(f => f.type.startsWith('image/'))));
   addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drop'); });
@@ -149,7 +181,7 @@
     button.type = 'button';
     button.dataset.id = id;
     button.append(thumb, name);
-    button.onclick = async () => { $('photo').checked = false; open(await fetchImage(id), id); };
+    button.onclick = async () => open(await fetchImage(id), id);
     $('examples').append(button);
   }
 

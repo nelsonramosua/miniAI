@@ -86,26 +86,15 @@ char* webNameLetter(uint8_t *rgba, int width, int height) {
     return json;
 }
 
-// Reads an image of 4 bytes per pixel. Returns JSON to free() with "lines", "text" and
-// "cuts" from networks that read letters, and only "text" from photographs of paper. NULL on failure.
-char* webRead(uint8_t *rgba, int width, int height, int photo) {
+// Reads an image of 4 bytes per pixel. Returns JSON to free(): "lines", or "text" and "cuts" from
+// networks that read letters. NULL on failure.
+char* webRead(uint8_t *rgba, int width, int height) {
     if (!model) return NULL;
     RawImage img = { .width = width, .height = height, .channels = 4, .data = rgba };
-    if (model->type == MODEL_LINE && !photo) {
-        int count = 0;
-        TextLine *lines = lineReaderReadLines(model, &img, scratch, &count);
-        char *json = lines ? textLinesToJson(lines, count, width, height) : NULL;
-        textLinesFree(lines, count);
-        return json;
-    }
     if (model->type != MODEL_LINE) return readLetters(&img);
-    char *text = lineReaderReadPhoto(model, &img, scratch);
-    char *quoted = text ? textToJson(text) : NULL, *json = quoted ? malloc(strlen(quoted) + 16) : NULL;
-    if (json) {
-        strcpy(json, "{\"text\": ");
-        strcat(strcat(json, quoted), "}");
-    }
-    free(text);
-    free(quoted);
+    int count = 0;
+    TextLine *lines = lineReaderReadAny(model, &img, scratch, &count);
+    char *json = lines ? textLinesToJson(lines, count, width, height) : NULL;
+    textLinesFree(lines, count);
     return json;
 }

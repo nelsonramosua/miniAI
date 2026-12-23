@@ -29,7 +29,7 @@ void printUsage(const char *progName) {
     printf("  --static            Use static in-memory dataset\n");
     printf("  --model <path>      Path to model file\n");
     printf("  --image <path>      Path to image file (optional for test, required for recognize)\n");
-    printf("  --photo             recognize: the image is a photograph of a page; straighten and clean it\n");
+    printf("  --photo             recognize: treat the image as a photograph of a page; by default, decided from the image\n");
     printf("                      first. Line reader only. Leave it out for screenshots.\n");
     printf("  --split <fonts>     Fonts used by test and eval: train, val, test, all (default: val)\n");
     printf("  --grid <size>       Grid size: 8 or 16 (default: auto)\n\n");
@@ -340,10 +340,6 @@ CommandArgs parseArgs(int argc, char **argv) {
     }
     
     // Validation
-    if (args.photo && args.json) {   // the page is straightened first, so places would not match the image
-        fprintf(stderr, "Error: --json does not work with --photo\n");
-        args.command = CMD_INVALID;
-    }
     if (args.photo && args.command != CMD_RECOGNIZE) {
         fprintf(stderr, "Error: --photo only applies to recognize\n");
         args.command = CMD_INVALID;

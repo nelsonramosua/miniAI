@@ -13,9 +13,9 @@
 #include <string.h>
 
 // Only JSON goes to the standard output, so other programs can read it
-static int recognizeJson(BaseModel *model, RawImage *img, Arena *scratch) {
+static int recognizeJson(BaseModel *model, RawImage *img, int photo, Arena *scratch) {
     int count = 0;
-    TextLine *lines = lineReaderReadLines(model, img, scratch, &count);
+    TextLine *lines = photo ? lineReaderReadPhoto(model, img, scratch, &count) : lineReaderReadAny(model, img, scratch, &count);
     char *json = lines ? textLinesToJson(lines, count, img->width, img->height) : NULL;
     if (json) printf("%s\n", json);
     else fprintf(stderr, "Error: Could not read the image\n");
@@ -29,13 +29,15 @@ static int recognizeLines(const CommandArgs *args, BaseModel *model, Arena *scra
     RawImage *img = imageLoad(args->imageFile);
     if (!img) { fprintf(stderr, "Error: Could not load %s\n", args->imageFile); return 1; }
     if (args->json) {
-        int failed = recognizeJson(model, img, scratch);
+        int failed = recognizeJson(model, img, args->photo, scratch);
         imageFree(img);
         return failed;
     }
     float *confidences = NULL;
-    char *text = args->photo ? lineReaderReadPhoto(model, img, scratch)
-                             : lineReaderReadImage(model, img, scratch, &confidences);
+    int count = 0;
+    TextLine *lines = args->photo ? lineReaderReadPhoto(model, img, scratch, &count) : lineReaderReadAny(model, img, scratch, &count);
+    char *text = lines ? textLinesToText(lines, count, &confidences) : NULL;
+    textLinesFree(lines, count);
     imageFree(img);
     if (!text) { fprintf(stderr, "Error: Could not read the image\n"); return 1; }
     char *shown = textToUtf8(text);

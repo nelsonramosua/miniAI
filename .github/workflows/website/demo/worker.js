@@ -21,14 +21,14 @@ async function use(ai, model) {
 let last = Promise.resolve();
 onmessage = ({ data }) => { last = last.then(() => answer(data)); };
 
-async function answer({ id, model, pixels, width, height, photo, letter }) {
+async function answer({ id, model, pixels, width, height, letter }) {
   try {
     const ai = await ready;
     await use(ai, model);
     const input = ai._malloc(width * height * 4);
     ai.HEAPU8.set(new Uint8Array(pixels), input);
     const started = performance.now();
-    const output = letter ? ai._webNameLetter(input, width, height) : ai._webRead(input, width, height, photo ? 1 : 0);
+    const output = letter ? ai._webNameLetter(input, width, height) : ai._webRead(input, width, height);
     const time = performance.now() - started, result = output ? JSON.parse(ai.UTF8ToString(output)) : null;
     ai._free(output);
     ai._free(input);

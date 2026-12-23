@@ -607,14 +607,20 @@ columns can spell the right text, so training needs only the text, not where eac
 
 #### Photographs of Paper (experimental)
 
+`recognize` tries an image as a photograph of a page when reading it as a screen leaves doubts, and keeps the reading
+that is surer of more text. `--photo` skips the choice:
+
 ```bash
 ./miniAI recognize --photo --model IO/models/line_reader.bin --image letter.png
 ```
 
-`--photo` evens out the light, removes what surrounds the sheet, straightens it by its ruled lines, erases those lines
-and levels each line of text by its letters (`src/image/Page.c`). The sheet should be clearly brighter than the table.
-Leave it out for screenshots, and for flat scans, which read as well without it. On 12 photographed receipts (CORD) not
-used for tuning it finds 64% of the words, and 64% of what it prints is right. It does not read handwriting.
+It evens out the light, removes what surrounds the sheet, straightens it by its ruled lines, erases those lines and
+levels each line of text by its letters (`src/image/Page.c`). The sheet should be clearly brighter than the table. On 12
+photographed receipts (CORD) not used for tuning it finds 64% of the words, and 64% of what it prints is right. Small
+letters out of focus are often misread, and it does not read handwriting.
+
+With `--json`, places are on the photograph as it came. As lines slope and bend there, each part also has `edges`: nine
+points `[x, top, x, bottom]` from left to right.
 
 ### 5. Hyperparameter Benchmarking
 

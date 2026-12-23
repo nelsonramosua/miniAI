@@ -10,7 +10,7 @@ a { color: inherit; text-underline-offset: 3px; text-decoration-color: var(--con
 .name { font-size: 18px; font-weight: 600; text-decoration: none } mark { background: var(--marker); color: #0a0a0a; padding: 1px 2px 1px 4px; border-radius: 3px 7px 2px 6px; margin-right: 1px }
 h1 { font-size: 28px; line-height: 1.15; font-weight: 600; letter-spacing: -.02em } h2 { font-size: 22px; line-height: 1.2; font-weight: 600; letter-spacing: -.01em } h3 { font-size: 16px; font-weight: 600 }
 .head { display: flex; justify-content: space-between; align-items: end; gap: 16px 32px; padding: 8px 0 18px } .head p { margin-top: 6px; color: var(--muted) }
-.tools { display: flex; align-items: center; gap: 18px; flex: none } .check { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer } .check input { width: 18px; height: 18px; margin: 0; accent-color: var(--primary) }
+.tools { display: flex; align-items: center; gap: 18px; flex: none }
 #file { position: absolute; width: 1px; height: 1px; opacity: 0 }
 .main, button { font: inherit; font-weight: 500; color: inherit; border: 1px solid var(--control); background: var(--surface); border-radius: 6px; min-height: 36px; padding: 6px 14px; cursor: pointer; transition: transform .12s, border-color .12s }
 .main { background: var(--primary); color: var(--on-primary); border-color: var(--primary); min-height: 44px; padding: 10px 20px } .main:active, button:active { transform: translateY(1px) } button:hover { border-color: var(--text) } button:disabled { opacity: .45; cursor: default }
@@ -21,6 +21,7 @@ h1 { font-size: 28px; line-height: 1.15; font-weight: 600; letter-spacing: -.02e
 .stage { overflow: auto; display: grid; padding: 20px } #sheet { position: relative; margin: auto; width: fit-content; max-width: 100% } #sheet canvas { display: block; max-width: 100%; height: auto }
 .tall #sheet { max-width: min(100%, 760px) }
 #marks canvas, .shot canvas.part { position: absolute; border-radius: 3px 9px 4px 8px; clip-path: inset(0 100% 0 0); animation: stroke .32s cubic-bezier(.3, 0, .3, 1) forwards; animation-delay: var(--wait, 0s); transition: opacity .12s; max-width: none }
+#marks .bent { border-radius: 0 }
 @keyframes stroke { to { clip-path: inset(0) } }
 #marks.pick canvas { opacity: .18 } #marks.pick canvas.on { opacity: 1 }
 .strip { display: flex; gap: 10px; padding: 0 20px 16px; overflow-x: auto }
