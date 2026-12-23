@@ -23,6 +23,9 @@
 #define EARLY_STOP_PASSES 60     // stop after this many passes without a better validation score
 #define LOSS_SAMPLES      50     // samples behind the loss shown while training
 
+// Changes whenever glyphNormalize() output changes; models only fit the version they trained on
+#define PREPROCESS_VERSION 2
+
 // --- Testing Parameters ---
 #define STRESS_TRIALS   1000
 #define STRESS_NOISE    2      // pixels to flip

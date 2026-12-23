@@ -7,6 +7,7 @@
 #include "../../headers/core/models/FeedForward.h"
 #include "../../headers/image/ImagePreprocess.h"
 #include "../../headers/image/Segmenter.h"
+#include "../../headers/image/Glyph.h"
 #include "../../headers/utils/Utils.h"
 #include "../../headers/dataset/Dataset.h"
 #include "../../headers/dataset/Metrics.h"
@@ -804,9 +805,49 @@ int testImagePreprocess(void) {
         EXPECT(seq && seq->count == 1 && seq->chars[0][0] < 0.1f && seq->chars[0][8 * 16 + 8] > 0.9f,
                lightText ? "segmentPhrase: light-on-dark -> ink = 1" : "segmentPhrase: dark-on-light -> ink = 1");
 
+        float worst = 1.0f;
+        if (trained && seq && seq->count == 1) {
+            worst = 0.0f;
+            for (int i = 0; i < 256; i++) worst = fmaxf(worst, fabsf(trained[i] - seq->chars[0][i]));
+        }
+        EXPECT(worst < 1e-5f, "training and recognition produce the same input for the same glyph");
+
         free(trained);
         if (seq) freeCharSequence(seq);
     }
+
+    // --- glyphNormalize: an L shape drawn at 12 px and at 96 px gives nearly the same input ---
+    float *small = NULL, *large = NULL;
+    for (int scale = 1; scale <= 8; scale += 7) {
+        int side = 16 * scale;
+        uint8_t *g = malloc((size_t)(side * side));
+        for (int y = 0; y < side; y++)
+            for (int x = 0; x < side; x++) {
+                int sx = x / scale, sy = y / scale;
+                int ink = sy >= 2 && sy < 14 && ((sx >= 3 && sx < 5) || (sy >= 12 && sx >= 3 && sx < 11));
+                g[y * side + x] = ink ? 0 : 255;
+            }
+        GlyphBox box = { 3 * scale, 2 * scale, 11 * scale - 1, 14 * scale - 1 };
+        float *out = glyphNormalize(g, side, box, 128, 16);
+        if (scale == 1) small = out; else large = out;
+        free(g);
+    }
+    float scaleDiff = 0.0f;
+    for (int i = 0; i < 256; i++) scaleDiff = fmaxf(scaleDiff, fabsf(small[i] - large[i]));
+    EXPECT(scaleDiff < 1e-3f,                       "glyphNormalize: independent of glyph size");
+    free(small);
+    free(large);
+
+    // --- a 2 px stroke in a 90 px glyph falls between point samples; averaging must keep it ---
+    uint8_t *thin = malloc(100 * 100);
+    memset(thin, 255, 100 * 100);
+    for (int i = 5; i < 95; i++) { thin[i * 100 + 5] = 0; thin[i * 100 + 6] = 0; thin[i * 100 + 94] = 0; thin[i * 100 + 93] = 0; }
+    float *kept = glyphNormalize(thin, 100, (GlyphBox){ 5, 5, 94, 94 }, 128, 16);
+    float leftInk = 0.0f, rightInk = 0.0f;
+    for (int x = 0; x < 16; x++) { if (x < 8) leftInk += kept[8 * 16 + x]; else rightInk += kept[8 * 16 + x]; }
+    EXPECT(leftInk > 0.02f && rightInk > 0.02f,     "glyphNormalize: thin strokes survive shrinking");
+    free(kept);
+    free(thin);
 
     return g_failed;
 }

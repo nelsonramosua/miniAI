@@ -1,5 +1,6 @@
 #include "../../headers/image/Segmenter.h"
 #include "../../headers/image/ImagePreprocess.h"
+#include "../../headers/image/Glyph.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -49,37 +50,14 @@ static void sortLineIndices(int *indices, int count, const Component *comps) {
     }
 }
 
-static int shouldUseDarkForeground(const uint8_t *gray, int width, int height) {
-    float borderSum = 0.0f;
-    int borderCount = 0;
-
-    for (int x = 0; x < width; x++) {
-        borderSum += gray[x];
-        borderSum += gray[(height - 1) * width + x];
-        borderCount += 2;
-    }
-    for (int y = 1; y < height - 1; y++) {
-        borderSum += gray[y * width];
-        borderSum += gray[y * width + (width - 1)];
-        borderCount += 2;
-    }
-
-    float avg = borderCount > 0 ? borderSum / (float)borderCount : 255.0f;
-    return avg > 128.0f;
-}
-
-static uint8_t* buildBinaryMask(const uint8_t *gray, int width, int height, uint8_t threshold, int darkForeground) {
+static uint8_t* buildBinaryMask(const uint8_t *gray, int width, int height, uint8_t threshold) {
     int total = width * height;
     uint8_t *bin = (uint8_t*)malloc((size_t)total);
     if (!bin) return NULL;
 
-    int effectiveThreshold = darkForeground
-        ? clampInt((int)threshold + 14, 0, 255)
-        : clampInt((int)threshold - 14, 0, 255);
-    for (int i = 0; i < total; i++) {
-        int fg = darkForeground ? (gray[i] <= effectiveThreshold) : (gray[i] >= effectiveThreshold);
-        bin[i] = fg ? 1u : 0u;
-    }
+    // slightly generous, so antialiased edges stay connected
+    int limit = clampInt((int)threshold + 14, 0, 255);
+    for (int i = 0; i < total; i++) bin[i] = gray[i] <= limit;
 
     return bin;
 }
@@ -726,112 +704,6 @@ static int computeSpaceThreshold(Component *comps, const Line *line) {
     return maxInt(2, (median * 18) / 10);
 }
 
-static float* extractFromComponent(const uint8_t *gray, int imgW, int imgH,
-                                   const Component *c, int targetSize, int darkForeground) {
-    int charW = c->x1 - c->x0 + 1;
-    int charH = c->y1 - c->y0 + 1;
-    int maxDim = maxInt(charW, charH);
-    int margin = maxInt(2, maxDim / 4);
-    int square = maxDim + 2 * margin;
-
-    uint8_t *canvas = (uint8_t*)malloc((size_t)square * (size_t)square);
-    if (!canvas) return NULL;
-    memset(canvas, 255, (size_t)square * (size_t)square);
-
-    // Calculate center of mass (same as ImagePreprocess.c)
-    uint8_t threshold = calculateOtsuThreshold(gray, imgW * imgH);
-    float sumX = 0, sumY = 0;
-    int count = 0;
-    for (int y = c->y0; y <= c->y1; y++) {
-        for (int x = c->x0; x <= c->x1; x++) {
-            uint8_t pix = gray[y * imgW + x];
-            int isForeground = darkForeground ? (pix < threshold) : (pix > threshold);
-            if (isForeground) {
-                sumX += (x - c->x0);
-                sumY += (y - c->y0);
-                count++;
-            }
-        }
-    }
-    
-    float comX, comY;
-    if (count > 0) {
-        comX = sumX / count;
-        comY = sumY / count;
-    } else {
-        comX = charW / 2.0f;
-        comY = charH / 2.0f;
-    }
-    
-    // Center by center of mass
-    float squareCenter = square / 2.0f;
-    int offX = (int)(squareCenter - comX);
-    int offY = (int)(squareCenter - comY);
-
-    for (int y = c->y0; y <= c->y1; y++) {
-        for (int x = c->x0; x <= c->x1; x++) {
-            int dx = offX + (x - c->x0);
-            int dy = offY + (y - c->y0);
-            if (dx >= 0 && dx < square && dy >= 0 && dy < square) {
-                canvas[dy * square + dx] = gray[y * imgW + x];
-            }
-        }
-    }
-
-    uint8_t *resized = (uint8_t*)malloc((size_t)targetSize * (size_t)targetSize);
-    if (!resized) {
-        free(canvas);
-        return NULL;
-    }
-
-    float scaleX = (float)square / (float)targetSize;
-    float scaleY = (float)square / (float)targetSize;
-    for (int y = 0; y < targetSize; y++) {
-        for (int x = 0; x < targetSize; x++) {
-            float sx = x * scaleX;
-            float sy = y * scaleY;
-            int x0 = (int)sx;
-            int y0 = (int)sy;
-            int x1 = (x0 + 1 < square) ? x0 + 1 : x0;
-            int y1 = (y0 + 1 < square) ? y0 + 1 : y0;
-            float fx = sx - x0;
-            float fy = sy - y0;
-
-            float p00 = canvas[y0 * square + x0];
-            float p01 = canvas[y0 * square + x1];
-            float p10 = canvas[y1 * square + x0];
-            float p11 = canvas[y1 * square + x1];
-
-            float v = (1 - fx) * (1 - fy) * p00 + fx * (1 - fy) * p01 +
-                      (1 - fx) * fy * p10 + fx * fy * p11;
-            resized[y * targetSize + x] = (uint8_t)v;
-        }
-    }
-
-    free(canvas);
-
-    float *out = (float*)malloc((size_t)targetSize * (size_t)targetSize * sizeof(float));
-    if (!out) {
-        free(resized);
-        return NULL;
-    }
-
-    for (int i = 0; i < targetSize * targetSize; i++) {
-        float v = (float)resized[i] / 255.0f;
-        if (darkForeground) v = 1.0f - v;
-        
-        // Same normalization as ImagePreprocess.c normalizeAndEnhance()
-        v = (v - 0.15f) / 0.75f;
-        if (v < 0.0f) v = 0.0f;
-        if (v > 1.0f) v = 1.0f;
-        out[i] = powf(v, 0.85f);  // Gamma curve
-    }
-
-    free(resized);
-    (void)imgH;
-    return out;
-}
-
 CharSequence* segmentPhrase(RawImage *img, SegmenterConfig cfg) {
     if (!img || !img->data) {
         fprintf(stderr, "Error: Invalid image passed to segmentPhrase\n");
@@ -841,16 +713,10 @@ CharSequence* segmentPhrase(RawImage *img, SegmenterConfig cfg) {
     uint8_t *gray = convertToGrayscale(img);
     if (!gray) return NULL;
 
-    // Bring light-on-dark images to dark-on-light: extractFromComponent pads
-    // with white, and its output must be ink = 1 like imagePreprocess().
-    int darkForeground = shouldUseDarkForeground(gray, img->width, img->height);
-    if (!darkForeground) {
-        int totalPixels = img->width * img->height;
-        for (int i = 0; i < totalPixels; i++) gray[i] = 255 - gray[i];
-        darkForeground = 1;
-    }
+    // Everything below assumes dark text on a light background
+    if (!isDarkOnLight(gray, img->width, img->height)) invertGray(gray, img->width * img->height);
     uint8_t threshold = calculateOtsuThreshold(gray, img->width * img->height);
-    uint8_t *bin = buildBinaryMask(gray, img->width, img->height, threshold, darkForeground);
+    uint8_t *bin = buildBinaryMask(gray, img->width, img->height, threshold);
     if (!bin) {
         free(gray);
         return NULL;
@@ -924,9 +790,8 @@ CharSequence* segmentPhrase(RawImage *img, SegmenterConfig cfg) {
                 if (gap > spaceThreshold) charSequenceAddSpace(seq);
             }
 
-            float *charData = extractFromComponent(gray, img->width, img->height,
-                                                   &comps[idx], cfg.targetSize,
-                                                   darkForeground);
+            GlyphBox box = { comps[idx].x0, comps[idx].y0, comps[idx].x1, comps[idx].y1 };
+            float *charData = glyphNormalize(gray, img->width, box, threshold, cfg.targetSize);
             if (charData) charSequenceAddChar(seq, charData, cfg.targetSize * cfg.targetSize);
         }
 

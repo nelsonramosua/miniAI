@@ -1,12 +1,9 @@
 #include "../../headers/image/ImagePreprocess.h"
+#include "../../headers/image/Glyph.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
 #include <stdio.h>
-
-typedef struct {
-    int top, bottom, left, right;
-} BoundingBox;
 
 // convert RGB pixel to grayscale (luminance)
 uint8_t rgbToGray(uint8_t r, uint8_t g, uint8_t b) {
@@ -83,209 +80,53 @@ uint8_t calculateOtsuThreshold(const uint8_t *gray, int totalPixels) {
     return threshold;
 }
 
-static BoundingBox findBoundingBox(uint8_t *gray, int width, int height, uint8_t threshold) {
-    BoundingBox bbox = {height, 0, width, 0};
-    int foundPixel = 0;
-
-    for (int y = 0; y < height; y++) {
+// Bounds of all ink (pixels below threshold), or the full image if there is none
+static GlyphBox findInkBox(const uint8_t *gray, int width, int height, uint8_t threshold) {
+    GlyphBox box = { width, height, -1, -1 };
+    for (int y = 0; y < height; y++)
         for (int x = 0; x < width; x++) {
-            if (gray[y * width + x] < threshold) {  // foreground pixel
-                foundPixel = 1;
-                if (y < bbox.top) bbox.top = y;
-                if (y > bbox.bottom) bbox.bottom = y;
-                if (x < bbox.left) bbox.left = x;
-                if (x > bbox.right) bbox.right = x;
-            }
+            if (gray[y * width + x] >= threshold) continue;
+            if (x < box.x0) box.x0 = x;
+            if (x > box.x1) box.x1 = x;
+            if (y < box.y0) box.y0 = y;
+            if (y > box.y1) box.y1 = y;
         }
-    }
-
-    // if nothing detected, return full image
-    if (!foundPixel) {
-        bbox.top = 0;
-        bbox.bottom = height - 1;
-        bbox.left = 0;
-        bbox.right = width - 1;
-    }
-
-    return bbox;
+    if (box.x1 < 0) box = (GlyphBox){ 0, 0, width - 1, height - 1 };
+    return box;
 }
 
-static int shouldInvertColors(uint8_t *gray, int width, int height) {
-    // estimate bgr color from border pixels
-    float borderSum = 0;
+int isDarkOnLight(const uint8_t *gray, int width, int height) {
+    // the image border is background
+    float borderSum = 0.0f;
     int borderCount = 0;
-
-    // top and bottom borders
     for (int x = 0; x < width; x++) {
         borderSum += gray[x];
         borderSum += gray[(height - 1) * width + x];
         borderCount += 2;
     }
-
-    // left and right borders (excluding corners)
     for (int y = 1; y < height - 1; y++) {
         borderSum += gray[y * width];
         borderSum += gray[y * width + (width - 1)];
         borderCount += 2;
     }
-
-    float avgBorder = borderSum / borderCount;
-
-    // if bgr is light, invert foreground
-    return (avgBorder > 128) ? 1 : 0;
+    return borderSum / (float)borderCount > 128.0f;
 }
 
-static uint8_t* extractAndCenter(uint8_t *gray, int width, int height, uint8_t threshold, int *outSize) {
-    BoundingBox bbox = findBoundingBox(gray, width, height, threshold);
-
-    int letterW = bbox.right - bbox.left + 1;
-    int letterH = bbox.bottom - bbox.top + 1;
-
-    // calc center of mass for proper centering
-    float sumX = 0, sumY = 0;
-    int count = 0;
-    for (int y = bbox.top; y <= bbox.bottom; y++) 
-        for (int x = bbox.left; x <= bbox.right; x++)
-            if (gray[y * width + x] < threshold) {  // foreground pixel
-                sumX += (x - bbox.left);
-                sumY += (y - bbox.top);
-                count++;
-            }
-    
-    float comX, comY;
-    if (count > 0) {
-        comX = sumX / count;
-        comY = sumY / count;
-    } else {
-        comX = letterW / 2.0f;
-        comY = letterH / 2.0f;
-    }
-
-    int maxDim = (letterW > letterH) ? letterW : letterH;
-    int margin = maxDim / 4;  // 25% margin
-    if (margin < 2) margin = 2;
-    int squareSize = maxDim + 2 * margin;
-
-    uint8_t *square = malloc((size_t)squareSize * (size_t)squareSize);
-    if (!square) return NULL;
-    memset(square, 255, (size_t)squareSize * (size_t)squareSize);  // white bgr
-
-    // center by center of mass (NOT bbox center)
-    float squareCenter = squareSize / 2.0f;
-    int offsetX = (int)(squareCenter - comX);
-    int offsetY = (int)(squareCenter - comY);
-
-    for (int y = bbox.top; y <= bbox.bottom; y++) 
-        for (int x = bbox.left; x <= bbox.right; x++) {
-            int destX = (x - bbox.left) + offsetX;
-            int destY = (y - bbox.top) + offsetY;
-            if (destX >= 0 && destX < squareSize && destY >= 0 && destY < squareSize) {
-                square[destY * squareSize + destX] = gray[y * width + x];
-            }
-        }
-
-    *outSize = squareSize;
-    return square;
-}
-
-static uint8_t* resizeImage(uint8_t *src, int srcW, int srcH, int targetSize) {
-    int totalPixels = targetSize * targetSize;
-    uint8_t *resized = (uint8_t*)malloc(totalPixels);
-    if (!resized) { fprintf(stderr, "Error: failed to allocate resize buffer\n"); return NULL;}
-
-    float scaleX = (float)srcW / targetSize;
-    float scaleY = (float)srcH / targetSize;
-
-    for (int y = 0; y < targetSize; y++) {
-        for (int x = 0; x < targetSize; x++) {
-            float srcX = x * scaleX;
-            float srcY = y * scaleY;
-
-            int x0 = (int)srcX;
-            int y0 = (int)srcY;
-            int x1 = (x0 + 1 < srcW) ? x0 + 1 : x0;
-            int y1 = (y0 + 1 < srcH) ? y0 + 1 : y0;
-
-            float fx = srcX - x0;
-            float fy = srcY - y0;
-
-            uint8_t p00 = src[y0 * srcW + x0];
-            uint8_t p01 = src[y0 * srcW + x1];
-            uint8_t p10 = src[y1 * srcW + x0];
-            uint8_t p11 = src[y1 * srcW + x1];
-
-            float value =
-                (1 - fx) * (1 - fy) * p00 +
-                fx * (1 - fy) * p01 +
-                (1 - fx) * fy * p10 +
-                fx * fy * p11;
-
-            resized[y * targetSize + x] = (uint8_t)value;
-        }
-    }
-
-    return resized;
-}
-
-static float clamp01(float v) {
-    if (v < 0.0f) return 0.0f;
-    if (v > 1.0f) return 1.0f;
-    return v;
-}
-
-// Keep antialiasing details by using grayscale normalization instead of hard binarization.
-static float* normalizeAndEnhance(uint8_t *gray, int size, int invertColors) {
-    int totalPixels = size * size;
-    float *normalized = (float*)malloc(totalPixels * sizeof(float));
-
-    if (!normalized) { fprintf(stderr, "Error: failed to allocate normalized buffer\n"); return NULL; }
-
-    for (int i = 0; i < totalPixels; i++) {
-        float v = (float)gray[i] / 255.0f;
-        if (invertColors) v = 1.0f - v;
-
-        // Mild contrast stretch centered around mid tones
-        v = (v - 0.15f) / 0.75f;
-        v = clamp01(v);
-        normalized[i] = powf(v, 0.85f);  // Gamma curve for better stroke edges
-    }
-
-    return normalized;
+void invertGray(uint8_t *gray, int totalPixels) {
+    for (int i = 0; i < totalPixels; i++) gray[i] = 255 - gray[i];
 }
 
 float* imagePreprocess(RawImage *img, PreprocessConfig cfg) {
-    // convert to grayscale
     uint8_t *gray = convertToGrayscale(img);
     if (!gray) return NULL;
 
-    // auto-detect color inversion
-    int invertColors = shouldInvertColors(gray, img->width, img->height);
-    if (cfg.invertColors >= 0) invertColors = cfg.invertColors;
+    // glyphNormalize() wants dark ink on a light background
+    int darkOnLight = cfg.invertColors >= 0 ? cfg.invertColors : isDarkOnLight(gray, img->width, img->height);
+    if (!darkOnLight) invertGray(gray, img->width * img->height);
 
-    // Work on dark ink over a light background from here on: bounding box,
-    // centering and the white padding all assume it.
-    if (!invertColors) {
-        int totalPixels = img->width * img->height;
-        for (int i = 0; i < totalPixels; i++) gray[i] = 255 - gray[i];
-    }
-
-    // compute threshold for bounding box
     uint8_t threshold = calculateOtsuThreshold(gray, img->width * img->height);
-
-    // extract and center glyph
-    int centeredSize;
-    uint8_t *centered = extractAndCenter(gray, img->width, img->height, threshold, &centeredSize);
+    GlyphBox box = findInkBox(gray, img->width, img->height, threshold);
+    float *normalized = glyphNormalize(gray, img->width, box, threshold, cfg.targetSize);
     free(gray);
-    if (!centered) return NULL;
-
-    // resize to target size
-    uint8_t *resized = resizeImage(centered, centeredSize, centeredSize, cfg.targetSize);
-    free(centered);
-    if (!resized) return NULL;
-
-    // normalize while preserving antialiasing; output is always ink = 1, background = 0
-    float *normalized = normalizeAndEnhance(resized, cfg.targetSize, 1);
-    free(resized);
-
     return normalized;
 }

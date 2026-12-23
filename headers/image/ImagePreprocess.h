@@ -20,6 +20,12 @@ uint8_t rgbToGray(uint8_t r, uint8_t g, uint8_t b);
 // Convert image to grayscale (caller must free result)
 uint8_t* convertToGrayscale(RawImage *img);
 
+// 1 if the image border is light, meaning dark text on a light background
+int isDarkOnLight(const uint8_t *gray, int width, int height);
+
+// Swap dark and light in place
+void invertGray(uint8_t *gray, int totalPixels);
+
 // Calculate Otsu's threshold for binarization
 uint8_t calculateOtsuThreshold(const uint8_t *gray, int totalPixels);
 
