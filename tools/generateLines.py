@@ -2,20 +2,24 @@
 """Draw labelled lines of text the way web pages show them, to train the line reader.
 
 Writes IO/lines/train.lines and val.lines (format: headers/dataset/LineDataset.h). Lines are English
-words and numbers without punctuation, in many fonts, weights, sizes and colours. Fonts held out for
-validation only appear in val.lines; those held out for testing appear in neither.
+and Portuguese words, numbers, punctuation and bits of code, in many fonts, weights, sizes and
+colours. Fonts held out for validation only appear in val.lines; those held out for testing appear in
+neither. Portuguese words come from the dictionary of LibreOffice, downloaded once to IO/fonts.
 
     python3 tools/downloadFonts.py
-    python3 tools/generateLines.py --train 300000
+    python3 tools/generateLines.py --train 480000
     ./miniAI train --lines IO/lines
 """
 import argparse
 import glob
+import hashlib
 import multiprocessing
 import os
 import random
 import struct
+import urllib.request
 
+from fontTools.ttLib import TTFont
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 import generateCharsMultiFont as chars
@@ -51,13 +55,73 @@ save edit delete create view details information available popular related recom
 subscribe newsletter follow join member membership donate welcome thank please click button window file files folder
 """.split()
 
+COMMON_PT = """o a os as um uma uns umas de do da dos das em no na nos nas por pelo pela para com sem sob sobre
+entre até desde e ou mas nem que se como quando onde porque porquê também já não sim só mais menos muito muita muitos
+muitas pouco tão assim aqui aí ali lá hoje ontem amanhã agora depois antes sempre nunca ainda ser é és são era foi está
+estão estava ter tem têm tinha há haver fazer faz pode podem poder deve devem dizer diz disse ir vai vão ver vê dar dá
+eu tu ele ela nós vós eles elas me te lhe lhes meu minha teu tua seu sua nosso nossa este esta esse essa isto isso
+aquilo aquele aquela àquele à às ao aos quem qual quais cada todo toda todos todas outro outra mesmo mesma ano anos dia
+dias mês meses semana hora horas minuto vez vezes tempo vida mundo país países cidade casa rua água mão mãe pai irmão
+irmã avó avô filho criança crianças homem mulher pessoa pessoas nome número página páginas início fim ajuda contacto
+contactos sessão iniciar sair entrar registo registar conta palavra-passe utilizador pesquisa pesquisar procurar notícias
+notícia última últimas atualização atualizações informação informações serviço serviços educação saúde ciência história
+política políticas economia opinião cultura música música vídeo vídeos imagem imagens área áreas região regiões câmara
+município freguesia governo república Portugal português portuguesa portugueses língua Lisboa Porto Aveiro Coimbra Évora
+Setúbal Açores Madeira Brasil Europa São João José António Inês Conceição Gonçalves Guimarães escola universidade
+instituto ministério direção secretário reunião decisão questão questões razão solução situação condição condições
+relação produção organização administração comunicação formação informática eletrónica telecomunicações matemática física
+química biologia técnico técnica público pública privado única único último próximo próxima primeiro segundo terceiro
+março fevereiro janeiro abril maio junho julho agosto setembro outubro novembro dezembro segunda-feira terça-feira
+quarta-feira quinta-feira sexta-feira sábado domingo às preço preços euro euros grátis compra comprar envio encomenda
+código ficheiro ficheiros transferir descarregar definições opções cópia guardar eliminar alterar adicionar avançado
+privacidade termos cookies aceitar rejeitar direitos reservados telefone telemóvel endereço morada código-postal horário
+aberto fechado atenção obrigado obrigada olá bem-vindo faça saiba leia veja você vocês três dez cem mil milhões
+pinguim linguística cinquenta tranquilo pão pães cães limões maçã coração avião põe compõe opõe ímpar útil fácil difícil
+possível impossível responsável disponível além através então porém contudo nível níveis papéis hotéis juízo saída""".split()
+
+PUNCTUATION = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+ACCENTED = "ÀÁÂÃÇÉÊÍÓÔÕÚÜàáâãçéêíóôõúü"
+# As CHARMAP_LINES in headers/core/models/LineReader.h
+CHARACTERS = ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 " + PUNCTUATION +
+              "—•©®°ªº«»€£×" + ACCENTED)
+ACCENTS = {"a": "áàâã", "e": "éê", "i": "í", "o": "óôõ", "u": "úü", "c": "ç"}
+VARIANTS = "“”‘’–…·"   # drawn at times, but labelled as the plain mark they look like
+PORTUGUESE = os.path.join(chars.FONT_DIR, "pt_PT.dic")
+PORTUGUESE_URL = ("https://raw.githubusercontent.com/LibreOffice/dictionaries/"
+                  "fe49c662796b47cb19732d18114610a58848f5cb/pt_PT/pt_PT.dic")
+PORTUGUESE_SHA = "e29ba2d7aa8a2ad43e9cb46ac6473064b661545c87002aea90e18899d98d3cc9"
+
 DICTIONARY_WORDS = []
+DICTIONARY_WORDS_PT = []
 FONTS = {}
 
 
 def load_words():
     with open(DICTIONARY) as f:
         return [w for w in f.read().split() if w.isascii() and w.isalpha() and len(w) <= 14]
+
+
+def load_portuguese():
+    if not os.path.exists(PORTUGUESE):
+        request = urllib.request.Request(PORTUGUESE_URL, headers={"User-Agent": "python-urllib"})
+        with urllib.request.urlopen(request, timeout=60) as response:
+            data = response.read()
+        if hashlib.sha256(data).hexdigest() != PORTUGUESE_SHA:
+            raise SystemExit(f"Error: {PORTUGUESE_URL} is not the expected file")
+        os.makedirs(chars.FONT_DIR, exist_ok=True)
+        with open(PORTUGUESE, "wb") as f:
+            f.write(data)
+    with open(PORTUGUESE, encoding="utf-8") as f:
+        words = {line.split("\t")[0].split("/")[0].strip() for line in f}
+    return sorted(w for w in words if 1 < len(w) <= 16 and w.replace("-", "").isalpha() and set(w) <= set(CHARACTERS))
+
+
+def drawable(path):
+    """The characters a font really has: others would show as empty boxes."""
+    with TTFont(path, fontNumber=0, lazy=True) as f:
+        mapped = f.getBestCmap() or {}
+    font = chars.load_font(path, 40)
+    return frozenset(c for c in CHARACTERS + VARIANTS if c == " " or (ord(c) in mapped and font.getmask(c, "L").getbbox()))
 
 
 def draws_lower_case(path):
@@ -90,34 +154,118 @@ def find_fonts():
         split = ("val" if name.startswith("val-") or name.startswith(VAL_SYSTEM) else
                  "test" if name.startswith("test-") or name.startswith(TEST_SYSTEM) else "train")
         if split != "test":
-            fonts[split].append((path, draws_lower_case(path)))
+            fonts[split].append((path, draws_lower_case(path), drawable(path)))
     return fonts
 
 
-def random_word(rng):
+def random_word(rng, portuguese=False):
     kind = rng.random()
     if kind < 0.50:
-        return rng.choice(COMMON)
+        return rng.choice(COMMON_PT if portuguese else COMMON)
     if kind < 0.86:
-        return rng.choice(DICTIONARY_WORDS)
+        return rng.choice(DICTIONARY_WORDS_PT if portuguese else DICTIONARY_WORDS)
     if kind < 0.94:
         return str(rng.choice((rng.randint(0, 99), rng.randint(1900, 2030), rng.randint(0, 99999))))
     letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+    if portuguese and kind < 0.97:   # rare accents in every place
+        word = rng.choice(DICTIONARY_WORDS)
+        return "".join(rng.choice(ACCENTS[c]) if c in ACCENTS and rng.random() < 0.4 else c for c in word)
     if kind < 0.97:   # names of things: getElement, HTTP2, x86
         word = rng.choice(COMMON) + rng.choice(COMMON).capitalize()
         return word if rng.random() < 0.6 else "".join(rng.choices(letters[:26] + letters[52:], k=rng.randint(2, 6)))
     return "".join(rng.choices(letters, k=rng.randint(1, 10)))
 
 
+def random_token(rng, portuguese):
+    """Things that are not words: prices, dates, addresses, code."""
+    n, word = rng.randint, lambda: rng.choice(COMMON).lower()
+    return rng.choice((
+        lambda: f"{rng.choice('$€£')}{n(1, 999)}.{n(0, 99):02d}",
+        lambda: f"{n(1, 999)},{n(0, 99):02d} €" if portuguese else f"${n(1, 99)}",
+        lambda: f"{n(1, 999)}{rng.choice(',. ')}{n(0, 999):03d}",
+        lambda: f"{n(0, 100)}%" if rng.random() < 0.6 else f"{n(0, 99)}.{n(0, 9)}%",
+        lambda: f"{n(1, 31):02d}{rng.choice('/-.')}{n(1, 12):02d}{rng.choice('/-.')}{n(1950, 2030)}",
+        lambda: f"{n(1950, 2030)}-{n(1, 12):02d}-{n(1, 31):02d}",
+        lambda: f"{n(0, 23)}:{n(0, 59):02d}" + rng.choice(("", "", " AM", " PM", f":{n(0, 59):02d}")),
+        lambda: f"{n(0, 23)}h{n(0, 59):02d}",
+        lambda: rng.choice(("v", "")) + f"{n(0, 20)}.{n(0, 30)}" + rng.choice(("", f".{n(0, 30)}")),
+        lambda: rng.choice(("www.", "https://", "http://", "")) + f"{word()}{rng.choice(('.com', '.org', '.pt', '.net', '.io'))}"
+                + rng.choice(("", "/", f"/{word()}", f"/{word()}/{word()}?{word()}={n(0, 99)}")),
+        lambda: f"{word()}{rng.choice(('', '.', '_'))}{word()}@{word()}.{rng.choice(('com', 'pt', 'org'))}",
+        lambda: rng.choice("@#") + word() + rng.choice(("", str(n(1, 99)))),
+        lambda: f"{word()}_{word()}" + rng.choice(("", "()", f"({word()})", f"[{n(0, 9)}]", ";")),
+        lambda: f"{word()}.{word()}({rng.choice(('', word(), chr(34) + word() + chr(34)))})" + rng.choice(("", ";")),
+        lambda: f"{word()} {rng.choice(('=', '==', '+', '+=', '<', '>', '!=', '->', '=>', '&&', '||', '<=', '*', '/', '-'))} {rng.choice((word(), str(n(0, 99))))}",
+        lambda: "{" + rng.choice((word(), f" {word()}: {n(0, 99)} ")) + "}",
+        lambda: f"<{rng.choice(('', '/'))}{word()}>",
+        lambda: rng.choice(("--", "-", "~/", "/", "./", "$", "\\", "`", "*", "^")) + word(),
+        lambda: f"`{word()}`" if rng.random() < 0.5 else f"C:\\{word()}\\{word()}",
+        lambda: f"{word()}.{rng.choice(('txt', 'pdf', 'c', 'py', 'js', 'html', 'png', 'zip'))}",
+        lambda: f"{n(1, 99)}.{rng.choice('ºª')}" if rng.random() < 0.5 else f"{n(1, 99)}{rng.choice('ºª')}",
+        lambda: f"{n(-9, 45)}{rng.choice(('°', ' °', '°'))}{rng.choice('CF')}",
+        lambda: f"{n(2, 4096)}{rng.choice(('×', ' × ', 'x'))}{n(2, 4096)}",
+        lambda: f"{rng.choice('©®')} {n(1990, 2030)}" if rng.random() < 0.6 else f"{word().capitalize()}{rng.choice('®©')}",
+        lambda: f"[{n(1, 99)}]" if rng.random() < 0.5 else f"({n(1, 9999)})",
+        lambda: f"+{n(1, 399)} {n(100, 999)} {n(100, 999)} {n(100, 999)}",
+        lambda: f"{rng.choice('ABCDEFGHJKLM')}. {rng.choice(COMMON).capitalize()}",
+        lambda: "".join(rng.choices(PUNCTUATION, k=n(1, 4))),
+    ))()
+
+
+def punctuate(words, rng, portuguese):
+    """Puts marks after, around and between words."""
+    out = []
+    for word in words:
+        kind = rng.random()
+        if kind < 0.24:
+            word = random_token(rng, portuguese)
+        elif kind < 0.32:
+            left, right = rng.choice(("()", "()", "()", '""', '""', "''", "[]", "«»" if portuguese else '""'))
+            word = left + word + right
+        elif kind < 0.38:
+            word += rng.choice(("-", "-", "/", "'s" if not portuguese else "-se", "'")) + (
+                random_word(rng, portuguese) if rng.random() < 0.7 else "")
+        elif kind < 0.41 and not portuguese:
+            word = rng.choice("don't can't it's I'm you're we'll didn't that's isn't what's I've they're let's won't".split())
+        if rng.random() < 0.28:
+            word += rng.choices((",", ".", ":", ";", "!", "?", "..."), (40, 28, 12, 5, 6, 7, 2))[0]
+        out.append(word)
+        if rng.random() < 0.07:
+            out.append(rng.choice(("-", "-", "—", "|", "•", "&", "/", "+", ">", "=", "*")))
+    if len(out) > 1 and out[-1] in ("-", "—", "|", "•"):
+        out.pop()
+    text = " ".join(out)
+    if rng.random() < 0.12:
+        text = rng.choice(("• ", "• ", "- ", "* ", f"{rng.randint(1, 20)}. ", f"{rng.randint(1, 9)}) ", "> ", "# ", "© ")) + text
+    if len(words) > 2 and rng.random() < 0.25 and text[-1].isalnum():
+        text += rng.choice("....:?!")
+    return text
+
+
 def random_text(rng):
-    words = [random_word(rng) for _ in range(rng.choice((1, 1, 2, 2, 3, 3, 4, 5, 6)))]
+    portuguese = rng.random() < 0.45
+    words = [random_word(rng, portuguese) for _ in range(rng.choice((1, 1, 2, 2, 3, 3, 4, 5, 6)))]
     style = rng.random()
+    if 0.18 <= style < 0.45:
+        words = [w[0].upper() + w[1:] for w in words]
+    text = punctuate(words, rng, portuguese) if rng.random() < 0.65 else " ".join(words)
     if style < 0.18:
-        return " ".join(words).upper()
-    if style < 0.45:
-        return " ".join(w[0].upper() + w[1:] for w in words)
-    text = " ".join(words)
+        return text.upper()
     return text[0].upper() + text[1:] if style < 0.65 else text
+
+
+def typeset(text, rng):
+    """The same text with the marks a typographer would use."""
+    text = text.replace("...", "…") if rng.random() < 0.5 else text
+    if rng.random() < 0.5:
+        out = []
+        for i, c in enumerate(text):
+            opens = i == 0 or text[i - 1] in " ([/-"
+            out.append({'"': "“" if opens else "”", "'": "‘" if opens else "’"}.get(c, c))
+        text = "".join(out)
+    if rng.random() < 0.5:
+        text = text.replace(" - ", " – ")
+    return text.replace("•", "·") if rng.random() < 0.15 else text
 
 
 def random_colours(rng):
@@ -216,14 +364,21 @@ def draw_chunk(job):
     rng = random.Random(f"{seed}-{split}-{chunk}")
     out = []
     while len(out) < count:
-        path, has_lower = rng.choice(FONTS[split])
+        path, has_lower, known = rng.choice(FONTS[split])
         text = random_text(rng)
         if not has_lower:
             text = text.upper()
-        image = draw_line(text, path, rng)
+        shown = typeset(text, rng)
+        if not set(shown) <= known:
+            shown = text
+        if not set(shown) <= known:   # keep what the font has
+            text = shown = " ".join("".join(c if c in known else " " for c in text).split())
+        if not text:
+            continue
+        image = draw_line(shown, path, rng)
         if image is None or image.width > 2000 or image.width < 3:
             continue
-        data = text.encode("ascii")
+        data = text.encode("cp1252")
         out.append(struct.pack("<HHH", image.width, image.height, len(data)) + data + image.tobytes())
     return b"".join(out)
 
@@ -231,15 +386,16 @@ def draw_chunk(job):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--output", default="IO/lines")
-    parser.add_argument("--train", type=int, default=300000, help="number of training lines")
+    parser.add_argument("--train", type=int, default=480000, help="number of training lines")
     parser.add_argument("--val", type=int, default=2000, help="number of validation lines")
     parser.add_argument("--jobs", type=int, default=os.cpu_count())
     parser.add_argument("--seed", type=int, default=1)
     args = parser.parse_args()
 
     DICTIONARY_WORDS.extend(load_words())
+    DICTIONARY_WORDS_PT.extend(load_portuguese())
     FONTS.update(find_fonts())
-    print({split: f"{len(found)} fonts, {sum(not low for _, low in found)} without lower case" for split, found in FONTS.items()})
+    print({split: f"{len(found)} fonts, {sum(not low for _, low, _ in found)} without lower case" for split, found in FONTS.items()})
     os.makedirs(args.output, exist_ok=True)
     with multiprocessing.get_context("fork").Pool(args.jobs) as pool:
         for split, total in (("val", args.val), ("train", args.train)):

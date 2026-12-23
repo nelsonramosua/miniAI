@@ -1,5 +1,5 @@
 # Pages opened by tools/captureScreens.py
-# split	theme	scale	url
+# split	theme	scale	url	language (English if left out)
 val	light	1	https://en.wikipedia.org/wiki/Typography
 val	dark	1	https://news.ycombinator.com/
 val	light	1.25	https://www.gov.uk/
@@ -40,3 +40,17 @@ test	light	1	https://simple.wikipedia.org/wiki/Computer
 test	dark	1.25	https://a11yproject.com/
 test	light	2	https://www.usa.gov/
 test	dark	1.5	https://www.noaa.gov/
+val	light	1	https://pt.wikipedia.org/wiki/Tipografia	pt
+val	dark	1.25	https://www.rtp.pt/noticias/	pt
+val	light	1.5	https://www.ua.pt/pt/	pt
+val	light	1	https://www.portugal.gov.pt/pt/gc24	pt
+val	dark	1	https://www.publico.pt/	pt
+val	light	1.25	https://dicionario.priberam.org/tipografia	pt
+val	dark	1.5	https://pplware.sapo.pt/	pt
+val	light	1	https://www.ipma.pt/pt/index.html	pt
+val	light	1	https://www.cm-aveiro.pt/	pt
+test	light	1	https://pt.wikipedia.org/wiki/Aveiro	pt
+test	dark	1.5	https://observador.pt/	pt
+test	light	1	https://www.up.pt/portal/pt/	pt
+test	dark	1	https://www.jn.pt/	pt
+test	dark	1.25	https://tek.sapo.pt/	pt

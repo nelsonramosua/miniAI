@@ -152,6 +152,8 @@ int isolateMarks(const uint8_t *gray, int width, int height, int light, uint8_t 
 typedef struct {
     GlyphBox box;
     int shapes;
+    int area;       // in pixels, of a lone shape
+    int isBlock;    // a photograph or a drawing: takes no part in lines of text
 } Group;
 
 static int byLeft(const void *a, const void *b) {
@@ -207,7 +209,14 @@ static void unite(int *parent, int i, int k) {
 
 // Whether a shape stands alone and is far larger than the letters of the page
 static int isPicture(const Group *g, int usual) {
-    return g->shapes == 1 && heightOf(g->box) > 3 * usual;
+    return g->isBlock || (g->shapes == 1 && heightOf(g->box) > 3 * usual);
+}
+
+// Whether a shape is too wide or too full to be a letter of a large title. Photographs in a row would
+// otherwise pass for one, and take the text around them.
+static int isBlock(const Group *g, int usual) {
+    int high = heightOf(g->box), wide = g->box.x1 - g->box.x0 + 1;
+    return high > 3 * usual && (wide * 2 > high * 3 || (wide * 2 > high && g->area * 10 > wide * high * 9));
 }
 
 // The letter a mark belongs to: the nearest, so that pieces of an underline do not tie two lines
@@ -236,6 +245,7 @@ static int joinGroups(Group *groups, int n, int *parent, int usual, Join how) {
         }
         GlyphBox a = groups[i].box;
         for (int k = i + 1; k < n && groups[k].box.x0 - a.x1 <= 2 * MAX_LETTER; k++) {
+            if (groups[i].isBlock || groups[k].isBlock) continue;
             GlyphBox b = groups[k].box;
             if (how == JOIN_INSIDE) {
                 if (isInside(a, b) && !isPicture(&groups[i], usual) && !isPicture(&groups[k], usual)) unite(parent, i, k);
@@ -318,10 +328,11 @@ TextPiece* findTextPieces(const uint8_t *flat, int width, int height, int *count
         GlyphBox b = regions[i].box;
         int w = b.x1 - b.x0 + 1, h = b.y1 - b.y0 + 1;
         int isRule = w > 16 * h || h > 16 * w, isFrame = isRectangle(&regions[i]) && regions[i].area * 10 < w * h * 4;
-        if (h <= MAX_LETTER && !isRule && !isFrame && regions[i].area > 1) groups[letters++] = (Group){ b, 1 };
+        if (h <= MAX_LETTER && !isRule && !isFrame && regions[i].area > 1) groups[letters++] = (Group){ .box = b, .shapes = 1, .area = regions[i].area };
     }
     qsort(groups, (size_t)letters, sizeof(Group), byLeft);
     int usual = usualHeight(groups, letters);
+    for (int i = 0; i < letters; i++) groups[i].isBlock = isBlock(&groups[i], usual);
     letters = joinGroups(groups, letters, parent, usual, JOIN_LETTERS);
     letters = joinGroups(groups, letters, parent, usual, JOIN_MARKS);
     letters = joinGroups(groups, letters, parent, usual, JOIN_WORDS);

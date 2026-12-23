@@ -10,6 +10,7 @@
 #include "../../headers/image/ScreenText.h"
 #include "../../headers/core/Ctc.h"
 #include "../../headers/core/models/LineReader.h"
+#include "../../headers/utils/TextEncoding.h"
 #include "../../headers/image/ImagePreprocess.h"
 #include "../../headers/image/Segmenter.h"
 #include "../../headers/image/Glyph.h"
@@ -1447,6 +1448,69 @@ int testLineLayers(void) {
     return g_failed;
 }
 
+int testLookalikes(void) {
+    suiteBegin("Lookalikes in text");
+    static const char *cases[][2] = {
+        { "Artemis lll Short", "Artemis III Short" }, { "AP| Reference", "API Reference" }, { "Il", "II" },
+        { "CONTROlS", "CONTROIS" }, { "he|lo", "hello" },
+        { "we'll I'll", "we'll I'll" }, { "a | b || c", "a | b || c" }, { "getItem Illinois all", "getItem Illinois all" },
+        { "ls -l", "ls -l" }, { "Al", "Al" }, { "", "" },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char text[64];
+        snprintf(text, sizeof(text), "%s", cases[i][0]);
+        fixLookalikes(text);
+        EXPECT(strcmp(text, cases[i][1]) == 0, cases[i][1]);
+    }
+    return g_failed;
+}
+
+int testLoneShapes(void) {
+    suiteBegin("Shapes that stand alone");
+    enum { WIDTH = 24, COLUMNS = 12, CLASSES = 3 };   // 'O', ' ' and nothing new
+    BaseModel model = { .charMap = "O ", .outputSize = CLASSES };
+    uint8_t line[LINE_HEIGHT * WIDTH] = {0};
+    for (int x = 4; x < 14; x++) line[10 * WIDTH + x] = 255;   // columns 2 to 6
+    int text[COLUMNS];
+    float unsure[CLASSES * COLUMNS] = {0}, unlikely[CLASSES * COLUMNS] = {0}, named[CLASSES * COLUMNS] = {0};
+    for (int c = 0; c < COLUMNS; c++) unsure[2 * COLUMNS + c] = named[2 * COLUMNS + c] = 7.0f, unlikely[2 * COLUMNS + c] = 20.0f;
+    unsure[4] = 3.0f;
+    named[7] = 9.0f;   // named one column late
+    nameLoneShapes(unsure, &model, line, WIDTH, COLUMNS);
+    EXPECT(ctcRead(unsure, CLASSES, COLUMNS, text, NULL) == 1 && text[0] == 0, "A clear shape gets its likeliest character");
+    nameLoneShapes(unlikely, &model, line, WIDTH, COLUMNS);
+    EXPECT(ctcRead(unlikely, CLASSES, COLUMNS, text, NULL) == 0, "A shape like no character stays unread");
+    nameLoneShapes(named, &model, line, WIDTH, COLUMNS);
+    EXPECT(ctcRead(named, CLASSES, COLUMNS, text, NULL) == 1, "A shape already named is not named twice");
+    return g_failed;
+}
+
+int testTextEncoding(void) {
+    suiteBegin("Text encoding");
+    char *text = textFromUtf8("Ação — 5 €"), *back = text ? textToUtf8(text) : NULL;
+    EXPECT(text && strlen(text) == 10, "one byte per character");
+    EXPECT(back && strcmp(back, "Ação — 5 €") == 0, "UTF-8 survives the round trip");
+    char *json = textToJson("a\"\\\n\347");
+    EXPECT(json && strcmp(json, "\"a\\\"\\\\\\u000aç\"") == 0, "quotes, backslashes and line ends are escaped in JSON");
+    free(json);
+    EXPECT(text && editDistance(text, "A\307\303O \227 5 \200", 1) == 0, "case is ignored for accented letters too");
+    free(text);
+    free(back);
+    text = textFromUtf8("“It’s” 1–2…");
+    EXPECT(text && strcmp(text, "\"It's\" 1-2...") == 0, "marks that look alike become one");
+    free(text);
+    text = textFromUtf8("a\xE2\x82");
+    EXPECT(text && text[0] == 'a' && text[1] == TEXT_UNKNOWN, "a cut sequence is not read past its end");
+    free(text);
+    text = textFromUtf8("日b");
+    EXPECT(text && text[0] == TEXT_UNKNOWN && strcmp(text + 1, "b") == 0, "characters it cannot hold are marked");
+    free(text);
+    int known = 1;
+    for (const char *c = CHARMAP_LINES; *c; c++) known &= strchr(c + 1, *c) == NULL;
+    EXPECT(known && strlen(CHARMAP_LINES) == 133 && strlen(CHARMAP_LINES) < MODEL_CHARMAP_MAX, "every character has one class");
+    return g_failed;
+}
+
 int testLineImages(void) {
     suiteBegin("Line images");
     enum { W = 60, H = 70 };
@@ -1523,6 +1587,42 @@ static void drawWord(unsigned char *page, int width, int x0, int y0, int letters
                 if (x < 2 || y >= 10) page[(y0 + y) * width + x0 + l * 10 + x] = (unsigned char)level;
 }
 
+// A reader that sees an 'A' everywhere, so what is tested is where the lines are
+int testReadLines(void) {
+    suiteBegin("Lines and their places");
+    enum { W = 300, H = 120 };
+    static unsigned char gray[W * H], rgb[3 * W * H];
+    memset(gray, 255, sizeof(gray));
+    drawWord(gray, W, 20, 20, 8, 0);
+    drawWord(gray, W, 20, 70, 6, 0);
+    for (int i = 0; i < W * H; i++) rgb[3 * i] = rgb[3 * i + 1] = rgb[3 * i + 2] = gray[i];
+    RawImage img = { .width = W, .height = H, .channels = 3, .data = rgb };
+    Arena *perm = arenaInit(64 << 20), *scratch = arenaInit(64 << 20);
+    BaseModel *model = createLineReader(perm);
+    SequentialModel *m = (SequentialModel*)model;
+    int count = 0;
+    EXPECT(model != NULL, "a line reader can be built");
+    if (model) {
+        for (int p = 0; p < m->numParams; p++)
+            memset(m->params[p].value->data, 0, (size_t)m->params[p].value->rows * m->params[p].value->cols * sizeof(float));
+        m->params[m->numParams - 1].value->data[0] = 20.0f;   // the last bias: class 0 is 'A'
+        TextLine *lines = lineReaderReadLines(model, &img, scratch, &count);
+        EXPECT(lines && count == 2, "two lines are found");
+        if (lines && count == 2) {
+            GlyphBox a = lines[0].box, b = lines[1].box;
+            EXPECT(strcmp(lines[0].text, "A") == 0 && lines[0].confidence[0] > 0.99f, "each has its text and confidence");
+            EXPECT(a.x0 == 20 && a.y0 == 20 && a.x1 == 96 && a.y1 == 31 && b.x0 == 20 && b.y0 == 70 && b.x1 == 76, "and its place on the image");
+        }
+        textLinesFree(lines, count);
+        char *text = lineReaderReadImage(model, &img, scratch, NULL);
+        EXPECT(text && strcmp(text, "A\nA") == 0, "as text there is one line per line");
+        free(text);
+    }
+    arenaFree(perm);
+    arenaFree(scratch);
+    return g_failed;
+}
+
 int testScreenPieces(void) {
     suiteBegin("Text on screens");
     enum { W = 400, H = 300 };
@@ -1564,6 +1664,29 @@ int testScreenPieces(void) {
     int words = 0;
     for (int i = 0; found && i < count; i++) words += found[i].box.x0 == 130 && found[i].box.y1 - found[i].box.y0 == 11;
     EXPECT(words == 3, "a photograph does not collect the letters around it");
+    free(found);
+
+    // Photographs in a row, with a title above each
+    memset(page, 255, W * H);
+    for (int i = 0; i < 3; i++) {
+        drawWord(page, W, 20 + i * 125, 40, 5, 0);
+        for (int y = 60; y < 130; y++) for (int x = 0; x < 115; x++) page[y * W + 15 + i * 125 + x] = (unsigned char)(90 + (x + y) % 60);
+    }
+    found = findTextPieces(page, W, H, &count);
+    int titles = 0;
+    for (int i = 0; found && i < count; i++) titles += found[i].box.y0 == 40 && found[i].box.y1 == 51;
+    EXPECT(titles == 3, "photographs in a row do not take the titles above them");
+    free(found);
+
+    // A heavy title, whose letters nearly fill their boxes, over small text
+    memset(page, 255, W * H);
+    for (int l = 0; l < 3; l++) drawWord(page, W, 20, 150 + l * 20, 8, 0);
+    for (int l = 0; l < 4; l++)
+        for (int y = 0; y < 60; y++) for (int x = 0; x < 40; x++) if (y < 48 || x < 20) page[(y + 40) * W + 20 + l * 46 + x] = 0;
+    found = findTextPieces(page, W, H, &count);
+    int heavy = 0;
+    for (int i = 0; found && i < count; i++) heavy += found[i].box.x0 == 20 && found[i].box.x1 == 197 && found[i].box.y0 == 40;
+    EXPECT(heavy == 1, "the letters of a heavy title stay together");
     free(found);
 
     // White letters on a picture that is dark to grey, and a bright sky
@@ -1622,8 +1745,12 @@ int runAllTests(void) {
     testWordContext();
     testCtc();
     testLineLayers();
+    testTextEncoding();
+    testLookalikes();
+    testLoneShapes();
     testLineImages();
     testScreenPieces();
+    testReadLines();
 
     printf("\n========================================\n");
     printf("  Results: %d passed, %d failed\n", g_passed, g_failed);
