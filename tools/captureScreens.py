@@ -2,10 +2,11 @@
 """Cut labelled lines of text out of real web pages, to measure miniAI on real screenshots.
 
 Opens each page of tools/screenPages.tsv once in a headless browser, without signing in or clicking
-anything. The page itself says which text is where, so the labels are exact. Only words made of
-unaccented letters and digits are kept. Each page contributes a few lines in as many styles as it has.
+anything. The page itself says which text is where, so the labels are exact. Each page contributes a
+few lines in as many styles as it has. Only words made of unaccented letters and digits are kept,
+from English pages; with --marks, punctuation and accents too, and Portuguese pages.
 
-The crops go to IO/screens (not in git: the content belongs to the sites, and pages change).
+The crops go to IO/screens, or IO/screens-marks (not in git: the content belongs to the sites, and pages change).
 
     pip install playwright pillow && playwright install chromium
     python3 tools/captureScreens.py
@@ -24,11 +25,14 @@ from PIL import Image
 
 PAGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "screenPages.tsv")
 OUTPUT = "IO/screens"
+PLAIN = "[A-Za-z0-9]"
+# What the line reader knows (tools/generateLines.py), and the marks it reads as one of those
+MARKS = r"[!-~—•©®°ªº«»€£×ÀÁÂÃÇÉÊÍÓÔÕÚÜàáâãçéêíóôõúü“”‘’–…·]"
 
 # Runs of clean words on one line, with their style. Text hidden behind something else is skipped.
 FIND_LINES = r"""
-() => {
-  const found = [];
+allowed => {
+  const found = [], word = new RegExp('^' + allowed + '+$');
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   const rgb = c => { const n = c.match(/[\d.]+/g) || [0, 0, 0]; return n.map(Number); };
   while (walker.nextNode()) {
@@ -54,19 +58,19 @@ FIND_LINES = r"""
       range.setStart(node, match.index);
       range.setEnd(node, match.index + match[0].length);
       const rects = range.getClientRects(), r = rects[0];
-      const clean = /^[A-Za-z0-9]+$/.test(match[0]) && rects.length === 1 && r.width > 2 && r.height >= 8;
+      const clean = word.test(match[0]) && rects.length === 1 && r.width > 2 && r.height >= 8;
       if (!clean) { flush(); continue; }
       const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
       if (!top || !(top === el || el.contains(top) || top.contains(el))) { flush(); continue; }
-      let word = match[0];
-      if (style.textTransform === 'uppercase') word = word.toUpperCase();
-      if (style.textTransform === 'lowercase') word = word.toLowerCase();
-      if (style.textTransform === 'capitalize') word = word[0].toUpperCase() + word.slice(1);
+      let text = match[0];
+      if (style.textTransform === 'uppercase') text = text.toUpperCase();
+      if (style.textTransform === 'lowercase') text = text.toLowerCase();
+      if (style.textTransform === 'capitalize') text = text[0].toUpperCase() + text.slice(1);
       if (run && (Math.abs(run.y - r.y) > 1 || run.words >= 6)) flush();
-      if (!run) run = { text: word, words: 1, x: r.x, y: r.y, right: r.right, bottom: r.bottom,
+      if (!run) run = { text, words: 1, x: r.x, y: r.y, right: r.right, bottom: r.bottom,
                         font: style.fontFamily.split(',')[0].replace(/["']/g, ''), size: parseFloat(style.fontSize),
                         weight: style.fontWeight, colour: rgb(style.color).slice(0, 3).join(','), background: background || '255,255,255' };
-      else { run.text += ' ' + word; run.words++; run.right = r.right; run.bottom = Math.max(run.bottom, r.bottom); }
+      else { run.text += ' ' + text; run.words++; run.right = r.right; run.bottom = Math.max(run.bottom, r.bottom); }
     }
     flush();
   }
@@ -128,10 +132,10 @@ def pick_lines(lines, count, rng):
     return picked
 
 
-async def capture(browser, limit, args, number, split, theme, scale, url):
+async def capture(browser, limit, args, number, split, theme, scale, url, wanted="en"):
     name = f"{number:02d}-" + url.split("//")[1].split("/")[0].removeprefix("www.").replace(".", "_")
     async with limit:
-        context = await browser.new_context(viewport={"width": 1280, "height": 1600}, locale="en-US",
+        context = await browser.new_context(viewport={"width": 1280, "height": 1600}, locale={"en": "en-US", "pt": "pt-PT"}[wanted],
                                             color_scheme=theme, device_scale_factor=float(scale))
         try:
             page = await context.new_page()
@@ -141,10 +145,10 @@ async def capture(browser, limit, args, number, split, theme, scale, url):
             await page.wait_for_timeout(1500)
             await page.evaluate("document.fonts.ready.then(() => 0)")
             language = await page.evaluate("document.documentElement.lang")
-            if language and not language.lower().startswith("en"):
+            if language and not language.lower().startswith(wanted):
                 raise RuntimeError(f"page is in '{language}'")
             await page.evaluate(ADD_STYLE, STILL)
-            found = await page.evaluate(FIND_LINES)
+            found = await page.evaluate(FIND_LINES, MARKS if args.marks else PLAIN)
             shown = Image.open(io.BytesIO(await page.screenshot())).convert("RGB")
             await page.evaluate(ADD_STYLE, NO_TEXT)
             hidden = Image.open(io.BytesIO(await page.screenshot())).convert("RGB")
@@ -171,13 +175,15 @@ async def run(args):
     from playwright.async_api import async_playwright
     with open(PAGES) as f:
         pages = [line.rstrip("\n").split("\t") for line in f if line.strip() and not line.startswith("#")]
+    numbered = [(n, page) for n, page in enumerate(pages, 1) if args.marks or page[4:] in ([], ["en"])]
+    args.output = args.output or OUTPUT + ("-marks" if args.marks else "")
     os.makedirs(args.output, exist_ok=True)
     for old in glob.glob(os.path.join(args.output, "[0-9][0-9]-*.png")):
         os.remove(old)
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(executable_path=args.browser)
         limit = asyncio.Semaphore(args.jobs)
-        results = await asyncio.gather(*(capture(browser, limit, args, n, *page) for n, page in enumerate(pages, 1)))
+        results = await asyncio.gather(*(capture(browser, limit, args, n, *page) for n, page in numbered))
         await browser.close()
     rows = [row for result in results for row in result]
     with open(os.path.join(args.output, "labels.tsv"), "w") as f:
@@ -186,13 +192,14 @@ async def run(args):
     with open(os.path.join(args.output, "details.json"), "w") as f:
         json.dump([dict(image=file, split=split, url=url, theme=theme, scale=scale, **line)
                    for file, split, line, url, theme, scale in rows], f, indent=1)
-    print(f"{len(rows)} lines from {sum(bool(r) for r in results)} of {len(pages)} pages in {args.output}")
+    print(f"{len(rows)} lines from {sum(bool(r) for r in results)} of {len(numbered)} pages in {args.output}")
     return 0 if rows else 1
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Cut labelled text lines out of real web pages")
-    parser.add_argument("--output", "-o", default=OUTPUT)
+    parser.add_argument("--output", "-o", help="folder for the crops")
+    parser.add_argument("--marks", action="store_true", help="keep punctuation and accents, and open the Portuguese pages too")
     parser.add_argument("--lines", type=int, default=8, help="most lines per page")
     parser.add_argument("--jobs", "-j", type=int, default=6, help="pages open at the same time")
     parser.add_argument("--seed", type=int, default=1)
