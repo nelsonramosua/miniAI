@@ -8,14 +8,17 @@
 #define DEFAULT_HIDDEN  512     // default hidden layer neurons
 
 // --- Training Parameters ---
-#define DEFAULT_LR      0.005f   // Good for CNN training
+#define DEFAULT_LR      0.003f   // For AdamW; SGD needs about 0.01
 #define WEIGHT_DECAY    0.01f    // Each step shrinks weights by learning rate * this
 #define GRAD_CLIP_NORM  5.0f     // Upper bound for the norm of the whole gradient
 
-#define TOTAL_PASSES    1500     // Quick test - increase for full training
+#define TOTAL_PASSES    1500     // Upper bound; with validation fonts training stops much earlier
 #define DECAY_STEP      300      // Decay 5 times
 #define DECAY_RATE      0.5f
-#define TRAIN_NOISE     0.20f    // Noise augmentation for regularization
+// Share of pixels flipped while training. Static datasets have one sample per class, so noise is
+// their only variation; on PNG datasets it costs far more accuracy than it brings.
+#define STATIC_NOISE    0.20f
+#define PNG_NOISE       0.0f
 
 #define BATCH_SIZE      32       // mini-batch size
 

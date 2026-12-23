@@ -35,14 +35,6 @@ int cmdTest(const CommandArgs *args) {
 static int testSingleImage(const CommandArgs *args) {
     printf("Testing single image: %s\n\n", args->imageFile);
 
-    // Check if model name matches expected type (PNG)
-    if (strstr(args->modelFile, "_png") == NULL && strstr(args->modelFile, "PNG") == NULL) {
-        printf("WARNING: Testing image with model '%s'\n", args->modelFile);
-        printf("         Model name suggests static dataset, but testing with image (PNG mode).\n");
-        printf("         If you get dimension mismatch errors, use the correct PNG model.\n");
-        printf("         Expected model: models/digit_brain_png.bin OR models/alpha_brain_png.bin\n\n");
-    }
-    
     // Create arenas
     Arena *perm = arenaInit(MODEL_ARENA);
     Arena *scratch = arenaInit(16 * MB);

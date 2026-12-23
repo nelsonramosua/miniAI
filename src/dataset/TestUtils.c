@@ -48,6 +48,7 @@ static void ensureParentDir(const char *path) {
 float trainModel(BaseModel *model, Dataset *train, Dataset *val, Arena *scratch, const char *saveFile) {
     float lr = g_trainConfig.learningRate;
     int numSamples = datasetGetNumSamples(train);
+    float noise = train->isStatic ? STATIC_NOISE : PNG_NOISE;
     float result = -1.0f;
     float *batchSamples[BATCH_SIZE];
     int batchLabels[BATCH_SIZE];
@@ -87,7 +88,7 @@ float trainModel(BaseModel *model, Dataset *train, Dataset *val, Arena *scratch,
             if (count == 0 || (count < BATCH_SIZE && i < numSamples - 1)) continue;
 
             arenaReset(scratch);
-            if (modelAccumulateBatch(model, batchSamples, batchLabels, count, TRAIN_NOISE, scratch) != 0) {
+            if (modelAccumulateBatch(model, batchSamples, batchLabels, count, noise, scratch) != 0) {
                 fprintf(stderr, "Error: Training step failed\n");
                 goto cleanup;
             }
