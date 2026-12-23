@@ -717,7 +717,9 @@ CharSequence* segmentPhrase(RawImage *img, SegmenterConfig cfg) {
 
     // Everything below assumes dark text on a light background
     if (!isDarkOnLight(gray, img->width, img->height)) invertGray(gray, img->width * img->height);
-    uint8_t threshold = calculateOtsuThreshold(gray, img->width * img->height);
+    int total = img->width * img->height;
+    stretchPaper(gray, total, calculateOtsuThreshold(gray, total));
+    uint8_t threshold = calculateOtsuThreshold(gray, total);
     uint8_t *bin = buildBinaryMask(gray, img->width, img->height, threshold);
     if (!bin) {
         free(gray);

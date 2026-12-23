@@ -865,6 +865,8 @@ int testDatasetSplit(void) {
     EXPECT(datasetSplitForFile("Comic_Sans_MS_3.png") == SPLIT_VAL,    "split: Comic Sans is validation");
     EXPECT(datasetSplitForFile("comic_3.png") == SPLIT_VAL,            "split: ignores case");
     EXPECT(datasetSplitForFile("UbuntuMono-R_12.png") == SPLIT_TEST,   "split: Ubuntu Mono is test");
+    EXPECT(datasetSplitForFile("val-Lobster_3.png") == SPLIT_VAL && datasetSplitForFile("test-Lobster_3.png") == SPLIT_TEST &&
+           datasetSplitForFile("train-RobotoSlab_3.png") == SPLIT_TRAIN, "split: downloaded fonts name their split");
     EXPECT(datasetSplitForFile("5.png") == SPLIT_TRAIN,                "split: files without a font are training");
 
     float pixels[4][4] = {{0}, {1}, {2}, {3}};
@@ -1195,6 +1197,40 @@ int testLineLayout(void) {
 }
 
 // ============================================================
+//  15. Contrast
+// ============================================================
+
+// Draws a 6x12 bar in a 24x24 image and preprocesses it
+static float* barOnPaper(unsigned char ink, unsigned char paper) {
+    unsigned char data[24 * 24];
+    for (int i = 0; i < 24 * 24; i++) {
+        int x = i % 24, y = i / 24;
+        data[i] = x >= 9 && x < 15 && y >= 6 && y < 18 ? ink : paper;
+    }
+    RawImage img = { .width = 24, .height = 24, .channels = 1, .data = data };
+    return imagePreprocess(&img, (PreprocessConfig){ .targetSize = 16, .threshold = 0.5f, .invertColors = -1 });
+}
+
+int testContrast(void) {
+    suiteBegin("Contrast");
+    float *black = barOnPaper(0, 255);
+    const unsigned char cases[][2] = { { 119, 255 }, { 100, 200 }, { 232, 32 }, { 150, 20 } };
+    const char *names[] = { "grey on white", "grey on grey", "dark mode", "faint dark mode" };
+    for (int k = 0; k < 4; k++) {
+        float *other = barOnPaper(cases[k][0], cases[k][1]);
+        float worst = 1.0f;
+        if (black && other) {
+            worst = 0.0f;
+            for (int i = 0; i < 256; i++) worst = fmaxf(worst, fabsf(black[i] - other[i]));
+        }
+        EXPECT(worst < 0.03f, names[k]);
+        free(other);
+    }
+    free(black);
+    return g_failed;
+}
+
+// ============================================================
 //  Entry point
 // ============================================================
 
@@ -1218,6 +1254,7 @@ int runAllTests(void) {
     testOptimizers();
     testModelFile();
     testLineLayout();
+    testContrast();
 
     printf("\n========================================\n");
     printf("  Results: %d passed, %d failed\n", g_passed, g_failed);

@@ -27,7 +27,7 @@
 #define LOSS_SAMPLES      50     // samples behind the loss shown while training
 
 // Changes whenever glyphNormalize() output changes; models only fit the version they trained on
-#define PREPROCESS_VERSION 2
+#define PREPROCESS_VERSION 3
 
 // Memory for a model: weights, gradients and two optimizer averages
 #define MODEL_ARENA     ((size_t)64 * 1024 * 1024)
@@ -36,6 +36,7 @@
 #define STRESS_TRIALS   1000
 #define STRESS_NOISE    2      // pixels to flip
 #define PHRASE_LABELS   "IO/images/testPhrases/labels.tsv"
+#define SCREEN_LABELS   "IO/images/testPhrases/screens.tsv"   // web-style: small, coloured, dark mode
 
 // --- Benchmarking Parameters ---
 #define BENCHMARK_REPETITIONS 1

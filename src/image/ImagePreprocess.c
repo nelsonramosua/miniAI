@@ -124,7 +124,9 @@ float* imagePreprocess(RawImage *img, PreprocessConfig cfg) {
     int darkOnLight = cfg.invertColors >= 0 ? cfg.invertColors : isDarkOnLight(gray, img->width, img->height);
     if (!darkOnLight) invertGray(gray, img->width * img->height);
 
-    uint8_t threshold = calculateOtsuThreshold(gray, img->width * img->height);
+    int total = img->width * img->height;
+    stretchPaper(gray, total, calculateOtsuThreshold(gray, total));
+    uint8_t threshold = calculateOtsuThreshold(gray, total);
     GlyphBox box = findInkBox(gray, img->width, img->height, threshold);
     float *normalized = glyphNormalize(gray, img->width, box, threshold, cfg.targetSize);
     free(gray);

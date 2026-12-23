@@ -30,6 +30,31 @@ static float averageInk(const uint8_t *gray, int width, GlyphBox box, float x0, 
     return ink / (255.0f * (x1 - x0) * (y1 - y0));
 }
 
+void stretchPaper(uint8_t *gray, int count, uint8_t threshold) {
+    long histogram[256] = {0}, light = 0, below = 0;
+    for (int i = 0; i < count; i++) if (gray[i] >= threshold) { histogram[gray[i]]++; light++; }
+    if (light == 0) return;
+    int paper = 0;   // median of the light pixels
+    while ((below += histogram[paper]) * 2 < light) paper++;
+    if (paper == 0) return;
+    for (int i = 0; i < count; i++) {
+        int v = gray[i] * 255 / paper;
+        gray[i] = (uint8_t)(v > 255 ? 255 : v);
+    }
+}
+
+// Darkness of the glyph's core: the 90th percentile of its ink pixels, so specks do not count
+static float fullInk(const uint8_t *gray, int width, GlyphBox box, uint8_t threshold) {
+    long histogram[256] = {0}, count = 0, seen = 0;
+    for (int y = box.y0; y <= box.y1; y++)
+        for (int x = box.x0; x <= box.x1; x++)
+            if (gray[y * width + x] < threshold) { histogram[gray[y * width + x]]++; count++; }
+    if (count == 0) return 1.0f;
+    int v = 0;
+    while ((seen += histogram[v]) * 10 < count) v++;
+    return (float)(255 - v) / 255.0f;
+}
+
 float* glyphNormalize(const uint8_t *gray, int imageWidth, GlyphBox box, uint8_t threshold, int size) {
     float *out = malloc((size_t)size * (size_t)size * sizeof(float));
     if (!out) { fprintf(stderr, "Error: failed to allocate glyph buffer\n"); return NULL; }
@@ -47,6 +72,8 @@ float* glyphNormalize(const uint8_t *gray, int imageWidth, GlyphBox box, uint8_t
     float centreX = count ? (float)(sumX / count) : (box.x0 + box.x1 + 1) / 2.0f;
     float centreY = count ? (float)(sumY / count) : (box.y0 + box.y1 + 1) / 2.0f;
 
+    float ink = fullInk(gray, imageWidth, box, threshold);
+    if (ink < 0.05f) ink = 0.05f;
     int w = box.x1 - box.x0 + 1, h = box.y1 - box.y0 + 1;
     float side = (float)(w > h ? w : h) / GLYPH_FILL;
     float step = side / (float)size;
@@ -55,7 +82,7 @@ float* glyphNormalize(const uint8_t *gray, int imageWidth, GlyphBox box, uint8_t
     for (int y = 0; y < size; y++)
         for (int x = 0; x < size; x++) {
             float v = averageInk(gray, imageWidth, box, left + x * step, top + y * step,
-                                 left + (x + 1) * step, top + (y + 1) * step);
+                                 left + (x + 1) * step, top + (y + 1) * step) / ink;
             // Mild contrast stretch, then a gamma curve for firmer stroke edges
             v = (v - 0.15f) / 0.75f;
             v = v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
