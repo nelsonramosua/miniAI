@@ -13,6 +13,7 @@ neither. Portuguese words come from the dictionary of LibreOffice, downloaded on
 import argparse
 import glob
 import hashlib
+import io
 import multiprocessing
 import os
 import random
@@ -20,7 +21,7 @@ import struct
 import urllib.request
 
 from fontTools.ttLib import TTFont
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 import generateCharsMultiFont as chars
 
@@ -298,6 +299,39 @@ def random_colours(rng):
             return ink, paper
 
 
+def photograph(image, size, rng):
+    """The line as a phone camera would see it on paper: out of focus, moved, grainy and not quite level."""
+    paper = image.getpixel((0, 0))
+    low, high = image.getextrema()
+    if rng.random() < 0.6:   # the sheet is neither flat nor straight
+        room = max(1, round(size * 0.12))
+        wide = Image.new("L", (image.width, image.height + 2 * room), paper)
+        wide.paste(image, (0, room))
+        tilt, bend = rng.uniform(-room, room), rng.uniform(-room, room) * 0.6
+        steps = max(1, image.width // 24)
+        edge = [i * image.width // steps for i in range(steps + 1)]
+        drop = [tilt * (2 * x / image.width - 1) / 2 + bend * (2 * x / image.width - 1) ** 2 for x in edge]
+        mesh = [((x0, 0, x1, wide.height), (x0, d0, x0, wide.height + d0, x1, wide.height + d1, x1, d1))
+                for x0, x1, d0, d1 in zip(edge, edge[1:], drop, drop[1:]) if x1 > x0]
+        image = wide.transform(wide.size, Image.MESH, mesh, Image.BICUBIC, fillcolor=paper)
+    image = image.filter(ImageFilter.GaussianBlur(size * rng.uniform(0.015, 0.075)))
+    if rng.random() < 0.4:   # the hand moved
+        weights = [0] * 25
+        dx, dy = rng.choice(((1, 0), (0, 1), (1, 1), (1, -1)))
+        for i in (-1, 0, 1) if size < 30 else (-2, -1, 0, 1, 2):
+            weights[12 + i * dx + 5 * i * dy] = 1
+        image = image.filter(ImageFilter.Kernel((5, 5), weights))
+    fade = rng.uniform(0.35, 1)   # dim light: ink and paper come closer
+    image = image.point([round(paper + (v - paper) * fade) for v in range(256)])
+    noise = Image.effect_noise(image.size, (high - low) * fade * rng.uniform(0.01, 0.1))
+    image = ImageChops.add(image, noise, 1, -128)
+    if rng.random() < 0.7:
+        data = io.BytesIO()
+        image.save(data, "JPEG", quality=rng.randint(35, 90))
+        image = Image.open(data).convert("L")
+    return image
+
+
 def draw_line(text, font_path, rng):
     """One line as a grayscale crop."""
     size = rng.choice((rng.uniform(10, 18), rng.uniform(13, 26), rng.uniform(20, 48)))
@@ -358,6 +392,10 @@ def draw_line(text, font_path, rng):
         mask = mask.resize((max(4, round(mask.width * stretch / zoom)), max(6, round(mask.height / zoom))), Image.BOX)
 
     ink, paper = random_colours(rng)
+    camera = rng.random() < 0.3
+    if camera and rng.random() < 0.8:   # mostly dark ink on light paper
+        paper = tuple(rng.randint(150, 250) for _ in range(3))
+        ink = tuple(rng.randint(0, 80) for _ in range(3))
     background = Image.new("RGB", mask.size, paper)
     if rng.random() < 0.15:   # gradients and photographs
         other = tuple(min(255, max(0, c + rng.randint(-60, 60))) for c in paper)
@@ -370,6 +408,8 @@ def draw_line(text, font_path, rng):
     if rng.random() < 0.08:
         image = image.filter(ImageFilter.GaussianBlur(rng.uniform(0.2, 0.7)))
     image = image.convert("L")
+    if camera and min(image.size) > 8:
+        return photograph(image, size, rng)
     if rng.random() < 0.08:
         noise = Image.effect_noise(image.size, rng.uniform(4, 16))
         image = Image.blend(image, noise, 0.12)
