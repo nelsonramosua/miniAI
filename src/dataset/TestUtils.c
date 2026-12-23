@@ -1,7 +1,10 @@
 #include "../../headers/dataset/TestUtils.h"
-#include "../../headers/core/Glue.h"
+#include "../../headers/dataset/Metrics.h"
+#include "../../headers/core/ModelInterface.h"
+#include "../../headers/core/Optim.h"
 #include "../../headers/utils/Utils.h"
 #include "../../AIHeader.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,204 +13,177 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-extern TrainingConfig g_trainConfig;
+// ============================================================================
+// Training and Testing Functions
+// ============================================================================
 
-// ===== TRAINING =====
+// Average loss over a few random samples, for progress output
+static float sampleLoss(BaseModel *model, Dataset *ds, Arena *scratch) {
+    float total = 0.0f;
+    int count = 0;
+    for (int k = 0; k < LOSS_SAMPLES; k++) {
+        int idx = rand() % datasetGetNumSamples(ds);
+        float *sample = datasetGetSample(ds, idx);
+        int label = datasetGetLabel(ds, idx);
+        if (!sample || label < 0) continue;
 
-void trainModel(Model *model, Dataset *ds, Arena *scratch) {
-    printf("--- TRAINING PHASE (%s) ---\n", ds->name);
-    if (g_trainConfig.verbose)
-        printf("[verbose] %d passes, batch=%d, initial LR=%.4f, decay every %d passes (x%.1f)\n\n",
-               TOTAL_PASSES, BATCH_SIZE, g_trainConfig.learningRate, DECAY_STEP, DECAY_RATE);
-
-    float lr = g_trainConfig.learningRate;
-    
-    int *indices = (int*)malloc(ds->outputSize * sizeof(int));
-    if (!indices) { fprintf(stderr, "Error: Could not allocate indices array\n"); return; }
-    
-    for(int i = 0; i < ds->outputSize; i++) indices[i] = i;
-
-    for (int pass = 0; pass < TOTAL_PASSES; pass++) {
-        shuffle(indices, ds->outputSize);
-
-        int currentBatchSize = 0;
-        
-        for (int i = 0; i < ds->outputSize; i++) {
-            arenaReset(scratch);
-            int idx = indices[i];
-            
-            float *sample = datasetGetSample(ds, idx);
-
-            if (sample) {
-                // Instead of training right away, only accumulate the gradient
-                glueAccumulateGradients(model, sample, idx, TRAIN_NOISE, scratch);
-                currentBatchSize++;
-            }
-            
-            if (currentBatchSize == BATCH_SIZE || i == ds->outputSize - 1) {
-                if (currentBatchSize > 0) {
-                    glueUpdateWeights(model, lr, currentBatchSize);
-                    currentBatchSize = 0;
-                }
-            }
-        }
-
-        // Learning rate decay and diagnostic logging
-        if (pass > 0 && pass % (DECAY_STEP ) == 0) {
-            lr *= DECAY_RATE;
-            
-            // Compute diagnostic loss on a random sample
-            arenaReset(scratch);
-            int testIdx = rand() % ds->outputSize;
-            Tensor *input = tensorAlloc(scratch, ds->inputSize, 1);
-            
-            float *sample = datasetGetSample(ds, testIdx);
-            if (sample) {
-                memcpy(input->data, sample, ds->inputSize * sizeof(float));
-                Tensor *output = glueForward(model, input, scratch);
-                float loss = glueComputeLoss(output, testIdx, scratch);
-                printf("Pass %d | Loss: %.6f | LR: %f\n", pass, loss, lr);
-            }
-        } else if (g_trainConfig.verbose && pass % 100 == 0 && pass > 0) {
-            // Verbose: loss every 100 passes (between the decay-step prints)
-            arenaReset(scratch);
-            int testIdx = rand() % ds->outputSize;
-            Tensor *input = tensorAlloc(scratch, ds->inputSize, 1);
-            
-            float *sample = datasetGetSample(ds, testIdx);
-            if (sample) {
-                memcpy(input->data, sample, ds->inputSize * sizeof(float));
-                Tensor *output = glueForward(model, input, scratch);
-                float loss = glueComputeLoss(output, testIdx, scratch);
-                printf("Pass %d/%d | Loss: %.6f | LR: %.6f\n", pass, TOTAL_PASSES, loss, lr);
-            }
-        }
+        arenaReset(scratch);
+        Tensor *input = tensorAlloc(scratch, ds->inputSize, 1);
+        if (!input) break;
+        memcpy(input->data, sample, (size_t)ds->inputSize * sizeof(float));
+        total += modelComputeLoss(model, modelForward(model, input, scratch), label, scratch);
+        count++;
     }
-    
-    free(indices);
-    modelSave(model, ds->saveFile);
+    return count ? total / count : 0.0f;
 }
 
-// ===== TESTING =====
+// Creates the directory that will hold `path` (one level, e.g. IO/models)
+static void ensureParentDir(const char *path) {
+    char dir[512];
+    snprintf(dir, sizeof(dir), "%s", path);
+    char *slash = strrchr(dir, '/');
+    if (!slash || slash == dir) return;
+    *slash = '\0';
+    mkdir(dir, 0755);  // fails harmlessly if it exists; a real problem shows up when saving
+}
 
-void testPerfect(Model *model, Dataset *ds, Arena *scratch) {
-    printf("\n--- TEST 1: PERFECT SAMPLES ---\n");
+// Whether `path` can be created or overwritten. Leaves an existing file as it is and creates none.
+static int canWrite(const char *path) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
+    if (fd >= 0) {
+        close(fd);
+        unlink(path);
+        return 1;
+    }
+    fd = errno == EEXIST ? open(path, O_WRONLY) : -1;
+    if (fd < 0) return 0;
+    close(fd);
+    return 1;
+}
+
+float trainModel(BaseModel *model, Dataset *train, Dataset *val, Arena *scratch, const char *saveFile) {
+    float lr = g_trainConfig.learningRate;
+    int numSamples = datasetGetNumSamples(train);
+    float noise = train->isStatic ? STATIC_NOISE : PNG_NOISE;
+    int decayStep = train->isStatic ? DECAY_STEP : PNG_DECAY_STEP;
+    float result = -1.0f;
+    float *batchSamples[BATCH_SIZE];
+    int batchLabels[BATCH_SIZE];
+
+    printf("--- TRAINING PHASE (%s) [%s] ---\n", train->name, modelTypeName(model->type));
+    if (g_trainConfig.verbose)
+        printf("[verbose] up to %d passes, batch=%d, initial LR=%.4f, decay every %d passes (x%.1f)\n\n",
+               TOTAL_PASSES, BATCH_SIZE, lr, decayStep, DECAY_RATE);
+
+    // Find out now, not after hours of training, that the model cannot be written
+    ensureParentDir(saveFile);
+    if (!val && !canWrite(saveFile)) { fprintf(stderr, "Error: Could not write to %s\n", saveFile); return -1.0f; }
+
+    int *indices = malloc((size_t)numSamples * sizeof(int));
+    if (!indices) { fprintf(stderr, "Error: Could not allocate indices array\n"); return -1.0f; }
+    for (int i = 0; i < numSamples; i++) indices[i] = i;
+
+    float best = -1.0f;
+    int bestPass = 0;
+    for (int pass = 1; pass <= TOTAL_PASSES; pass++) {
+        shuffle(indices, numSamples);
+
+        int count = 0;
+        for (int i = 0; i < numSamples; i++) {
+            float *sample = datasetGetSample(train, indices[i]);
+            int label = datasetGetLabel(train, indices[i]);
+            if (sample && label >= 0) {
+                batchSamples[count] = sample;
+                batchLabels[count] = label;
+                count++;
+            }
+            if (count == 0 || (count < BATCH_SIZE && i < numSamples - 1)) continue;
+
+            arenaReset(scratch);
+            if (modelAccumulateBatch(model, batchSamples, batchLabels, count, noise, scratch) != 0) {
+                fprintf(stderr, "Error: Training step failed\n");
+                goto cleanup;
+            }
+            modelUpdateWeights(model, lr, count);
+            count = 0;
+        }
+
+        if (pass % decayStep == 0) lr *= DECAY_RATE;
+
+        if (val && (pass % VAL_INTERVAL == 0 || pass == TOTAL_PASSES)) {
+            Metrics m;
+            if (metricsEvaluate(model, val, scratch, &m) != 0) goto cleanup;
+            float acc = metricsExactPct(&m);
+            float accNoCase = metricsIgnoreCasePct(&m);
+            metricsFree(&m);
+
+            int improved = acc > best;
+            if (improved) {
+                best = acc;
+                bestPass = pass;
+                if (modelSaveBase(model, saveFile) != 0) goto cleanup;
+            }
+            if (g_trainConfig.verbose || improved)
+                printf("Pass %d/%d | Loss: %.4f | Validation: %.2f%% (ignoring case %.2f%%) | LR: %.6f%s\n", pass,
+                       TOTAL_PASSES, sampleLoss(model, train, scratch), acc, accNoCase, lr, improved ? " | best" : "");
+            fflush(stdout);
+            if (pass - bestPass >= EARLY_STOP_PASSES) {
+                printf("No improvement for %d passes, stopping.\n", EARLY_STOP_PASSES);
+                break;
+            }
+        } else if (!val && (pass % decayStep == 0 || (g_trainConfig.verbose && pass % 100 == 0))) {
+            printf("Pass %d/%d | Avg Loss: %.6f | LR: %.6f\n", pass, TOTAL_PASSES, sampleLoss(model, train, scratch), lr);
+        }
+    }
+
+    if (val) {
+        if (modelLoadBase(model, saveFile) != 0) goto cleanup;
+        printf("Kept pass %d: %.2f%% on validation fonts\n", bestPass, best);
+        result = best;
+    } else {
+        if (modelSaveBase(model, saveFile) != 0) goto cleanup;
+        result = 0.0f;
+    }
+    printf("Model saved to %s\n", saveFile);
+
+cleanup:
+    free(indices);
+    return result;
+}
+
+// Accuracy with STRESS_NOISE random pixels flipped, in percent
+static float robustnessScore(BaseModel *model, Dataset *ds, Arena *scratch) {
     int correct = 0;
     int tested = 0;
-    
-    for (int t = 0; t < ds->outputSize; t++) {
-        arenaReset(scratch);
-        
-        float *sample = datasetGetSample(ds, t);
-        if (!sample) continue;
-        
-        Tensor *input = tensorAlloc(scratch, ds->inputSize, 1);
-        memcpy(input->data, sample, ds->inputSize * sizeof(float));
-        
-        float conf;
-        int guess = gluePredict(model, input, scratch, &conf);
-        
-        if (guess == t) correct++;
-        tested++;
-        
-        printf("Real: %c | AI: %c (Confidence: %.2f%%)\n", 
-               ds->charMap[t], ds->charMap[guess], conf * 100);
-    }
-    
-    printf("Accuracy: %d/%d (%.2f%%)\n", correct, tested, 
-           tested > 0 ? (float)correct / tested * 100 : 0);
-}
-
-void testRobustness(Model *model, Dataset *ds, Arena *scratch) {
-    printf("\n--- TEST 2: STRESS TEST (SALT & PEPPER) (%d SAMPLES) ---\n", STRESS_TRIALS);
-    int correct = 0;
-    
     for (int i = 0; i < STRESS_TRIALS; i++) {
-        arenaReset(scratch);
-        int label = rand() % ds->outputSize;
-        
-        float *sample = datasetGetSample(ds, label);
+        int idx = rand() % datasetGetNumSamples(ds);
+        float *sample = datasetGetSample(ds, idx);
         if (!sample) continue;
-        
+
+        arenaReset(scratch);
         Tensor *input = tensorAlloc(scratch, ds->inputSize, 1);
-        
-        // Copy and add noise
-        memcpy(input->data, sample, ds->inputSize * sizeof(float));
-        for(int n = 0; n < STRESS_NOISE; n++) {
-            int idx = rand() % ds->inputSize;
-            input->data[idx] = 1.0f - input->data[idx];
+        if (!input) break;
+        memcpy(input->data, sample, (size_t)ds->inputSize * sizeof(float));
+        for (int n = 0; n < STRESS_NOISE; n++) {
+            int pixel = rand() % ds->inputSize;
+            input->data[pixel] = 1.0f - input->data[pixel];
         }
-        
-        float conf;
-        if (gluePredict(model, input, scratch, &conf) == label) {
-            correct++;
-        }
+        correct += modelPredict(model, input, scratch, NULL) == datasetGetLabel(ds, idx);
+        tested++;
     }
-    
-    printf("Robustness Score (%d-pixel noise): %.2f%%\n", 
-           STRESS_NOISE, (float)correct / STRESS_TRIALS * 100);
+    return tested ? 100.0f * correct / tested : 0.0f;
 }
 
-void displayConfusionMatrix(Model *model, Dataset *ds, Arena *scratch) {
-    printf("\n--- CONFUSION MATRIX ---\n");
-    
-    // Allocate matrix
-    int **matrix = (int**)malloc(ds->outputSize * sizeof(int*));
-    for (int i = 0; i < ds->outputSize; i++) {
-        matrix[i] = (int*)calloc(ds->outputSize, sizeof(int));
-    }
-    
-    for (int i = 0; i < CONFUSION_TESTS; i++) {
-        arenaReset(scratch);
-        int label = rand() % ds->outputSize;
-        
-        float *sample = datasetGetSample(ds, label);
-        if (!sample) continue;
-        
-        Tensor *input = tensorAlloc(scratch, ds->inputSize, 1);
-        
-        // Test with slight noise
-        for(int j = 0; j < ds->inputSize; j++) {
-            float val = sample[j];
-            if ((rand() % 250) < 5) {
-                val = 1.0f - val;
-            }
-            input->data[j] = val;
-        }
-        
-        int guess = gluePredict(model, input, scratch, NULL);
-        matrix[label][guess]++;
-    }
-    
-    // Print matrix header
-    printf("Real \\ AI | ");
-    for (int j = 0; j < ds->outputSize; j++) {
-        printf("%2c ", ds->charMap[j]);
-    }
-    printf("\n");
-    
-    // Print matrix rows
-    for (int i = 0; i < ds->outputSize; i++) {
-        printf("    %c     | ", ds->charMap[i]);
-        for (int j = 0; j < ds->outputSize; j++) {
-            printf("%2d ", matrix[i][j]);
-        }
-        printf("\n");
-    }
-    
-    // Cleanup
-    for (int i = 0; i < ds->outputSize; i++) {
-        free(matrix[i]);
-    }
-    free(matrix);
+void testRobustness(BaseModel *model, Dataset *ds, Arena *scratch) {
+    printf("\n--- STRESS TEST (SALT & PEPPER) (%d SAMPLES) ---\n", STRESS_TRIALS);
+    printf("Robustness Score (%d-pixel noise): %.2f%%\n", STRESS_NOISE, robustnessScore(model, ds, scratch));
 }
 
-void visualDemo(Model *model, Dataset *ds, Arena *scratch) {
+void visualDemo(BaseModel *model, Dataset *ds, Arena *scratch) {
     printf("\n--- VISUAL DEMO ---\n");
     
-    // Pick a random sample
     int idx = rand() % ds->outputSize;
-    float *sample = datasetGetSample(ds, idx);
+    float *sample = datasetGetSampleForClass(ds, idx);
     if (!sample) {
         printf("Could not get sample for demo\n");
         return;
@@ -215,9 +191,9 @@ void visualDemo(Model *model, Dataset *ds, Arena *scratch) {
     
     arenaReset(scratch);
     Tensor *input = tensorAlloc(scratch, ds->inputSize, 1);
+    if (!input) return;
     memcpy(input->data, sample, ds->inputSize * sizeof(float));
     
-    // Add some noise
     for (int i = 0; i < 3; i++) {
         int pos = rand() % ds->inputSize;
         input->data[pos] = 1.0f - input->data[pos];
@@ -227,171 +203,132 @@ void visualDemo(Model *model, Dataset *ds, Arena *scratch) {
     printDigit(input->data, ds->gridSize);
     
     float conf;
-    int guess = gluePredict(model, input, scratch, &conf);
+    int guess = modelPredict(model, input, scratch, &conf);
+    if (guess < 0) return;
     printf("AI Prediction: '%c' (Confidence: %.2f%%)\n", 
            ds->charMap[guess], conf * 100);
 }
 
-// ===== BENCHMARKING =====
+// Trains `repetitions` models and scores each: validation accuracy when there are held-out fonts,
+// noise robustness otherwise (static datasets have a single sample per class).
+static int runSingleExperiment(BenchmarkResult *result, Dataset *train, Dataset *val, Arena *perm, Arena *scratch,
+                               int repetitions, ModelType modelType, const char *checkpoint) {
+    float *scores = malloc((size_t)repetitions * sizeof(float));
+    if (!scores) return -1;
 
-BenchmarkResult runSingleExperiment(int hiddenSize, float lr, Dataset *ds, 
-                                   Arena *perm, Arena *scratch, int repetitions) {
-    BenchmarkResult result = {
-        .hiddenSize = hiddenSize,
-        .learningRate = lr,
-        .avgScore = 0,
-        .stdDev = 0
-    };
-    
-    float *scores = (float*)malloc(repetitions * sizeof(float));
-    if (!scores) return result;
-    
-    float sum = 0;
-    
-    for (int rep = 0; rep < repetitions; rep++) {
+    TrainingConfig saved = g_trainConfig;
+    g_trainConfig.learningRate = result->learningRate;
+    int status = 0;
+    float sum = 0.0f;
+    for (int rep = 0; rep < repetitions && status == 0; rep++) {
         arenaReset(perm);
-        
-        // Create model
-        int dims[] = {ds->inputSize, hiddenSize, ds->outputSize};
-        Model *model = modelCreate(perm, dims, NUM_DIMS);
-        
-        // Train
-        float learningRate = lr;
-        int *indices = (int*)malloc(ds->outputSize * sizeof(int));
-        for(int i = 0; i < ds->outputSize; i++) indices[i] = i;
-        
-        for (int pass = 0; pass < TOTAL_PASSES; pass++) {
-            shuffle(indices, ds->outputSize);
-            int currentBatchSize = 0;
-
-            for (int i = 0; i < ds->outputSize; i++) {
-                arenaReset(scratch);
-                float *sample = datasetGetSample(ds, indices[i]);
-                if (sample) {
-                    glueAccumulateGradients(model, sample, indices[i], TRAIN_NOISE, scratch);
-                    currentBatchSize++;
-                }
-
-                if (currentBatchSize == BATCH_SIZE || i == ds->outputSize - 1) {
-                    if (currentBatchSize > 0) {
-                        glueUpdateWeights(model, learningRate, currentBatchSize);
-                        currentBatchSize = 0;
-                    }
-                }
-            }
-            if (pass > 0 && pass % DECAY_STEP == 0) {
-                learningRate *= DECAY_RATE;
-            }
-        }
-        free(indices);
-        
-        // Test robustness
-        int correct = 0;
-        for (int i = 0; i < STRESS_TRIALS; i++) {
-            arenaReset(scratch);
-            int label = rand() % ds->outputSize;
-            float *sample = datasetGetSample(ds, label);
-            if (!sample) continue;
-            
-            Tensor *input = tensorAlloc(scratch, ds->inputSize, 1);
-            memcpy(input->data, sample, ds->inputSize * sizeof(float));
-            for(int n = 0; n < STRESS_NOISE; n++) {
-                int idx = rand() % ds->inputSize;
-                input->data[idx] = 1.0f - input->data[idx];  // flip of the same pixel
-            }
-            
-            if (gluePredict(model, input, scratch, NULL) == label) {
-                correct++;
-            }
-        }
-        
-        scores[rep] = (float)correct / STRESS_TRIALS * 100.0f;
+        BaseModel *model = createModel(perm, modelType, train->inputSize, result->hiddenSize, train->outputSize);
+        float score = model ? trainModel(model, train, val, scratch, checkpoint) : -1.0f;
+        if (score < 0) { status = -1; break; }
+        scores[rep] = val ? score : robustnessScore(model, train, scratch);
         sum += scores[rep];
     }
-    
-    result.avgScore = sum / repetitions;
-    
-    // Calculate standard deviation
-    float sumSqDiff = 0;
-    for (int i = 0; i < repetitions; i++) {
-        float diff = scores[i] - result.avgScore;
-        sumSqDiff += diff * diff;
+    g_trainConfig = saved;
+
+    if (status == 0) {
+        result->avgScore = sum / repetitions;
+        float squares = 0.0f;
+        for (int i = 0; i < repetitions; i++) {
+            float diff = scores[i] - result->avgScore;
+            squares += diff * diff;
+        }
+        result->stdDev = sqrtf(squares / repetitions);
     }
-    result.stdDev = sqrtf(sumSqDiff / repetitions);
-    
     free(scores);
-    return result;
+    return status;
 }
 
-void runBenchmark(Dataset *ds, Arena *perm, Arena *scratch, int repetitions) {
-    printf("--- SCIENTIFIC AI BENCHMARK (N=%d) ---\n", repetitions);
-    printf("Dataset: %s\n", ds->name);
-    printf("Hidden |  LR   |  Avg Score |  Std Dev  | Status\n");
-    printf("-------|-------|------------|-----------|--------\n");
-    
-    float bestAvgScore = 0;
-    int bestH = 0;
-    float bestL = 0;
-    
-    int hiddenSizes[] = {16, 32, 64, 128, 256, 512, 1024};
-    float learningRates[] = {0.001f, 0.005f, 0.008f, 0.01f, 0.015f, 0.02f};
-    
-    int numHidden = sizeof(hiddenSizes) / sizeof(hiddenSizes[0]);
-    int numLR = sizeof(learningRates) / sizeof(learningRates[0]);
-    
-    for (int h = 0; h < numHidden; h++) {
+int runBenchmark(Dataset *ds, Arena *perm, Arena *scratch, int repetitions, ModelType modelType) {
+    static const int hiddenSizes[] = {16, 32, 64, 128, 256, 512, 1024};
+    static const float learningRates[] = {0.0003f, 0.001f, 0.002f, 0.004f, 0.01f, 0.02f};
+    // The CNN's layers have fixed sizes, so only the learning rate matters for it
+    int numHidden = modelType == MODEL_CNN ? 1 : (int)(sizeof(hiddenSizes) / sizeof(hiddenSizes[0]));
+    int numLR = (int)(sizeof(learningRates) / sizeof(learningRates[0]));
+    if (repetitions < 1) { fprintf(stderr, "Error: --reps must be at least 1\n"); return 1; }
+
+    // Never overwrite the user's trained model with a benchmark candidate
+    char checkpoint[] = "/tmp/miniAI_bench_XXXXXX";
+    int fd = mkstemp(checkpoint);
+    if (fd < 0) { fprintf(stderr, "Error: Could not create a temporary checkpoint\n"); return 1; }
+    close(fd);
+
+    Dataset *val = datasetSplit(ds, SPLIT_VAL);
+    Dataset *train = val ? datasetSplit(ds, SPLIT_TRAIN) : NULL;
+    Dataset *trainOn = train ? train : ds;
+    Dataset *valOn = train ? val : NULL;
+
+    printf("--- BENCHMARK (N=%d) [%s] on %s, score = %s ---\n", repetitions, modelTypeName(modelType), ds->name,
+           valOn ? "validation accuracy" : "noise robustness");
+
+    BenchmarkResult best = { .avgScore = -1.0f };
+    int status = 0;
+    for (int h = 0; h < numHidden && status == 0; h++) {
         for (int l = 0; l < numLR; l++) {
-            BenchmarkResult result = runSingleExperiment(
-                hiddenSizes[h], learningRates[l], ds, perm, scratch, repetitions
-            );
-            
-            const char* status = "";
-            if (result.avgScore > bestAvgScore) {
-                bestAvgScore = result.avgScore;
-                bestH = hiddenSizes[h];
-                bestL = learningRates[l];
-                status = (result.stdDev < 2.0f) ? " <-- STABLE" : " <-- UNSTABLE";
-            }
-            
-            printf("  %4d | %.3f |   %6.2f%%  |  %6.2f   | %s\n", 
-                   hiddenSizes[h], learningRates[l], result.avgScore, result.stdDev, status);
+            BenchmarkResult r = {
+                .hiddenSize = modelType == MODEL_CNN ? DEFAULT_HIDDEN : hiddenSizes[h],
+                .learningRate = learningRates[l]
+            };
+            status = runSingleExperiment(&r, trainOn, valOn, perm, scratch, repetitions, modelType, checkpoint);
+            if (status != 0) break;
+            int isBest = r.avgScore > best.avgScore;
+            if (isBest) best = r;
+            printf("RESULT Hidden=%-4d LR=%.4f | %6.2f%% +- %.2f%s\n\n", r.hiddenSize, r.learningRate, r.avgScore,
+                   r.stdDev, isBest ? " <-- best so far" : "");
+            fflush(stdout);
         }
-        printf("-------|-------|------------|-----------|--------\n");
     }
-    
-    printf("\nWINNER: Hidden=%d, LR=%.3f (Avg: %.2f%%)\n", bestH, bestL, bestAvgScore);
-    
-    // Save best configuration
+
+    remove(checkpoint);
+    datasetFree(train);
+    datasetFree(val);
+    if (status != 0) { fprintf(stderr, "Error: Benchmark run failed\n"); return 1; }
+
+    printf("WINNER: Hidden=%d, LR=%.4f (Avg: %.2f%%)\n", best.hiddenSize, best.learningRate, best.avgScore);
     char configFile[256];
-    const char *datasetType = ds->isStatic ? "static" : "png";
-    if (strcmp(ds->name, "DIGITS") == 0) {
-        snprintf(configFile, sizeof(configFile), "IO/configs/best_config_digits_%s.txt", datasetType);
-    } else {
-        snprintf(configFile, sizeof(configFile), "IO/configs/best_config_alpha_%s.txt", datasetType);
-    }
-    saveBestConfig(configFile, bestH, bestL);
+    bestConfigPath(configFile, sizeof(configFile), strcmp(ds->name, "DIGITS") == 0, ds->isStatic, modelType);
+    saveBestConfig(configFile, best.hiddenSize, best.learningRate);
+    return 0;
 }
 
 // ===== CONFIGURATION MANAGEMENT =====
 
+void bestConfigPath(char *out, size_t size, int isDigits, int isStatic, ModelType modelType) {
+    snprintf(out, size, "IO/configs/best_config_%s_%s%s.txt", isDigits ? "digits" : "alpha",
+             isStatic ? "static" : "png", modelType == MODEL_CNN ? "_cnn" : "");
+}
+
 void loadBestConfig(const char *configFile) {
     FILE *f = fopen(configFile, "r");
-    if (f) {
-        if (fscanf(f, "%d\n%f", &g_trainConfig.hiddenSize, &g_trainConfig.learningRate) == 2) {
-            printf("Loaded config: Hidden=%d, LR=%.3f\n", 
-                   g_trainConfig.hiddenSize, g_trainConfig.learningRate);
-        }
-        fclose(f);
+    if (!f) return;
+
+    int hidden;
+    float lr;
+    char name[16];
+    OptimizerType optimizer;
+    // The optimizer is part of the result: a learning rate only means something together with it
+    if (fscanf(f, "%d %f %15s", &hidden, &lr, name) == 3 && optimizerFromName(name, &optimizer) == 0) {
+        g_trainConfig.hiddenSize = hidden;
+        g_trainConfig.learningRate = lr;
+        g_trainConfig.optimizer = optimizer;
+        printf("Loaded config: Hidden=%d, LR=%.4f, %s\n", hidden, lr, name);
+    } else {
+        fprintf(stderr, "Warning: ignoring %s: expected hidden size, learning rate and optimizer (adamw or sgd)\n", configFile);
     }
+    fclose(f);
 }
 
 void saveBestConfig(const char *configFile, int hiddenSize, float lr) {
-    int fd = open(configFile, O_WRONLY | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR);
+    int fd = open(configFile, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd == -1) { fprintf(stderr, "Warning: Could not save config to %s\n", configFile); return; }
     FILE *f = fdopen(fd, "w");
     if (!f) { close(fd); fprintf(stderr, "Warning: Could not save config to %s\n", configFile); return; }
 
-    fprintf(f, "%d\n%f", hiddenSize, lr);
+    fprintf(f, "%d\n%f\n%s\n", hiddenSize, lr, optimizerName((OptimizerType)g_trainConfig.optimizer));
     fclose(f);
     printf("Saved optimized config to %s\n", configFile);
 }

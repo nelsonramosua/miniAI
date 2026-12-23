@@ -2,15 +2,22 @@
 #include "../../headers/core/Arena.h"
 #include "../../headers/core/Tensor.h"
 #include "../../headers/core/Grad.h"
-#include "../../headers/core/Model.h"
-#include "../../headers/core/Glue.h"
+#include "../../headers/core/ModelInterface.h"
+#include "../../headers/core/models/Sequential.h"
+#include "../../headers/image/LineLayout.h"
 #include "../../headers/image/ImagePreprocess.h"
+#include "../../headers/image/Segmenter.h"
+#include "../../headers/image/Glyph.h"
 #include "../../headers/utils/Utils.h"
+#include "../../headers/dataset/Dataset.h"
+#include "../../headers/dataset/Metrics.h"
+#include "../../headers/dataset/TestUtils.h"
 #include "../../AIHeader.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
+#include <unistd.h>
 
 //  Minimal test framework
 
@@ -352,77 +359,76 @@ int testShuffle(void) {
 }
 
 // ============================================================
-//  5. Model (structure, save/load round-trip)
+//  5. BaseModel/FeedForward (structure, save/load round-trip)
 // ============================================================
 
 int testModel(void) {
-    suiteBegin("Model");
+    suiteBegin("BaseModel (FeedForward)");
 
     Arena *perm = arenaInit(4 * 1024 * 1024);
-    int dims[] = {4, 8, 3};
+    int inputSize = 4, hiddenSize = 8, outputSize = 3;
 
     // --- Structure ---
-    Model *m = modelCreate(perm, dims, 3);
-    EXPECT(m != NULL,                         "modelCreate returns non-NULL");
-    EXPECT(m->count == 2,                     "modelCreate: count == num_dims - 1");
+    BaseModel *m = createFeedForwardModel(perm, inputSize, hiddenSize, outputSize);
+    EXPECT(m != NULL,                         "createFeedForwardModel returns non-NULL");
+    EXPECT(m->type == MODEL_FEEDFORWARD,      "model type is FEEDFORWARD");
+    EXPECT(m->inputSize == inputSize,         "inputSize matches");
+    EXPECT(m->outputSize == outputSize,       "outputSize matches");
+    EXPECT(m->vtable != NULL,                 "vtable is non-NULL");
 
-    EXPECT(m->layers[0].w->rows == 8 &&
-           m->layers[0].w->cols == 4,         "layer 0 weights: 8x4");
-    EXPECT(m->layers[0].b->rows == 8 &&
-           m->layers[0].b->cols == 1,         "layer 0 bias: 8x1");
-    EXPECT(m->layers[1].w->rows == 3 &&
-           m->layers[1].w->cols == 8,         "layer 1 weights: 3x8");
-    EXPECT(m->layers[1].b->rows == 3 &&
-           m->layers[1].b->cols == 1,         "layer 1 bias: 3x1");
+    // Check vtable has all functions
+    EXPECT(m->vtable->forward != NULL,        "vtable: forward exists");
+    EXPECT(m->vtable->accumulateBatch != NULL, "vtable: accumulateBatch exists");
+    EXPECT(m->vtable->updateWeights != NULL,  "vtable: updateWeights exists");
+    EXPECT(m->vtable->predict != NULL,        "vtable: predict exists");
+    EXPECT(m->vtable->computeLoss != NULL,    "vtable: computeLoss exists");
+    EXPECT(m->vtable->save != NULL,           "vtable: save exists");
+    EXPECT(m->vtable->load != NULL,           "vtable: load exists");
+    EXPECT(m->vtable->getName != NULL,        "vtable: getName exists");
+    EXPECT(m->vtable->getType != NULL,        "vtable: getType exists");
 
-    // Gradient accumulators zero-initialised
-    int gradsZero = 1;
-    for (int l = 0; l < m->count; l++) {
-        for (int i = 0; i < m->layers[l].gradW->rows * m->layers[l].gradW->cols; i++)
-            if (m->layers[l].gradW->data[i] != 0.0f) gradsZero = 0;
-        for (int i = 0; i < m->layers[l].gradB->rows; i++)
-            if (m->layers[l].gradB->data[i] != 0.0f) gradsZero = 0;
-    }
-    EXPECT(gradsZero,                         "modelCreate: gradient accumulators zero-initialised");
-
-    // Weights Xavier-initialised (not all zero)
-    int weightsNonZero = 0;
-    for (int i = 0; i < m->layers[0].w->rows * m->layers[0].w->cols; i++)
-        if (m->layers[0].w->data[i] != 0.0f) { weightsNonZero = 1; break; }
-    EXPECT(weightsNonZero,                    "modelCreate: weights Xavier-initialised (not all zero)");
+    // Test model info functions
+    EXPECT(modelGetType(m) == MODEL_FEEDFORWARD, "modelGetType returns FEEDFORWARD");
+    EXPECT(strcmp(modelGetName(m), "FeedForward") == 0, "modelGetName returns correct name");
 
     // --- Save / Load round-trip ---
-    const char *tmpFile = "/tmp/miniAI_test_model.bin";
-    EXPECT(modelSave(m, tmpFile) == 0,        "modelSave: returns 0 on success");
+    const char *tmpFile = "/tmp/miniAI_test_ff_model.bin";
+    EXPECT(modelSaveBase(m, tmpFile) == 0,    "modelSave: returns 0 on success");
 
     Arena *perm2 = arenaInit(4 * 1024 * 1024);
-    Model *m2    = modelCreate(perm2, dims, 3);
-    EXPECT(m2 != NULL,                        "modelCreate for load target succeeds");
-    EXPECT(modelLoad(m2, tmpFile) == 0,       "modelLoad: returns 0 on success");
+    BaseModel *m2 = createFeedForwardModel(perm2, inputSize, hiddenSize, outputSize);
+    EXPECT(m2 != NULL,                        "createFeedForwardModel for load target succeeds");
+    EXPECT(modelLoadBase(m2, tmpFile) == 0,   "modelLoad: returns 0 on success");
 
-    // Every weight and bias must be bit-identical
-    int weightsMatch = 1, biasesMatch = 1;
-    for (int l = 0; l < m->count; l++) {
-        int wSize = m->layers[l].w->rows * m->layers[l].w->cols;
-        for (int i = 0; i < wSize; i++)
-            if (m->layers[l].w->data[i] != m2->layers[l].w->data[i]) weightsMatch = 0;
-        for (int i = 0; i < m->layers[l].b->rows; i++)
-            if (m->layers[l].b->data[i] != m2->layers[l].b->data[i]) biasesMatch = 0;
+    // Forward pass should give same results after loading
+    Arena *scratch = arenaInit(512 * 1024);
+    Tensor *input = tensorAlloc(scratch, inputSize, 1);
+    for (int i = 0; i < inputSize; i++) input->data[i] = 0.5f;
+    
+    Tensor *out1 = modelForward(m, input, scratch);
+    
+    arenaReset(scratch);
+    input = tensorAlloc(scratch, inputSize, 1);
+    for (int i = 0; i < inputSize; i++) input->data[i] = 0.5f;
+    Tensor *out2 = modelForward(m2, input, scratch);
+    
+    int outputsMatch = 1;
+    for (int i = 0; i < outputSize; i++) {
+        if (out1->data[i] != out2->data[i]) outputsMatch = 0;
     }
-    EXPECT(weightsMatch,                      "modelSave/Load: all weights bit-identical after round-trip");
-    EXPECT(biasesMatch,                       "modelSave/Load: all biases bit-identical after round-trip");
+    EXPECT(outputsMatch,                      "forward outputs identical after save/load");
 
     // Load into wrong architecture must fail
-    int dimsMismatch[] = {4, 16, 3};
     Arena *perm3 = arenaInit(4 * 1024 * 1024);
-    Model *m3    = modelCreate(perm3, dimsMismatch, 3);
-    EXPECT(modelLoad(m3, tmpFile) != 0,       "modelLoad: error on architecture mismatch");
+    BaseModel *m3 = createFeedForwardModel(perm3, inputSize, 16, outputSize);  // different hidden
+    EXPECT(modelLoadBase(m3, tmpFile) != 0,   "modelLoad: error on architecture mismatch");
 
     // Load from nonexistent file must fail
-    EXPECT(modelLoad(m2, "/tmp/miniAI_no_such_file.bin") != 0,
+    EXPECT(modelLoadBase(m2, "/tmp/miniAI_no_such_file.bin") != 0,
                                               "modelLoad: error on missing file");
 
     remove(tmpFile);
+    arenaFree(scratch);
     arenaFree(perm3);
     arenaFree(perm2);
     arenaFree(perm);
@@ -430,85 +436,80 @@ int testModel(void) {
 }
 
 // ============================================================
-//  6. Glue (forward pass shape, predict, loss, backprop direction)
+//  6. ModelInterface (forward pass, predict, loss, backprop)
 // ============================================================
 
-int testGlue(void) {
-    suiteBegin("Glue");
+int testModelInterface(void) {
+    suiteBegin("ModelInterface");
 
-    int dims[]    = {4, 8, 3};
-    int inputSize = 4, outputSize = 3;
+    int inputSize = 4, hiddenSize = 8, outputSize = 3;
 
     Arena *perm    = arenaInit(2 * 1024 * 1024);
     Arena *scratch = arenaInit(1 * 1024 * 1024);
 
     TrainingConfig savedCfg = g_trainConfig;
 
-    Model *m = modelCreate(perm, dims, 3);
-    EXPECT(m != NULL,                         "glue: modelCreate succeeds");
+    BaseModel *m = createFeedForwardModel(perm, inputSize, hiddenSize, outputSize);
+    EXPECT(m != NULL,                         "createFeedForwardModel succeeds");
 
-    // --- glueForward output shape and validity ---
-    // Fresh alloc before each forward pass - scratch arena is reset between calls
+    // --- modelForward output shape and validity ---
     Tensor *input = tensorAlloc(scratch, inputSize, 1);
     for (int i = 0; i < inputSize; i++) input->data[i] = 0.5f;
 
-    Tensor *output = glueForward(m, input, scratch);
-    EXPECT(output != NULL,                    "glueForward: returns non-NULL");
-    EXPECT(output->rows == outputSize,        "glueForward: output rows == outputSize");
-    EXPECT(output->cols == 1,                 "glueForward: output is column vector");
+    Tensor *output = modelForward(m, input, scratch);
+    EXPECT(output != NULL,                    "modelForward: returns non-NULL");
+    EXPECT(output->rows == outputSize,        "modelForward: output rows == outputSize");
+    EXPECT(output->cols == 1,                 "modelForward: output is column vector");
 
     int outputFinite = 1;
     for (int i = 0; i < outputSize; i++)
         if (!fisvalid(output->data[i])) outputFinite = 0;
-    EXPECT(outputFinite,                      "glueForward: all output values finite");
+    EXPECT(outputFinite,                      "modelForward: all output values finite");
 
-    // --- gluePredict valid class ---
-    // Must re-allocate input after every arenaReset: the arena resets its allocation pointer, so the old input pointer is no longer valid.
+    // --- modelPredict valid class ---
     arenaReset(scratch);
     float conf = -1.0f;
     input = tensorAlloc(scratch, inputSize, 1);
     for (int i = 0; i < inputSize; i++) input->data[i] = 0.5f;
-    int pred = gluePredict(m, input, scratch, &conf);
-    EXPECT(pred >= 0 && pred < outputSize,    "gluePredict: returns valid class index");
-    EXPECT(conf > 0.0f && conf <= 1.0f,       "gluePredict: confidence in (0, 1]");
+    int pred = modelPredict(m, input, scratch, &conf);
+    EXPECT(pred >= 0 && pred < outputSize,    "modelPredict: returns valid class index");
+    EXPECT(conf > 0.0f && conf <= 1.0f,       "modelPredict: confidence in (0, 1]");
 
     arenaReset(scratch);
     input = tensorAlloc(scratch, inputSize, 1);
     for (int i = 0; i < inputSize; i++) input->data[i] = 0.5f;
-    int pred2 = gluePredict(m, input, scratch, NULL);
-    EXPECT(pred2 >= 0 && pred2 < outputSize,  "gluePredict: works with NULL confidence pointer");
+    int pred2 = modelPredict(m, input, scratch, NULL);
+    EXPECT(pred2 >= 0 && pred2 < outputSize,  "modelPredict: works with NULL confidence pointer");
 
-
-    // --- glueComputeLoss positive and finite ---
+    // --- modelComputeLoss positive and finite ---
     arenaReset(scratch);
     input = tensorAlloc(scratch, inputSize, 1);
     for (int i = 0; i < inputSize; i++) input->data[i] = 0.5f;
-    output = glueForward(m, input, scratch);
-    float loss = glueComputeLoss(output, 0, scratch);
-    EXPECT(loss > 0.0f,                       "glueComputeLoss: loss > 0");
-    EXPECT(fisvalid(loss),                    "glueComputeLoss: loss is finite");
+    output = modelForward(m, input, scratch);
+    float loss = modelComputeLoss(m, output, 0, scratch);
+    EXPECT(loss > 0.0f,                       "modelComputeLoss: loss > 0");
+    EXPECT(fisvalid(loss),                    "modelComputeLoss: loss is finite");
 
-    // Perfect prediction should give lower loss than random
-    // Run one gradient step toward label 0, loss should decrease
+    // Run gradient steps toward label 0, loss should decrease
     float rawInput[4] = {1.0f, 0.0f, 1.0f, 0.0f};
     int label = 0;
 
     arenaReset(scratch);
     Tensor *inp0 = tensorAlloc(scratch, inputSize, 1);
     memcpy(inp0->data, rawInput, inputSize * sizeof(float));
-    float lossBefore = glueComputeLoss(glueForward(m, inp0, scratch), label, scratch);
+    float lossBefore = modelComputeLoss(m, modelForward(m, inp0, scratch), label, scratch);
 
     // Several gradient steps toward label
     for (int s = 0; s < 50; s++) {
         arenaReset(scratch);
-        glueAccumulateGradients(m, rawInput, label, 0.0f, scratch);
-        glueUpdateWeights(m, 0.05f, 1);
+        modelAccumulateGradients(m, rawInput, label, 0.0f, scratch);
+        modelUpdateWeights(m, 0.05f, 1);
     }
 
     arenaReset(scratch);
     Tensor *inp1 = tensorAlloc(scratch, inputSize, 1);
     memcpy(inp1->data, rawInput, inputSize * sizeof(float));
-    float lossAfter = glueComputeLoss(glueForward(m, inp1, scratch), label, scratch);
+    float lossAfter = modelComputeLoss(m, modelForward(m, inp1, scratch), label, scratch);
 
     EXPECT(lossAfter < lossBefore,            "backprop: loss decreases after gradient steps");
 
@@ -516,34 +517,32 @@ int testGlue(void) {
     arenaReset(scratch);
     Tensor *finalInp = tensorAlloc(scratch, inputSize, 1);
     memcpy(finalInp->data, rawInput, inputSize * sizeof(float));
-    EXPECT(gluePredict(m, finalInp, scratch, NULL) == label,
+    EXPECT(modelPredict(m, finalInp, scratch, NULL) == label,
                                               "backprop: predict converges to correct label");
 
     // --- Loss ordering: correct label < wrong label ---
-    // After training on label 0, the loss for label 0 must be lower than for label 1
     arenaReset(scratch);
     Tensor *lossInp = tensorAlloc(scratch, inputSize, 1);
     memcpy(lossInp->data, rawInput, inputSize * sizeof(float));
-    Tensor *lossOut = glueForward(m, lossInp, scratch);
-    float lossCorrect = glueComputeLoss(lossOut, 0, scratch);
-    float lossWrong   = glueComputeLoss(lossOut, 1, scratch);
-    EXPECT(lossCorrect < lossWrong,           "glueComputeLoss: correct label < wrong label after training");
+    Tensor *lossOut = modelForward(m, lossInp, scratch);
+    float lossCorrect = modelComputeLoss(m, lossOut, 0, scratch);
+    float lossWrong   = modelComputeLoss(m, lossOut, 1, scratch);
+    EXPECT(lossCorrect < lossWrong,           "modelComputeLoss: correct label < wrong label after training");
 
     // --- Numeric stability: loss must never be NaN or Inf ---
-    // Even with a freshly initialised (random weights) model
     Arena *perm2   = arenaInit(1 * 1024 * 1024);
     Arena *scratch2 = arenaInit(512 * 1024);
-    Model *m2 = modelCreate(perm2, dims, 3);
+    BaseModel *m2 = createFeedForwardModel(perm2, inputSize, hiddenSize, outputSize);
     int allLossValid = 1;
     for (int trial = 0; trial < 10; trial++) {
         arenaReset(scratch2);
         Tensor *trialInp = tensorAlloc(scratch2, inputSize, 1);
         for (int i = 0; i < inputSize; i++) trialInp->data[i] = (float)rand() / RAND_MAX;
-        Tensor *trialOut = glueForward(m2, trialInp, scratch2);
-        float trialLoss  = glueComputeLoss(trialOut, rand() % outputSize, scratch2);
+        Tensor *trialOut = modelForward(m2, trialInp, scratch2);
+        float trialLoss  = modelComputeLoss(m2, trialOut, rand() % outputSize, scratch2);
         if (!fisvalid(trialLoss) || trialLoss <= 0.0f) allLossValid = 0;
     }
-    EXPECT(allLossValid,                      "glueComputeLoss: always finite and positive (10 random trials)");
+    EXPECT(allLossValid,                      "modelComputeLoss: always finite and positive (10 random trials)");
     arenaFree(scratch2);
     arenaFree(perm2);
 
@@ -554,7 +553,182 @@ int testGlue(void) {
 }
 
 // ============================================================
-//  7. Image Preprocessing (pure functions)
+//  7. CNN Model (structure, save/load round-trip)
+// ============================================================
+
+int testCNNModel(void) {
+    suiteBegin("BaseModel (CNN)");
+
+    Arena *perm = arenaInit(32 * 1024 * 1024);  // CNNs need more memory
+    int inputSize = 64;    // 8x8 grayscale image
+    int outputSize = 10;   // 10 classes
+
+    // --- Structure ---
+    BaseModel *m = createCNNModel(perm, inputSize, outputSize);
+    EXPECT(m != NULL,                         "createCNNModel returns non-NULL");
+    EXPECT(m->type == MODEL_CNN,              "model type is CNN");
+    EXPECT(m->inputSize == inputSize,         "inputSize matches");
+    EXPECT(m->outputSize == outputSize,       "outputSize matches");
+    EXPECT(m->vtable != NULL,                 "vtable is non-NULL");
+
+    // Check vtable has all functions
+    EXPECT(m->vtable->forward != NULL,        "vtable: forward exists");
+    EXPECT(m->vtable->accumulateBatch != NULL, "vtable: accumulateBatch exists");
+    EXPECT(m->vtable->updateWeights != NULL,  "vtable: updateWeights exists");
+    EXPECT(m->vtable->predict != NULL,        "vtable: predict exists");
+    EXPECT(m->vtable->computeLoss != NULL,    "vtable: computeLoss exists");
+    EXPECT(m->vtable->save != NULL,           "vtable: save exists");
+    EXPECT(m->vtable->load != NULL,           "vtable: load exists");
+    EXPECT(m->vtable->getName != NULL,        "vtable: getName exists");
+    EXPECT(m->vtable->getType != NULL,        "vtable: getType exists");
+
+    // Test model info functions
+    EXPECT(modelGetType(m) == MODEL_CNN,      "modelGetType returns CNN");
+    EXPECT(strcmp(modelGetName(m), "CNN") == 0, "modelGetName returns correct name");
+
+    // --- Save / Load round-trip ---
+    const char *tmpFile = "/tmp/miniAI_test_cnn_model.bin";
+    EXPECT(modelSaveBase(m, tmpFile) == 0,    "modelSave: returns 0 on success");
+
+    Arena *perm2 = arenaInit(32 * 1024 * 1024);
+    BaseModel *m2 = createCNNModel(perm2, inputSize, outputSize);
+    EXPECT(m2 != NULL,                        "createCNNModel for load target succeeds");
+    EXPECT(modelLoadBase(m2, tmpFile) == 0,   "modelLoad: returns 0 on success");
+
+    // Forward pass should give same results after loading
+    Arena *scratch = arenaInit(4 * 1024 * 1024);
+    Tensor *input = tensorAlloc(scratch, inputSize, 1);
+    for (int i = 0; i < inputSize; i++) input->data[i] = 0.5f;
+    
+    Tensor *out1 = modelForward(m, input, scratch);
+    
+    arenaReset(scratch);
+    input = tensorAlloc(scratch, inputSize, 1);
+    for (int i = 0; i < inputSize; i++) input->data[i] = 0.5f;
+    Tensor *out2 = modelForward(m2, input, scratch);
+    
+    int outputsMatch = 1;
+    for (int i = 0; i < outputSize; i++) {
+        if (fabsf(out1->data[i] - out2->data[i]) > 1e-5f) outputsMatch = 0;
+    }
+    EXPECT(outputsMatch,                      "forward outputs identical after save/load");
+
+    // Load from nonexistent file must fail
+    EXPECT(modelLoadBase(m2, "/tmp/miniAI_no_such_file.bin") != 0,
+                                              "modelLoad: error on missing file");
+
+    remove(tmpFile);
+    arenaFree(scratch);
+    arenaFree(perm2);
+    arenaFree(perm);
+    return g_failed;
+}
+
+// ============================================================
+//  8. CNN Interface (forward, predict, loss, backprop)
+// ============================================================
+
+int testCNNInterface(void) {
+    suiteBegin("CNN ModelInterface");
+
+    int inputSize = 64;    // 8x8 grayscale
+    int outputSize = 3;
+
+    Arena *perm    = arenaInit(32 * 1024 * 1024);
+    Arena *scratch = arenaInit(8 * 1024 * 1024);
+
+    TrainingConfig savedCfg = g_trainConfig;
+
+    BaseModel *m = createCNNModel(perm, inputSize, outputSize);
+    EXPECT(m != NULL,                         "createCNNModel succeeds");
+
+    // --- Forward pass output shape and validity ---
+    Tensor *input = tensorAlloc(scratch, inputSize, 1);
+    for (int i = 0; i < inputSize; i++) input->data[i] = (float)i / inputSize;
+
+    Tensor *output = modelForward(m, input, scratch);
+    EXPECT(output != NULL,                    "cnnForward: returns non-NULL");
+    EXPECT(output->rows == outputSize,        "cnnForward: output rows == outputSize");
+    EXPECT(output->cols == 1,                 "cnnForward: output is column vector");
+
+    int outputFinite = 1;
+    for (int i = 0; i < outputSize; i++)
+        if (!fisvalid(output->data[i])) outputFinite = 0;
+    EXPECT(outputFinite,                      "cnnForward: all output values finite");
+
+    // --- Predict valid class ---
+    arenaReset(scratch);
+    float conf = -1.0f;
+    input = tensorAlloc(scratch, inputSize, 1);
+    for (int i = 0; i < inputSize; i++) input->data[i] = (float)i / inputSize;
+    int pred = modelPredict(m, input, scratch, &conf);
+    EXPECT(pred >= 0 && pred < outputSize,    "cnnPredict: returns valid class index");
+    EXPECT(conf > 0.0f && conf <= 1.0f,       "cnnPredict: confidence in (0, 1]");
+
+    arenaReset(scratch);
+    input = tensorAlloc(scratch, inputSize, 1);
+    for (int i = 0; i < inputSize; i++) input->data[i] = 0.5f;
+    int pred2 = modelPredict(m, input, scratch, NULL);
+    EXPECT(pred2 >= 0 && pred2 < outputSize,  "cnnPredict: works with NULL confidence pointer");
+
+    // --- ComputeLoss positive and finite ---
+    arenaReset(scratch);
+    input = tensorAlloc(scratch, inputSize, 1);
+    for (int i = 0; i < inputSize; i++) input->data[i] = 0.5f;
+    output = modelForward(m, input, scratch);
+    float loss = modelComputeLoss(m, output, 0, scratch);
+    EXPECT(loss > 0.0f,                       "cnnComputeLoss: loss > 0");
+    EXPECT(fisvalid(loss),                    "cnnComputeLoss: loss is finite");
+
+    // --- Gradient descent reduces loss ---
+    float rawInput[64];
+    for (int i = 0; i < 64; i++) rawInput[i] = (float)(i % 8) / 8.0f;
+    int label = 0;
+
+    arenaReset(scratch);
+    Tensor *inp0 = tensorAlloc(scratch, inputSize, 1);
+    memcpy(inp0->data, rawInput, inputSize * sizeof(float));
+    float lossBefore = modelComputeLoss(m, modelForward(m, inp0, scratch), label, scratch);
+
+    // Several gradient steps
+    for (int s = 0; s < 30; s++) {
+        arenaReset(scratch);
+        modelAccumulateGradients(m, rawInput, label, 0.0f, scratch);
+        modelUpdateWeights(m, 0.01f, 1);
+    }
+
+    arenaReset(scratch);
+    Tensor *inp1 = tensorAlloc(scratch, inputSize, 1);
+    memcpy(inp1->data, rawInput, inputSize * sizeof(float));
+    float lossAfter = modelComputeLoss(m, modelForward(m, inp1, scratch), label, scratch);
+
+    EXPECT(lossAfter < lossBefore,            "CNN backprop: loss decreases after gradient steps");
+
+    // --- Numeric stability: loss must never be NaN or Inf ---
+    Arena *perm2 = arenaInit(32 * 1024 * 1024);
+    Arena *scratch2 = arenaInit(4 * 1024 * 1024);
+    BaseModel *m2 = createCNNModel(perm2, inputSize, outputSize);
+    int allLossValid = 1;
+    for (int trial = 0; trial < 10; trial++) {
+        arenaReset(scratch2);
+        Tensor *trialInp = tensorAlloc(scratch2, inputSize, 1);
+        for (int i = 0; i < inputSize; i++) trialInp->data[i] = (float)rand() / RAND_MAX;
+        Tensor *trialOut = modelForward(m2, trialInp, scratch2);
+        float trialLoss = modelComputeLoss(m2, trialOut, rand() % outputSize, scratch2);
+        if (!fisvalid(trialLoss) || trialLoss <= 0.0f) allLossValid = 0;
+    }
+    EXPECT(allLossValid,                      "cnnComputeLoss: always finite and positive (10 random trials)");
+    arenaFree(scratch2);
+    arenaFree(perm2);
+
+    g_trainConfig = savedCfg;
+    arenaFree(scratch);
+    arenaFree(perm);
+    return g_failed;
+}
+
+// ============================================================
+//  9. Image Preprocessing (pure functions)
 // ============================================================
 
 int testImagePreprocess(void) {
@@ -612,6 +786,447 @@ int testImagePreprocess(void) {
     EXPECT((int)t4 < 255,                           "Otsu: binary image threshold below max value");
     free(binary);
 
+    // --- Polarity: training (imagePreprocess) and recognition (segmentPhrase)
+    // must both output ink = 1, for dark-on-light and light-on-dark sources ---
+    for (int lightText = 0; lightText <= 1; lightText++) {
+        uint8_t pixels[40 * 40];
+        for (int y = 0; y < 40; y++)
+            for (int x = 0; x < 40; x++) {
+                int ink = x >= 14 && x < 26 && y >= 8 && y < 32;
+                pixels[y * 40 + x] = (ink != lightText) ? 0 : 255;
+            }
+        RawImage img = { .width = 40, .height = 40, .channels = 1, .data = pixels };
+
+        PreprocessConfig cfg = { .targetSize = 16, .threshold = 0.5f, .invertColors = -1 };
+        float *trained = imagePreprocess(&img, cfg);
+        EXPECT(trained && trained[0] < 0.1f && trained[8 * 16 + 8] > 0.9f,
+               lightText ? "imagePreprocess: light-on-dark -> ink = 1" : "imagePreprocess: dark-on-light -> ink = 1");
+
+        CharSequence *seq = segmentPhrase(&img, defaultSegmenterConfig(16));
+        EXPECT(seq && seq->count == 1 && seq->chars[0][0] < 0.1f && seq->chars[0][8 * 16 + 8] > 0.9f,
+               lightText ? "segmentPhrase: light-on-dark -> ink = 1" : "segmentPhrase: dark-on-light -> ink = 1");
+
+        float worst = 1.0f;
+        if (trained && seq && seq->count == 1) {
+            worst = 0.0f;
+            for (int i = 0; i < 256; i++) worst = fmaxf(worst, fabsf(trained[i] - seq->chars[0][i]));
+        }
+        EXPECT(worst < 1e-5f, "training and recognition produce the same input for the same glyph");
+
+        free(trained);
+        if (seq) freeCharSequence(seq);
+    }
+
+    // --- glyphNormalize: an L shape drawn at 12 px and at 96 px gives nearly the same input ---
+    float *small = NULL, *large = NULL;
+    for (int scale = 1; scale <= 8; scale += 7) {
+        int side = 16 * scale;
+        uint8_t *g = malloc((size_t)(side * side));
+        for (int y = 0; y < side; y++)
+            for (int x = 0; x < side; x++) {
+                int sx = x / scale, sy = y / scale;
+                int ink = sy >= 2 && sy < 14 && ((sx >= 3 && sx < 5) || (sy >= 12 && sx >= 3 && sx < 11));
+                g[y * side + x] = ink ? 0 : 255;
+            }
+        GlyphBox box = { 3 * scale, 2 * scale, 11 * scale - 1, 14 * scale - 1 };
+        float *out = glyphNormalize(g, side, box, 128, 16);
+        if (scale == 1) small = out; else large = out;
+        free(g);
+    }
+    float scaleDiff = 0.0f;
+    for (int i = 0; i < 256; i++) scaleDiff = fmaxf(scaleDiff, fabsf(small[i] - large[i]));
+    EXPECT(scaleDiff < 1e-3f,                       "glyphNormalize: independent of glyph size");
+    free(small);
+    free(large);
+
+    // --- a 2 px stroke in a 90 px glyph falls between point samples; averaging must keep it ---
+    uint8_t *thin = malloc(100 * 100);
+    memset(thin, 255, 100 * 100);
+    for (int i = 5; i < 95; i++) { thin[i * 100 + 5] = 0; thin[i * 100 + 6] = 0; thin[i * 100 + 94] = 0; thin[i * 100 + 93] = 0; }
+    float *kept = glyphNormalize(thin, 100, (GlyphBox){ 5, 5, 94, 94 }, 128, 16);
+    float leftInk = 0.0f, rightInk = 0.0f;
+    for (int x = 0; x < 16; x++) { if (x < 8) leftInk += kept[8 * 16 + x]; else rightInk += kept[8 * 16 + x]; }
+    EXPECT(leftInk > 0.02f && rightInk > 0.02f,     "glyphNormalize: thin strokes survive shrinking");
+    free(kept);
+    free(thin);
+
+    return g_failed;
+}
+
+// ============================================================
+//  10. Font splits and metrics
+// ============================================================
+
+int testDatasetSplit(void) {
+    suiteBegin("Dataset split");
+
+    EXPECT(datasetSplitForFile("Arial_3.png") == SPLIT_TRAIN,          "split: Arial is training");
+    EXPECT(datasetSplitForFile("LiberationSans-Bold_9.png") == SPLIT_TRAIN, "split: Arial's lookalike is on the same side");
+    EXPECT(datasetSplitForFile("Comic_Sans_MS_3.png") == SPLIT_VAL,    "split: Comic Sans is validation");
+    EXPECT(datasetSplitForFile("comic_3.png") == SPLIT_VAL,            "split: ignores case");
+    EXPECT(datasetSplitForFile("UbuntuMono-R_12.png") == SPLIT_TEST,   "split: Ubuntu Mono is test");
+    EXPECT(datasetSplitForFile("val-Lobster_3.png") == SPLIT_VAL && datasetSplitForFile("test-Lobster_3.png") == SPLIT_TEST &&
+           datasetSplitForFile("train-RobotoSlab_3.png") == SPLIT_TRAIN, "split: downloaded fonts name their split");
+    EXPECT(datasetSplitForFile("5.png") == SPLIT_TRAIN,                "split: files without a font are training");
+
+    float pixels[4][4] = {{0}, {1}, {2}, {3}};
+    float *samples[4] = { pixels[0], pixels[1], pixels[2], pixels[3] };
+    int labels[4] = { 0, 1, 0, 1 };
+    unsigned char splits[4] = { SPLIT_TRAIN, SPLIT_VAL, SPLIT_TRAIN, SPLIT_TRAIN };
+    Dataset ds = { .type = DATASET_PNG, .inputSize = 4, .outputSize = 2, .gridSize = 2, .name = "T", .charMap = "aA" };
+    ds.png.samples = samples;
+    ds.png.labels = labels;
+    ds.png.splits = splits;
+    ds.png.numSamples = 4;
+
+    Dataset *train = datasetSplit(&ds, SPLIT_TRAIN);
+    Dataset *val = datasetSplit(&ds, SPLIT_VAL);
+    EXPECT(train && datasetGetNumSamples(train) == 3,                  "split view: training samples");
+    EXPECT(val && datasetGetNumSamples(val) == 1 && datasetGetSample(val, 0) == samples[1] && datasetGetLabel(val, 0) == 1,
+                                                                       "split view: keeps sample and label together");
+    EXPECT(datasetSplit(&ds, SPLIT_TEST) == NULL,                      "split view: NULL when empty");
+
+    // Metrics: every sample counts, and a==A when ignoring case
+    Arena *perm = arenaInit(4 * MB), *scratch = arenaInit(4 * MB);
+    BaseModel *m = createFeedForwardModel(perm, 4, 4, 2);
+    Metrics metrics;
+    EXPECT(metricsEvaluate(m, &ds, scratch, &metrics) == 0,            "metrics: evaluates");
+    EXPECT(metrics.total == 4 && metrics.ignoreCase == 4,              "metrics: counts all samples, case-insensitive match");
+    EXPECT(metrics.confusion[0] + metrics.confusion[1] == 2 &&
+           metrics.confusion[0] + metrics.confusion[3] == metrics.exact, "metrics: confusion matrix is consistent");
+    metricsFree(&metrics);
+    datasetFree(train);
+    datasetFree(val);
+    arenaFree(scratch);
+    arenaFree(perm);
+
+    EXPECT(editDistance("HELLO", "HELLO", 0) == 0,                     "editDistance: equal");
+    EXPECT(editDistance("kitten", "sitting", 0) == 3,                  "editDistance: kitten/sitting = 3");
+    EXPECT(editDistance("", "abc", 0) == 3 && editDistance("abc", "", 0) == 3, "editDistance: empty strings");
+    EXPECT(editDistance("Hello", "hELLO", 0) == 5 && editDistance("Hello", "hELLO", 1) == 0, "editDistance: ignore case");
+    return g_failed;
+}
+
+// ============================================================
+//  11. Training with a validation set
+// ============================================================
+
+// Training with validation must return the best checkpoint, not the last weights
+int testTrainingCheckpoint(void) {
+    suiteBegin("Training checkpoint");
+
+    float a[4] = {1, 1, 0, 0}, b[4] = {0, 0, 1, 1};
+    float *samples[4] = { a, b, a, b };
+    int labels[4] = { 0, 1, 0, 1 };
+    unsigned char splits[4] = { SPLIT_TRAIN, SPLIT_TRAIN, SPLIT_VAL, SPLIT_VAL };
+    Dataset ds = { .type = DATASET_PNG, .inputSize = 4, .outputSize = 2, .gridSize = 2, .name = "T", .charMap = "ab" };
+    ds.png.samples = samples;
+    ds.png.labels = labels;
+    ds.png.splits = splits;
+    ds.png.numSamples = 4;
+    Dataset *train = datasetSplit(&ds, SPLIT_TRAIN), *val = datasetSplit(&ds, SPLIT_VAL);
+
+    TrainingConfig saved = g_trainConfig;
+    g_trainConfig.learningRate = 0.05f;
+    const char *file = "/tmp/miniAI_test_checkpoint.bin";
+    Arena *perm = arenaInit(4 * MB), *scratch = arenaInit(4 * MB);
+    BaseModel *m = createFeedForwardModel(perm, 4, 8, 2);
+    float best = trainModel(m, train, val, scratch, file);
+    Metrics metrics = {0};
+    int ok = metricsEvaluate(m, val, scratch, &metrics) == 0;
+    EXPECT(best == 100.0f,                                    "trainModel: learns a separable problem");
+    EXPECT(ok && metricsExactPct(&metrics) == best,           "trainModel: model holds the best validation weights");
+    metricsFree(&metrics);
+    EXPECT(trainModel(m, train, NULL, scratch, "/no/such/dir/model.bin") < 0, "trainModel: fails when it cannot save");
+
+    g_trainConfig = saved;
+    remove(file);
+    datasetFree(train);
+    datasetFree(val);
+    arenaFree(scratch);
+    arenaFree(perm);
+    return g_failed;
+}
+
+// ============================================================
+//  12. Backprop against finite differences
+// ============================================================
+
+static float lossFor(BaseModel *m, const float *x, int label, Arena *scratch) {
+    arenaReset(scratch);
+    Tensor *input = tensorAlloc(scratch, m->inputSize, 1);
+    memcpy(input->data, x, (size_t)m->inputSize * sizeof(float));
+    return modelComputeLoss(m, modelForward(m, input, scratch), label, scratch);
+}
+
+// Relative difference between the analytic gradient and central differences, over up to 40
+// entries spread across the tensor: ~0 when backprop is right, ~1 when unrelated.
+static float gradientError(BaseModel *m, Param param, const float *x, int label, Arena *scratch) {
+    const float h = 2e-3f;
+    int n = param.value->rows * param.value->cols;
+    int step = n > 40 ? n / 40 : 1;
+    double diff = 0, scale = 0;
+    for (int i = 0; i < n; i += step) {
+        float original = param.value->data[i];
+        param.value->data[i] = original + h;
+        float up = lossFor(m, x, label, scratch);
+        param.value->data[i] = original - h;
+        float down = lossFor(m, x, label, scratch);
+        param.value->data[i] = original;
+        double numeric = ((double)up - down) / (2 * h), analytic = param.grad->data[i];
+        diff += (numeric - analytic) * (numeric - analytic);
+        scale += numeric * numeric + analytic * analytic;
+    }
+    return scale > 1e-12 ? (float)sqrt(diff / scale) : 0.0f;
+}
+
+static void checkModelGradients(BaseModel *m, const char *name, Arena *scratch) {
+    SequentialModel *seq = (SequentialModel*)m;
+    float x[256];
+    for (int i = 0; i < 256; i++) x[i] = (float)rand() / RAND_MAX;
+    arenaReset(scratch);
+    EXPECT(modelAccumulateGradients(m, x, 2, 0.0f, scratch) == 0, "gradients computed");
+    for (int i = 0; i < seq->numLayers; i++)
+        for (int p = 0; p < seq->layers[i].numParams; p++) {
+            char msg[128];
+            float err = gradientError(m, seq->layers[i].params[p], x, 2, scratch);
+            snprintf(msg, sizeof(msg), "%s: layer %d (%s) %s, relative error %.4f", name, i + 1,
+                     seq->layers[i].vtable->name, p ? "biases" : "weights", err);
+            EXPECT(err < 0.05f, msg);
+        }
+}
+
+int testGradientCheck(void) {
+    suiteBegin("Gradient check");
+    srand(7);
+    Arena *perm = arenaInit(16 * MB), *scratch = arenaInit(8 * MB);
+    checkModelGradients(createFeedForwardModel(perm, 64, 16, 5), "FeedForward", scratch);
+    checkModelGradients(createCNNModel(perm, 256, 5), "CNN 16x16", scratch);
+    checkModelGradients(createCNNModel(perm, 64, 5), "CNN 8x8", scratch);
+    arenaFree(scratch);
+    arenaFree(perm);
+    return g_failed;
+}
+
+// ============================================================
+//  13. Layers, optimizers and model files
+// ============================================================
+
+int testLayers(void) {
+    suiteBegin("Layers");
+    Arena *perm = arenaInit(8 * MB), *scratch = arenaInit(8 * MB);
+
+    // 1x3x3 image, 2x2 kernel of ones, bias 1: each output is the sum of a 2x2 window + 1
+    Layer conv;
+    EXPECT(layerInit(&conv, (LayerSpec){ LAYER_CONV2D, { 1, 3, 3, 1, 2 } }, perm) == 0, "Conv2D: creates");
+    for (int i = 0; i < 4; i++) conv.params[0].value->data[i] = 1.0f;
+    conv.params[1].value->data[0] = 1.0f;
+    Tensor *in = tensorAlloc(scratch, 1, 9);
+    for (int i = 0; i < 9; i++) in->data[i] = (float)(i + 1);
+    Tensor *out = conv.vtable->forward(&conv, in, scratch, 1);
+    EXPECT(feq(out->data[0], 13) && feq(out->data[1], 17) && feq(out->data[2], 25) && feq(out->data[3], 29), "Conv2D: window sums");
+
+    // 3x3 pooled 2x2 keeps the partial windows at the edge
+    Layer pool;
+    layerInit(&pool, (LayerSpec){ LAYER_MAXPOOL, { 1, 3, 3 } }, perm);
+    out = pool.vtable->forward(&pool, in, scratch, 1);
+    EXPECT(pool.outputSize == 4 && feq(out->data[0], 5) && feq(out->data[1], 6) && feq(out->data[2], 8) && feq(out->data[3], 9),
+           "MaxPool: maxima including edges");
+    Tensor *back = pool.vtable->backward(&pool, out, scratch, 1);
+    EXPECT(feq(back->data[4], 5) && feq(back->data[8], 9) && feq(back->data[0], 0), "MaxPool: gradient goes to the maximum");
+
+    Layer drop;
+    layerInit(&drop, (LayerSpec){ LAYER_DROPOUT, { 2000, 250 } }, perm);
+    Tensor *ones = tensorAlloc(scratch, 1, 2000);
+    for (int i = 0; i < 2000; i++) ones->data[i] = 1.0f;
+    EXPECT(drop.vtable->forward(&drop, ones, scratch, 0) == ones, "Dropout: does nothing when predicting");
+    out = drop.vtable->forward(&drop, ones, scratch, 1);
+    int zeros = 0;
+    float sum = 0.0f;
+    for (int i = 0; i < 2000; i++) { zeros += out->data[i] == 0.0f; sum += out->data[i]; }
+    EXPECT(zeros > 400 && zeros < 600, "Dropout: drops about a quarter");
+    EXPECT(sum > 1850.0f && sum < 2150.0f, "Dropout: keeps the expected sum");
+    back = drop.vtable->backward(&drop, ones, scratch, 1);
+    EXPECT(memcmp(back->data, out->data, 2000 * sizeof(float)) == 0, "Dropout: gradient uses the same mask");
+
+    Layer bad;
+    EXPECT(layerInit(&bad, (LayerSpec){ LAYER_CONV2D, { 1, 2, 2, 4, 3 } }, perm) != 0, "layerInit: rejects a kernel larger than the image");
+    EXPECT(layerInit(&bad, (LayerSpec){ LAYER_DENSE, { -1, 4 } }, perm) != 0,          "layerInit: rejects negative sizes");
+    EXPECT(layerInit(&bad, (LayerSpec){ 99, { 1 } }, perm) != 0,                       "layerInit: rejects unknown kinds");
+    LayerSpec mismatched[] = { { LAYER_DENSE, { 4, 8 } }, { LAYER_DENSE, { 9, 2 } } };
+    EXPECT(sequentialCreate(perm, MODEL_FEEDFORWARD, mismatched, 2) == NULL,           "sequentialCreate: rejects layers that do not fit");
+
+    // A batch must give the sum of its samples' gradients
+    BaseModel *m = createCNNModel(perm, 64, 4);
+    SequentialModel *seq = (SequentialModel*)m;
+    float data[3][64], *samples[3] = { data[0], data[1], data[2] };
+    int labels[3] = { 0, 3, 1 };
+    for (int i = 0; i < 3 * 64; i++) data[i / 64][i % 64] = (float)rand() / RAND_MAX;
+    Param first = seq->params[0];
+    int n = first.grad->rows * first.grad->cols;
+    float batchGrad[256];
+    arenaReset(scratch);
+    modelAccumulateBatch(m, samples, labels, 3, 0.0f, scratch);
+    memcpy(batchGrad, first.grad->data, (size_t)n * sizeof(float));
+    memset(first.grad->data, 0, (size_t)n * sizeof(float));
+    for (int s = 0; s < 3; s++) { arenaReset(scratch); modelAccumulateGradients(m, samples[s], labels[s], 0.0f, scratch); }
+    float worst = 0.0f;
+    for (int i = 0; i < n; i++) worst = fmaxf(worst, fabsf(batchGrad[i] - first.grad->data[i]));
+    EXPECT(worst < 1e-5f, "batch gradient equals the sum over samples");
+
+    arenaFree(scratch);
+    arenaFree(perm);
+    return g_failed;
+}
+
+int testOptimizers(void) {
+    suiteBegin("Optimizers");
+    // Minimise (w - 3)^2 from 0
+    for (int type = OPTIM_ADAMW; type <= OPTIM_SGD; type++) {
+        Arena *arena = arenaInit(MB);
+        Param p = { tensorAlloc(arena, 1, 1), tensorAlloc(arena, 1, 1), 0 };
+        Optimizer opt;
+        EXPECT(optimizerInit(&opt, (OptimizerType)type, &p, 1, arena) == 0, "optimizerInit succeeds");
+        for (int i = 0; i < 500; i++) {
+            p.grad->data[0] = 2.0f * (p.value->data[0] - 3.0f);
+            optimizerStep(&opt, 0.05f, 1);
+        }
+        EXPECT(fabsf(p.value->data[0] - 3.0f) < 0.05f, type == OPTIM_SGD ? "SGD: finds the minimum" : "AdamW: finds the minimum");
+        EXPECT(p.grad->data[0] == 0.0f, "optimizerStep: clears gradients");
+        arenaFree(arena);
+    }
+
+    // SGD without momentum history: the first step is lr * gradient, clipped to clipNorm
+    Arena *arena = arenaInit(MB);
+    Param p = { tensorAlloc(arena, 1, 2), tensorAlloc(arena, 1, 2), 0 };
+    Optimizer opt;
+    optimizerInit(&opt, OPTIM_SGD, &p, 1, arena);
+    opt.clipNorm = 1.0f;
+    p.grad->data[0] = 30.0f;
+    p.grad->data[1] = 40.0f;
+    optimizerStep(&opt, 1.0f, 1);
+    EXPECT(feq(p.value->data[0], -0.6f) && feq(p.value->data[1], -0.8f), "clipping limits the norm and keeps the direction");
+    arenaFree(arena);
+    return g_failed;
+}
+
+int testModelFile(void) {
+    suiteBegin("Model file");
+    const char *file = "/tmp/miniAI_test_model_v2.bin";
+    Arena *perm = arenaInit(16 * MB), *scratch = arenaInit(4 * MB);
+    float x[64];
+    for (int i = 0; i < 64; i++) x[i] = (float)rand() / RAND_MAX;
+
+    BaseModel *m = createCNNModel(perm, 64, 10);
+    m->preprocess = 7;
+    strcpy(m->charMap, "0123456789");
+    modelSaveBase(m, file);
+    BaseModel *opened = modelOpen(perm, file);
+    EXPECT(opened && opened->type == MODEL_CNN && opened->inputSize == 64 && opened->outputSize == 10, "modelOpen: rebuilds the architecture");
+    EXPECT(opened && opened->preprocess == 7 && strcmp(opened->charMap, "0123456789") == 0, "modelOpen: restores character map and preprocessing");
+    EXPECT(opened && lossFor(m, x, 3, scratch) == lossFor(opened, x, 3, scratch), "modelOpen: identical predictions");
+
+    // Cut the file short, then break the header: both must be refused
+    FILE *f = fopen(file, "rb+");
+    fseek(f, 0, SEEK_END);
+    EXPECT(truncate(file, ftell(f) - 4) == 0 && modelOpen(perm, file) == NULL, "modelOpen: rejects a truncated file");
+    int32_t version = 1;
+    fseek(f, sizeof(uint32_t), SEEK_SET);
+    fwrite(&version, sizeof(version), 1, f);
+    fclose(f);
+    EXPECT(modelOpen(perm, file) == NULL, "modelOpen: rejects other versions");
+
+    remove(file);
+    arenaFree(scratch);
+    arenaFree(perm);
+    return g_failed;
+}
+
+// ============================================================
+//  14. Line layout
+// ============================================================
+
+// Rescores `text` as if the network gave its case only `share` of the probability, for letters whose
+// height tells the case. b/B, l/L and the like are equally tall: there the network is right.
+// Capitals are 20 px tall, on a baseline at y = 40.
+static void rescoreText(const char *text, float share, char *out) {
+    static const char map[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    int n = (int)strlen(text), classes = (int)strlen(map);
+    float probs[16 * 52] = {0};
+    GlyphBox boxes[16];
+    for (int i = 0; i < n; i++) {
+        char c = text[i];
+        int lower = c >= 'a', index = (int)(strchr(map, c) - map);
+        int isShort = strchr("acegmnopqrsuvwxyz", c) != NULL, descends = strchr("gjpqy", c) != NULL;
+        float p = strchr("acegmnopqrsuvwxyz", lower ? c : c + 32) ? share : 0.9f;
+        probs[i * classes + index] = p;
+        probs[i * classes + index + (lower ? -26 : 26)] = 1.0f - p;
+        boxes[i] = (GlyphBox){ i * 20, isShort ? 25 : 20, i * 20 + 12, descends ? 45 : 39 };
+    }
+    lineLayoutRescore(probs, boxes, n, map);
+    for (int i = 0; i < n; i++) {
+        int best = 0;
+        for (int c = 1; c < classes; c++) if (probs[i * classes + c] > probs[i * classes + best]) best = c;
+        out[i] = map[best];
+    }
+    out[n] = '\0';
+}
+
+int testLineLayout(void) {
+    suiteBegin("Line layout");
+    char out[17];
+    // The network leans towards the wrong case for every letter; heights have to correct it
+    rescoreText("Lisbow", 0.3f, out);
+    EXPECT(strcmp(out, "Lisbow") == 0, "mixed line: heights correct o, s and w");
+    rescoreText("windowsXp", 0.3f, out);
+    EXPECT(strcmp(out, "windowsXp") == 0, "a capital inside a word is kept");
+    rescoreText("PORTO", 0.6f, out);
+    EXPECT(strcmp(out, "PORTO") == 0, "all-capital line stays capital");
+    rescoreText("sox", 0.6f, out);
+    EXPECT(strcmp(out, "sox") == 0, "line of equal heights follows the network");
+
+    float digits[10] = { 0.6f, 0.4f };
+    GlyphBox box = { 0, 0, 10, 10 };
+    lineLayoutRescore(digits, &box, 1, "0123456789");
+    EXPECT(feq(digits[0], 0.6f) && feq(digits[1], 0.4f), "digit models are left alone");
+
+    float row[4] = { 0.7f, 0.1f, 0.1f, 0.1f };
+    lineLayoutRescore(row, &box, 1, "oO0x");
+    EXPECT(feq(row[0] + row[1] + row[2] + row[3], 1.0f), "probabilities still sum to 1");
+    return g_failed;
+}
+
+// ============================================================
+//  15. Contrast
+// ============================================================
+
+// Draws a 6x12 bar in a 24x24 image and preprocesses it
+static float* barOnPaper(unsigned char ink, unsigned char paper) {
+    unsigned char data[24 * 24];
+    for (int i = 0; i < 24 * 24; i++) {
+        int x = i % 24, y = i / 24;
+        data[i] = x >= 9 && x < 15 && y >= 6 && y < 18 ? ink : paper;
+    }
+    RawImage img = { .width = 24, .height = 24, .channels = 1, .data = data };
+    return imagePreprocess(&img, (PreprocessConfig){ .targetSize = 16, .threshold = 0.5f, .invertColors = -1 });
+}
+
+int testContrast(void) {
+    suiteBegin("Contrast");
+    float *black = barOnPaper(0, 255);
+    const unsigned char cases[][2] = { { 119, 255 }, { 100, 200 }, { 232, 32 }, { 150, 20 } };
+    const char *names[] = { "grey on white", "grey on grey", "dark mode", "faint dark mode" };
+    for (int k = 0; k < 4; k++) {
+        float *other = barOnPaper(cases[k][0], cases[k][1]);
+        float worst = 1.0f;
+        if (black && other) {
+            worst = 0.0f;
+            for (int i = 0; i < 256; i++) worst = fmaxf(worst, fabsf(black[i] - other[i]));
+        }
+        EXPECT(worst < 0.03f, names[k]);
+        free(other);
+    }
+    free(black);
     return g_failed;
 }
 
@@ -628,8 +1243,18 @@ int runAllTests(void) {
     testGrad();
     testShuffle();
     testModel();
-    testGlue();
+    testModelInterface();
+    testCNNModel();
+    testCNNInterface();
     testImagePreprocess();
+    testDatasetSplit();
+    testTrainingCheckpoint();
+    testGradientCheck();
+    testLayers();
+    testOptimizers();
+    testModelFile();
+    testLineLayout();
+    testContrast();
 
     printf("\n========================================\n");
     printf("  Results: %d passed, %d failed\n", g_passed, g_failed);

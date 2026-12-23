@@ -1,0 +1,85 @@
+# image	dataset	fonts	text (written by tools/generatePhrases.py --eval)
+hello_train.png	alpha	train	HELLO
+world_train.png	alpha	train	WORLD
+mixed_train.png	alpha	train	Test123
+hello_world_train.png	alpha	train	HELLO WORLD
+full_test_train.png	alpha	train	ABC abc 123
+aed_train.png	alpha	train	AEDproject
+nelraf.png	alpha	train	NeLsOn e Eng RaFeIrO
+crazy1.png	alpha	train	a1b2C3D4f5C 6 7 fF gG9HjitI HNijk
+crazy_train.png	alpha	train	CrAzY xYz 987 QwErTy
+digits_train.png	digits	train	12345
+digits2_train.png	digits	train	67890
+all_digits_train.png	digits	train	0123456789
+val/Comic_Sans_MS_alpha0.png	alpha	val	Hello World
+val/Comic_Sans_MS_alpha1.png	alpha	val	The quick brown fox
+val/Comic_Sans_MS_alpha2.png	alpha	val	jumps over the lazy dog
+val/Comic_Sans_MS_alpha3.png	alpha	val	Room 42 is open
+val/Comic_Sans_MS_alpha4.png	alpha	val	Pack my box with five
+val/Comic_Sans_MS_alpha5.png	alpha	val	dozen liquor jugs
+val/Comic_Sans_MS_alpha6.png	alpha	val	Invoice 2024 total 1375
+val/Comic_Sans_MS_alpha7.png	alpha	val	PORTO LISBOA
+val/Comic_Sans_MS_digits0.png	digits	val	0123456789
+val/Comic_Sans_MS_digits1.png	digits	val	31415 92653
+val/Comic_Sans_MS_digits2.png	digits	val	2024 1987
+val/Comic_Sans_MS_digits3.png	digits	val	60 48 75
+val/Courier_New_alpha0.png	alpha	val	Hello World
+val/Courier_New_alpha1.png	alpha	val	The quick brown fox
+val/Courier_New_alpha2.png	alpha	val	jumps over the lazy dog
+val/Courier_New_alpha3.png	alpha	val	Room 42 is open
+val/Courier_New_alpha4.png	alpha	val	Pack my box with five
+val/Courier_New_alpha5.png	alpha	val	dozen liquor jugs
+val/Courier_New_alpha6.png	alpha	val	Invoice 2024 total 1375
+val/Courier_New_alpha7.png	alpha	val	PORTO LISBOA
+val/Courier_New_digits0.png	digits	val	0123456789
+val/Courier_New_digits1.png	digits	val	31415 92653
+val/Courier_New_digits2.png	digits	val	2024 1987
+val/Courier_New_digits3.png	digits	val	60 48 75
+test/Georgia_alpha0.png	alpha	test	Hello World
+test/Georgia_alpha1.png	alpha	test	The quick brown fox
+test/Georgia_alpha2.png	alpha	test	jumps over the lazy dog
+test/Georgia_alpha3.png	alpha	test	Room 42 is open
+test/Georgia_alpha4.png	alpha	test	Pack my box with five
+test/Georgia_alpha5.png	alpha	test	dozen liquor jugs
+test/Georgia_alpha6.png	alpha	test	Invoice 2024 total 1375
+test/Georgia_alpha7.png	alpha	test	PORTO LISBOA
+test/Georgia_digits0.png	digits	test	0123456789
+test/Georgia_digits1.png	digits	test	31415 92653
+test/Georgia_digits2.png	digits	test	2024 1987
+test/Georgia_digits3.png	digits	test	60 48 75
+test/Trebuchet_MS_alpha0.png	alpha	test	Hello World
+test/Trebuchet_MS_alpha1.png	alpha	test	The quick brown fox
+test/Trebuchet_MS_alpha2.png	alpha	test	jumps over the lazy dog
+test/Trebuchet_MS_alpha3.png	alpha	test	Room 42 is open
+test/Trebuchet_MS_alpha4.png	alpha	test	Pack my box with five
+test/Trebuchet_MS_alpha5.png	alpha	test	dozen liquor jugs
+test/Trebuchet_MS_alpha6.png	alpha	test	Invoice 2024 total 1375
+test/Trebuchet_MS_alpha7.png	alpha	test	PORTO LISBOA
+test/Trebuchet_MS_digits0.png	digits	test	0123456789
+test/Trebuchet_MS_digits1.png	digits	test	31415 92653
+test/Trebuchet_MS_digits2.png	digits	test	2024 1987
+test/Trebuchet_MS_digits3.png	digits	test	60 48 75
+test/Ubuntu-R_alpha0.png	alpha	test	Hello World
+test/Ubuntu-R_alpha1.png	alpha	test	The quick brown fox
+test/Ubuntu-R_alpha2.png	alpha	test	jumps over the lazy dog
+test/Ubuntu-R_alpha3.png	alpha	test	Room 42 is open
+test/Ubuntu-R_alpha4.png	alpha	test	Pack my box with five
+test/Ubuntu-R_alpha5.png	alpha	test	dozen liquor jugs
+test/Ubuntu-R_alpha6.png	alpha	test	Invoice 2024 total 1375
+test/Ubuntu-R_alpha7.png	alpha	test	PORTO LISBOA
+test/Ubuntu-R_digits0.png	digits	test	0123456789
+test/Ubuntu-R_digits1.png	digits	test	31415 92653
+test/Ubuntu-R_digits2.png	digits	test	2024 1987
+test/Ubuntu-R_digits3.png	digits	test	60 48 75
+test/UbuntuMono-R_alpha0.png	alpha	test	Hello World
+test/UbuntuMono-R_alpha1.png	alpha	test	The quick brown fox
+test/UbuntuMono-R_alpha2.png	alpha	test	jumps over the lazy dog
+test/UbuntuMono-R_alpha3.png	alpha	test	Room 42 is open
+test/UbuntuMono-R_alpha4.png	alpha	test	Pack my box with five
+test/UbuntuMono-R_alpha5.png	alpha	test	dozen liquor jugs
+test/UbuntuMono-R_alpha6.png	alpha	test	Invoice 2024 total 1375
+test/UbuntuMono-R_alpha7.png	alpha	test	PORTO LISBOA
+test/UbuntuMono-R_digits0.png	digits	test	0123456789
+test/UbuntuMono-R_digits1.png	digits	test	31415 92653
+test/UbuntuMono-R_digits2.png	digits	test	2024 1987
+test/UbuntuMono-R_digits3.png	digits	test	60 48 75

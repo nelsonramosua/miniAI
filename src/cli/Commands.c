@@ -11,6 +11,9 @@ int executeCommand(const CommandArgs *args) {
         case CMD_TEST:
             return cmdTest(args);
             
+        case CMD_EVAL:
+            return cmdEval(args);
+            
         case CMD_BENCHMARK:
             return cmdBenchmark(args);
             

@@ -224,9 +224,9 @@ tensorFillXavier(layer->w, inputSize);
 tensorFillXavier(layer->w, inputSize);
 
 // Good: Complex logic explanation
-// Clip gradients to prevent explosion in deep networks.
+// Clip the norm of the whole gradient, which keeps its direction.
 // Without clipping, large gradients can cause NaN values during training.
-float clipped = fminf(fmaxf(grad, -GRAD_CLIP), GRAD_CLIP);
+if (norm > opt->clipNorm) scale *= opt->clipNorm / norm;
 ```
 
 #### Function Documentation
@@ -297,7 +297,7 @@ if (a->cols != b->rows) {
 }
 
 // Free resources on error
-Model *model = modelCreate(arena, dims, count);
+BaseModel *model = createFeedForwardModel(arena, inputSize, hiddenSize, outputSize);
 if (!model) {
     fprintf(stderr, "Error: Could not create model\n");
     arenaFree(arena);  // Clean up
@@ -348,7 +348,8 @@ make clean && make
 
 # Test all commands
 ./miniAI test --dataset digits --static
-./miniAI test --image IO/images/digitsPNG/5.png
+make dataset   # PNG images are not tracked in git
+./miniAI test --dataset digits --image IO/images/digitsPNG/5/DejaVuSans_5.png
 ./miniAI recognize --image IO/images/testPhrases/hello.png
 ./miniAI benchmark --dataset digits --static --reps 2
 ```

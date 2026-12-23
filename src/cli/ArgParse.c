@@ -1,4 +1,5 @@
 #include "../../headers/cli/ArgParse.h"
+#include "../../headers/core/Optim.h"
 #include "../../AIHeader.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,18 +12,28 @@ void printUsage(const char *progName) {
     printf("Commands:\n");
     printf("  train      Train a new model\n");
     printf("  test       Test an existing model (on dataset or specific image)\n");
+    printf("  eval       Measure accuracy on unseen fonts and character error rate on phrases\n");
     printf("  benchmark  Run hyperparameter optimization\n");
     printf("  recognize  Recognize characters/phrases in images\n");
     printf("  help       Show this help message\n");
     printf("  version    Show version information\n\n");
     
-    printf("Options:\n");
+    printf("Model Architecture Options:\n");
+    printf("  --model-type <type>  Model architecture: feedforward, cnn\n");
+    printf("                       (default: cnn for alpha+PNG, feedforward otherwise)\n");
+    printf("  --features <mode>    Feature extraction: raw, hog (default: raw)\n\n");
+    
+    printf("Dataset Options:\n");
     printf("  --dataset <type>    Dataset type: digits, alpha (default: alpha)\n");
     printf("  --data [path]       Use PNG dataset (optional path, defaults to standard dirs)\n");
     printf("  --static            Use static in-memory dataset\n");
     printf("  --model <path>      Path to model file\n");
     printf("  --image <path>      Path to image file (optional for test, required for recognize)\n");
-    printf("  --grid <size>       Grid size: 8 or 16 (default: auto)\n");
+    printf("  --split <fonts>     Fonts used by test and eval: train, val, test, all (default: val)\n");
+    printf("  --grid <size>       Grid size: 8 or 16 (default: auto)\n\n");
+    
+    printf("Training Options:\n");
+    printf("  --optimizer <name>  adamw or sgd (default: adamw, or the benchmark's choice)\n");
     printf("  --reps <n>          Benchmark repetitions (default: 3)\n");
     printf("  --load              Load existing model instead of training\n");
     printf("  --resume            Load existing model and continue training\n");
@@ -66,9 +77,22 @@ void printUsage(const char *progName) {
     
     printf("  # Recognize phrase (always uses PNG model)\n");
     printf("  %s recognize --model models/alpha_brain_png.bin --image phrase.png\n\n", progName);
+    
+    printf("Model Types:\n");
+    printf("  feedforward   Classic Multi-Layer Perceptron (fast, simple)\n");
+    printf("  cnn           Convolutional Neural Network (better generalization)\n\n");
+    
+    printf("Feature Modes:\n");
+    printf("  raw           Use raw pixel values (default)\n");
+    printf("  hog           Use HOG (Histogram of Oriented Gradients) features\n");
+    printf("                (improves font/size invariance for feedforward)\n\n");
+    
+    printf("CNN Examples:\n");
+    printf("  %s train --model-type cnn --data\n", progName);
+    printf("  %s test --model-type cnn --model IO/models/alpha_cnn.bin --image test.png\n\n", progName);
 }
 
-void getDefaultPaths(DatasetSpec spec, int useStatic, const char **dataPath, 
+void getDefaultPaths(DatasetSpec spec, int useStatic, ModelType modelType, const char **dataPath,
                     const char **modelFile, int *gridSize) {
     switch(spec) {
         case DATASET_SPEC_DIGITS:
@@ -80,11 +104,11 @@ void getDefaultPaths(DatasetSpec spec, int useStatic, const char **dataPath,
             } else {
                 // PNG dataset (8x8)
                 if (dataPath) *dataPath = "IO/images/digitsPNG";
-                if (modelFile) *modelFile = "IO/models/digit_brain_png.bin";
+                if (modelFile) *modelFile = (modelType == MODEL_CNN) ? "IO/models/digit_cnn_png.bin" : "IO/models/digit_brain_png.bin";
                 if (gridSize) *gridSize = 8;
             }
             break;
-            
+
         case DATASET_SPEC_ALPHA:
             if (useStatic) {
                 // Static in-memory dataset (8x8)
@@ -94,7 +118,7 @@ void getDefaultPaths(DatasetSpec spec, int useStatic, const char **dataPath,
             } else {
                 // PNG dataset (16x16)
                 if (dataPath) *dataPath = "IO/images/alphanumericPNG";
-                if (modelFile) *modelFile = "IO/models/alpha_brain_png.bin";
+                if (modelFile) *modelFile = (modelType == MODEL_CNN) ? "IO/models/alpha_cnn_png.bin" : "IO/models/alpha_brain_png.bin";
                 if (gridSize) *gridSize = 16;
             }
             break;
@@ -112,11 +136,15 @@ CommandArgs parseArgs(int argc, char **argv) {
     CommandArgs args = {
         .command = CMD_INVALID,
         .dataset = DATASET_SPEC_ALPHA,
+        .modelType = MODEL_FEEDFORWARD,
+        .featureMode = FEATURE_RAW,
         .dataPath = NULL,
         .modelFile = NULL,
         .imageFile = NULL,
         .configFile = NULL,
+        .split = SPLIT_VAL,
         .gridSize = 0,
+        .optimizer = -1,
         .benchmarkReps = 3,
         .loadModel = 0,
         .resumeModel = 0,
@@ -136,6 +164,8 @@ CommandArgs parseArgs(int argc, char **argv) {
         args.command = CMD_TRAIN;
     } else if (strcmp(cmd, "test") == 0) {
         args.command = CMD_TEST;
+    } else if (strcmp(cmd, "eval") == 0) {
+        args.command = CMD_EVAL;
     } else if (strcmp(cmd, "benchmark") == 0 || strcmp(cmd, "bench") == 0) {
         args.command = CMD_BENCHMARK;
     } else if (strcmp(cmd, "recognize") == 0 || strcmp(cmd, "rec") == 0) {
@@ -151,6 +181,8 @@ CommandArgs parseArgs(int argc, char **argv) {
         return args;
     }
     
+    int modelTypeSpecified = 0;
+
     // Parse options
     int i = 2;
     while (i < argc) {
@@ -181,6 +213,28 @@ CommandArgs parseArgs(int argc, char **argv) {
             args.imageFile = argv[++i]; i++;
         } else if (strcmp(argv[i], "--config") == 0 && i + 1 < argc) {
             args.configFile = argv[++i]; i++;
+        } else if (strcmp(argv[i], "--optimizer") == 0 && i + 1 < argc) {
+            OptimizerType type;
+            i++;
+            if (optimizerFromName(argv[i], &type) != 0) {
+                fprintf(stderr, "Error: --optimizer must be adamw or sgd (got '%s')\n", argv[i]);
+                args.command = CMD_INVALID;
+                return args;
+            }
+            args.optimizer = type;
+            i++;
+        } else if (strcmp(argv[i], "--split") == 0 && i + 1 < argc) {
+            static const char *names[] = { "train", "val", "test", "all" };
+            int s = 0;
+            i++;
+            while (s < 4 && strcmp(argv[i], names[s]) != 0) s++;
+            if (s == 4) {
+                fprintf(stderr, "Error: --split must be train, val, test or all (got '%s')\n", argv[i]);
+                args.command = CMD_INVALID;
+                return args;
+            }
+            args.split = (DatasetSplit)s;
+            i++;
         } else if (strcmp(argv[i], "--grid") == 0 && i + 1 < argc) {
             args.gridSize = atoi(argv[++i]); i++;
         } else if (strcmp(argv[i], "--reps") == 0 && i + 1 < argc) {
@@ -193,6 +247,23 @@ CommandArgs parseArgs(int argc, char **argv) {
             args.seed = atoi(argv[++i]); i++;
         } else if (strcmp(argv[i], "--verbose") == 0 || strcmp(argv[i], "-v") == 0) {
             args.verbose = 1; i++;
+        } else if (strcmp(argv[i], "--model-type") == 0 && i + 1 < argc) {
+            i++;
+            modelTypeSpecified = 1;
+            if (strcmp(argv[i], "cnn") == 0) {
+                args.modelType = MODEL_CNN;
+            } else if (strcmp(argv[i], "feedforward") == 0 || strcmp(argv[i], "ff") == 0) {
+                args.modelType = MODEL_FEEDFORWARD;
+            }
+            i++;
+        } else if (strcmp(argv[i], "--features") == 0 && i + 1 < argc) {
+            i++;
+            if (strcmp(argv[i], "hog") == 0) {
+                args.featureMode = FEATURE_HOG;
+            } else if (strcmp(argv[i], "raw") == 0) {
+                args.featureMode = FEATURE_RAW;
+            }
+            i++;
         } else if (strcmp(argv[i], "digits") == 0) {
             // Legacy: support "command digits" format
             args.dataset = DATASET_SPEC_DIGITS; i++;
@@ -210,24 +281,31 @@ CommandArgs parseArgs(int argc, char **argv) {
     // Determine useStatic if not specified
     // Logic:
     // - If --image provided: default to PNG (realistic testing)
-    // - If recognize command: always PNG (needs PNG models)
+    // - If recognize or eval command: PNG (they read images)
     // - If --data specified: PNG
     // - Otherwise: static (faster training/testing)
     if (args.useStatic == -1) {
-        if (args.command == CMD_RECOGNIZE || args.dataPath != NULL || args.imageFile != NULL) {
+        if (args.command == CMD_RECOGNIZE || args.command == CMD_EVAL || args.dataPath != NULL || args.imageFile != NULL) {
             args.useStatic = 0;  // PNG
         } else {
             args.useStatic = 1;  // Static by default for train/test/benchmark without images
         }
     }
-    
+
+    // Default to CNN for alpha + PNG: a plain FeedForward has no spatial weight
+    // sharing, so it generalizes poorly across fonts/sizes/positions compared
+    // to a CNN. Only applies when the user didn't explicitly pick a model type.
+    if (!modelTypeSpecified && args.dataset == DATASET_SPEC_ALPHA && !args.useStatic) {
+        args.modelType = MODEL_CNN;
+    }
+
     // Apply defaults if not specified
     // Empty dataPath ("") means use defaults for PNG
-    if (!args.modelFile || args.gridSize == 0 || 
+    if (!args.modelFile || args.gridSize == 0 ||
         (args.dataPath != NULL && args.dataPath[0] == '\0')) {
         const char *defaultData, *defaultModel;
         int defaultGrid;
-        getDefaultPaths(args.dataset, args.useStatic, &defaultData, &defaultModel, &defaultGrid);
+        getDefaultPaths(args.dataset, args.useStatic, args.modelType, &defaultData, &defaultModel, &defaultGrid);
         
         if (!args.modelFile) args.modelFile = defaultModel;
         if (args.gridSize == 0) args.gridSize = defaultGrid;

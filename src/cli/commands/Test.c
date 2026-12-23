@@ -1,18 +1,15 @@
 #include "../../../headers/cli/Commands.h"
-#include "../../../headers/dataset/Dataset.h"
+#include "../../../headers/cli/Common.h"
+#include "../../../headers/dataset/Metrics.h"
 #include "../../../headers/dataset/TestUtils.h"
-#include "../../../headers/core/Model.h"
-#include "../../../headers/core/Glue.h"
+#include "../../../headers/core/ModelInterface.h"
 #include "../../../headers/utils/Utils.h"
 #include "../../../headers/image/ImageLoader.h"
 #include "../../../headers/image/ImagePreprocess.h"
 #include "../../../AIHeader.h"
-#include "../../../IO/MemoryDatasets.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-extern TrainingConfig g_trainConfig;
 
 // Forward declarations
 static int testSingleImage(const CommandArgs *args);
@@ -38,65 +35,25 @@ int cmdTest(const CommandArgs *args) {
 static int testSingleImage(const CommandArgs *args) {
     printf("Testing single image: %s\n\n", args->imageFile);
 
-    // Check if model name matches expected type (PNG)
-    if (strstr(args->modelFile, "_png") == NULL && strstr(args->modelFile, "PNG") == NULL) {
-        printf("WARNING: Testing image with model '%s'\n", args->modelFile);
-        printf("         Model name suggests static dataset, but testing with image (PNG mode).\n");
-        printf("         If you get dimension mismatch errors, use the correct PNG model.\n");
-        printf("         Expected model: models/digit_brain_png.bin OR models/alpha_brain_png.bin\n\n");
-    }
-    
     // Create arenas
-    Arena *perm = arenaInit(8 * MB);
-    Arena *scratch = arenaInit(2 * MB);
+    Arena *perm = arenaInit(MODEL_ARENA);
+    Arena *scratch = arenaInit(16 * MB);
     
     if (!perm || !scratch) {
         fprintf(stderr, "Error: Could not allocate memory\n");
         return 1;
     }
     
-    // Determine output size and character map
-    const char *charMap;
-    int outputSize;
-    
-    if (args->dataset == DATASET_SPEC_DIGITS) {
-        charMap = CHARMAP_DIGITS;
-        outputSize = 10;
-    } else {
-        charMap = CHARMAP_ALPHA;
-        outputSize = 62;
-    }
-    
+    const char *charMap = charMapFor(args);
+    int outputSize = (int)strlen(charMap);
     int inputSize = args->gridSize * args->gridSize;
-
-    // Load best configuration if available (for correct hidden size)
-    char configFile[256];
-    const char *datasetName = args->dataset == DATASET_SPEC_DIGITS ? "digits" : "alpha";
-    const char *datasetType = args->useStatic ? "static" : "png";
-    snprintf(configFile, sizeof(configFile), "IO/configs/best_config_%s_%s.txt",
-             datasetName, datasetType);
-    loadBestConfig(configFile);
-    
-    // Create model
-    int dims[] = {inputSize, g_trainConfig.hiddenSize, outputSize};
-    Model *model = modelCreate(perm, dims, NUM_DIMS);
-    
+    BaseModel *model = openTrainedModel(args, perm);
     if (!model) {
-        fprintf(stderr, "Error: Could not create model\n");
         arenaFree(perm);
         arenaFree(scratch);
         return 1;
     }
-    
-    // Load model
-    printf("Loading model from %s\n", args->modelFile);
-    if (modelLoad(model, args->modelFile) != 0) {
-        fprintf(stderr, "Error: Could not load model\n");
-        arenaFree(perm);
-        arenaFree(scratch);
-        return 1;
-    }
-    
+
     // Load and preprocess image
     printf("Loading image: %s\n", args->imageFile);
     RawImage *img = imageLoad(args->imageFile);
@@ -114,7 +71,7 @@ static int testSingleImage(const CommandArgs *args) {
     PreprocessConfig cfg = {
         .targetSize = args->gridSize,
         .threshold = 0.5f,
-        .invertColors = 0
+        .invertColors = -1  // auto-detect; output is always ink = 1
     };
     
     float *processed = imagePreprocess(img, cfg);
@@ -134,18 +91,27 @@ static int testSingleImage(const CommandArgs *args) {
     // Run prediction
     arenaReset(scratch);
     Tensor *input = tensorAlloc(scratch, inputSize, 1);
-    memcpy(input->data, processed, inputSize * sizeof(float));
-    
-    float confidence;
-    int prediction = gluePredict(model, input, scratch, &confidence);
+    float confidence = 0.0f;
+    int prediction = -1;
+    if (input) {
+        memcpy(input->data, processed, (size_t)inputSize * sizeof(float));
+        prediction = modelPredict(model, input, scratch, &confidence);
+    }
+    Tensor *output = prediction >= 0 ? modelForward(model, input, scratch) : NULL;
+    Tensor *probs = tensorAlloc(scratch, outputSize, 1);
+    if (!output || !probs) {
+        fprintf(stderr, "Error: Prediction failed\n");
+        free(processed);
+        arenaFree(perm);
+        arenaFree(scratch);
+        return 1;
+    }
     
     printf("=== PREDICTION ===\n");
     printf("Character: '%c'\n", charMap[prediction]);
     printf("Confidence: %.2f%%\n", confidence * 100);
     
     // Show alternative predictions
-    Tensor *output = glueForward(model, input, scratch);
-    Tensor *probs = tensorAlloc(scratch, outputSize, 1);
     tensorSoftmax(probs, output);
     
     // Find top 5 predictions
@@ -171,108 +137,33 @@ static int testSingleImage(const CommandArgs *args) {
 }
 
 static int testDataset(const CommandArgs *args) {
-    printf("Testing on dataset\n\n");
-    
-    // Create arenas
-    Arena *perm = arenaInit(16 * MB);
-    Arena *scratch = arenaInit(4 * MB);
-    
-    if (!perm || !scratch) {
-        fprintf(stderr, "Error: Could not allocate memory\n");
-        return 1;
-    }
-    
-    // Determine dataset parameters
-    const char *charMap;
-    int outputSize;
-    
-    if (args->dataset == DATASET_SPEC_DIGITS) {
-        charMap = CHARMAP_DIGITS;
-        outputSize = 10;
-    } else {
-        charMap = CHARMAP_ALPHA;
-        outputSize = 62;
-    }
-    
-    // Create dataset
-    Dataset *ds = NULL;
-    
-    if (args->useStatic) {
-        // Static in-memory dataset
-        printf("Dataset: Static in-memory\n");
-        printf("Grid: %dx%d (%d inputs)\n", args->gridSize, args->gridSize, args->gridSize * args->gridSize);
-        printf("Classes: %d\n\n", outputSize);
-        
-        float *data = (args->dataset == DATASET_SPEC_DIGITS) ? (float*)digits : (float*)dataset;
-        ds = datasetCreateMemory(args->gridSize * args->gridSize, outputSize, args->gridSize,
-                                data, args->dataset == DATASET_SPEC_DIGITS ? "DIGITS" : "ALPHANUMERIC",
-                                args->modelFile, charMap);
-    } else if (args->dataPath) {
-        // PNG directory
-        printf("Dataset: PNG from %s\n", args->dataPath);
-        printf("Grid: %dx%d (%d inputs)\n", args->gridSize, args->gridSize, args->gridSize * args->gridSize);
-        printf("Classes: %d\n\n", outputSize);
-        
-        ds = datasetCreatePNG(args->dataPath, args->gridSize, outputSize,
-                             args->dataset == DATASET_SPEC_DIGITS ? "DIGITS" : "ALPHANUMERIC",
-                             args->modelFile, charMap);
-    } else {
-        fprintf(stderr, "Error: No dataset specified (use --static or --data)\n");
-        arenaFree(perm);
-        arenaFree(scratch);
-        return 1;
-    }
-    
-    if (!ds) {
-        fprintf(stderr, "Error: Could not create dataset\n");
-        arenaFree(perm);
-        arenaFree(scratch);
-        return 1;
-    }
+    Arena *perm = arenaInit(MODEL_ARENA);
+    Arena *scratch = arenaInit(16 * MB);
+    Dataset *ds = NULL, *view = NULL;
+    int result = 1;
+    if (!perm || !scratch) { fprintf(stderr, "Error: Could not allocate memory\n"); goto cleanup; }
 
-    // Load best configuration if available (for correct hidden size)
-    char configFile[256];
-    const char *datasetName = args->dataset == DATASET_SPEC_DIGITS ? "digits" : "alpha";
-    const char *datasetType = args->useStatic ? "static" : "png";
-    snprintf(configFile, sizeof(configFile), "IO/configs/best_config_%s_%s.txt",
-             datasetName, datasetType);
-    loadBestConfig(configFile);
-    
-    // Create model
-    int dims[] = {ds->inputSize, g_trainConfig.hiddenSize, ds->outputSize};
-    Model *model = modelCreate(perm, dims, NUM_DIMS);
-    
-    if (!model) {
-        fprintf(stderr, "Error: Could not create model\n");
-        datasetFree(ds);
-        arenaFree(perm);
-        arenaFree(scratch);
-        return 1;
-    }
-    
-    printf("Model: %d -> %d -> %d\n", dims[0], dims[1], dims[2]);
-    printf("Loading model from %s\n\n", args->modelFile);
-    
-    // Load model
-    if (modelLoad(model, args->modelFile) != 0) {
-        fprintf(stderr, "Error: Could not load model\n");
-        datasetFree(ds);
-        arenaFree(perm);
-        arenaFree(scratch);
-        return 1;
-    }
-    
-    // Run full test suite
-    testPerfect(model, ds, scratch);
-    testRobustness(model, ds, scratch);
-    visualDemo(model, ds, scratch);
-    displayConfusionMatrix(model, ds, scratch);
-    
-    // Cleanup
+    ds = openDataset(args);
+    if (!ds) goto cleanup;
+    BaseModel *model = openTrainedModel(args, perm);
+    if (!model) goto cleanup;
+
+    const char *splitName;
+    view = openEvalSplit(args, ds, &splitName);
+    Metrics m;
+    if (metricsEvaluate(model, view, scratch, &m) != 0) goto cleanup;
+    metricsPrint(&m, ds->charMap, splitName);
+    metricsFree(&m);
+    testRobustness(model, view, scratch);
+    visualDemo(model, view, scratch);
+
+    printf("\nTesting complete!\n");
+    result = 0;
+
+cleanup:
+    if (view && view != ds) datasetFree(view);
     datasetFree(ds);
     arenaFree(perm);
     arenaFree(scratch);
-    
-    printf("\nTesting complete!\n");
-    return 0;
+    return result;
 }

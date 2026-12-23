@@ -57,4 +57,6 @@ CMD ["help"]
 # docker build -t miniai .
 # docker run --rm miniai help
 # docker run --rm miniai train --dataset digits --static
+# PNG datasets are not in the image; create them with `make dataset` and mount them:
+# docker run --rm -v $(pwd)/IO/images:/app/IO/images miniai train --dataset digits --data
 # docker run --rm -v $(pwd)/models:/app/IO/models miniai train --dataset digits --static

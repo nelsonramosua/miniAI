@@ -2,7 +2,9 @@
 # Detect OS if not set
 OS ?= $(shell uname -s)
 
-CC = gcc
+# Prefer the system compiler by absolute path: a directory named "gcc" earlier
+# in PATH (some cross toolchains have one) makes a bare "gcc" fail.
+CC := $(firstword $(wildcard /usr/bin/gcc) gcc)
 CFLAGS = -Wall -Wextra -I./headers -I./headers/core -I./headers/cli -I./headers/dataset \
 	-MMD -MP -I./headers/image -I./headers/utils -I./IO/external
 CFLAGS += -O3 -march=native 
@@ -28,7 +30,8 @@ OBJDIR = obj
 SRC_ROOT = miniAI.c
 SRC_CLI = $(wildcard $(SRCDIR)/cli/*.c)
 SRC_CLI_COMMANDS = $(wildcard $(SRCDIR)/cli/commands/*.c)
-SRC_CORE = $(wildcard $(SRCDIR)/core/*.c)
+SRC_CORE = $(wildcard $(SRCDIR)/core/*.c) $(wildcard $(SRCDIR)/core/layers/*.c)
+SRC_CORE_MODELS = $(wildcard $(SRCDIR)/core/models/*.c)
 SRC_DATASET = $(wildcard $(SRCDIR)/dataset/*.c)
 SRC_IMAGE = $(wildcard $(SRCDIR)/image/*.c)
 SRC_UTILS = $(wildcard $(SRCDIR)/utils/*.c)
@@ -43,12 +46,13 @@ OBJ_ROOT = $(OBJDIR)/miniAI.o
 OBJ_CLI = $(patsubst $(SRCDIR)/cli/%.c, $(OBJDIR)/cli/%.o, $(SRC_CLI))
 OBJ_CLI_COMMANDS = $(patsubst $(SRCDIR)/cli/commands/%.c, $(OBJDIR)/cli/commands/%.o, $(SRC_CLI_COMMANDS))
 OBJ_CORE = $(patsubst $(SRCDIR)/core/%.c, $(OBJDIR)/core/%.o, $(SRC_CORE))
+OBJ_CORE_MODELS = $(patsubst $(SRCDIR)/core/models/%.c, $(OBJDIR)/core/models/%.o, $(SRC_CORE_MODELS))
 OBJ_DATASET = $(patsubst $(SRCDIR)/dataset/%.c, $(OBJDIR)/dataset/%.o, $(SRC_DATASET))
 OBJ_IMAGE = $(patsubst $(SRCDIR)/image/%.c, $(OBJDIR)/image/%.o, $(SRC_IMAGE))
 OBJ_UTILS = $(patsubst $(SRCDIR)/utils/%.c, $(OBJDIR)/utils/%.o, $(SRC_UTILS))
 OBJ_DATA = $(OBJDIR)/MemoryDatasets.o
 
-OBJ_ALL = $(OBJ_ROOT) $(OBJ_CLI) $(OBJ_CLI_COMMANDS) $(OBJ_CORE) $(OBJ_DATASET) $(OBJ_IMAGE) $(OBJ_UTILS) $(OBJ_DATA)
+OBJ_ALL = $(OBJ_ROOT) $(OBJ_CLI) $(OBJ_CLI_COMMANDS) $(OBJ_CORE) $(OBJ_CORE_MODELS) $(OBJ_DATASET) $(OBJ_IMAGE) $(OBJ_UTILS) $(OBJ_DATA)
 
 # Executables
 TARGET = miniAI
@@ -63,6 +67,8 @@ $(OBJDIR):
 	mkdir -p $(OBJDIR)/cli
 	mkdir -p $(OBJDIR)/cli/commands
 	mkdir -p $(OBJDIR)/core
+	mkdir -p $(OBJDIR)/core/models
+	mkdir -p $(OBJDIR)/core/layers
 	mkdir -p $(OBJDIR)/dataset
 	mkdir -p $(OBJDIR)/image
 	mkdir -p $(OBJDIR)/utils
@@ -82,6 +88,15 @@ $(OBJDIR)/cli/commands/%.o: $(SRCDIR)/cli/commands/%.c | $(OBJDIR)
 
 # Compile core source files
 $(OBJDIR)/core/%.o: $(SRCDIR)/core/%.c | $(OBJDIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+# Compile layers
+$(OBJDIR)/core/layers/%.o: $(SRCDIR)/core/layers/%.c | $(OBJDIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+# Compile core model files (FeedForward, CNN, etc.)
+$(OBJDIR)/core/models/%.o: $(SRCDIR)/core/models/%.c | $(OBJDIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 # Compile dataset source files
@@ -111,9 +126,9 @@ $(TARGET): $(OBJ_ALL)
 
 # Build and run unit test binary
 # Test sources are compiled directly in a single command.
-unit-tests: $(OBJ_CORE) $(OBJ_IMAGE) $(OBJ_UTILS) | $(OBJDIR)
+unit-tests: $(OBJ_CORE) $(OBJ_CORE_MODELS) $(OBJ_DATASET) $(OBJ_IMAGE) $(OBJ_UTILS) | $(OBJDIR)
 	@echo "Compiling and linking test binary..."
-	$(CC) $(CFLAGS) $(TEST_SRCS) $(OBJ_CORE) $(OBJ_IMAGE) $(OBJ_UTILS) \
+	$(CC) $(CFLAGS) $(TEST_SRCS) $(OBJ_CORE) $(OBJ_CORE_MODELS) $(OBJ_DATASET) $(OBJ_IMAGE) $(OBJ_UTILS) \
 		-o $(TARGET_TESTS) $(LDFLAGS) $(LIBS)
 	@echo ""
 	@./$(TARGET_TESTS)
@@ -194,6 +209,10 @@ test-image-digits: $(TARGET)
 		./$(TARGET) test --image $(IMG) --dataset digits; \
 	fi
 
+# Accuracy on held-out fonts plus character error rate on phrases (SPLIT=val|test|train|all)
+eval: $(TARGET)
+	@./$(TARGET) eval --data --split $(or $(SPLIT),val)
+
 benchmark: $(TARGET)
 	@echo "Usage examples:"
 	@echo "  make benchmark-static    		- Benchmark static alpha model on static alpha dataset"
@@ -219,6 +238,36 @@ recognize: $(TARGET)
 
 recognize-phrase: $(TARGET)
 	@./$(TARGET) recognize --model $(or $(MODEL),IO/models/alpha_brain_png.bin) --image $(IMG)
+
+# PNG datasets are not tracked in git: generate them, or download a release archive.
+# Generated images depend on the fonts installed; see manifest.json in each folder.
+PYTHON ?= python3
+DATASET_SEED ?= 1
+DATASET_VARIANTS ?= 1000
+DATASET_ARCHIVE = miniai-dataset.tar.gz
+DATASET_URL ?= https://github.com/nelsonramosua/miniAI/releases/latest/download
+DATASET_DIRS = $(IODIR)/images/alphanumericPNG $(IODIR)/images/digitsPNG
+
+# About 400 free fonts, 82 MB, saved in IO/fonts (list: tools/googleFonts.tsv)
+fonts:
+	$(PYTHON) tools/downloadFonts.py
+
+dataset:
+	@ls $(IODIR)/fonts/*.ttf >/dev/null 2>&1 || echo "Tip: run 'make fonts' first; with system fonts only, unseen fonts are read much worse."
+	$(PYTHON) tools/generateCharsMultiFont.py --seed $(DATASET_SEED) --variants $(DATASET_VARIANTS)
+	$(PYTHON) tools/generateCharsMultiFont.py --seed $(DATASET_SEED) --variants $(DATASET_VARIANTS) --digits-only
+
+dataset-archive:
+	mkdir -p dist
+	tar -czf dist/$(DATASET_ARCHIVE) $(DATASET_DIRS)
+	cd dist && sha256sum $(DATASET_ARCHIVE) > $(DATASET_ARCHIVE).sha256
+
+dataset-download:
+	mkdir -p dist
+	curl -fL -o dist/$(DATASET_ARCHIVE) $(DATASET_URL)/$(DATASET_ARCHIVE)
+	curl -fL -o dist/$(DATASET_ARCHIVE).sha256 $(DATASET_URL)/$(DATASET_ARCHIVE).sha256
+	cd dist && sha256sum -c $(DATASET_ARCHIVE).sha256
+	tar -xzf dist/$(DATASET_ARCHIVE)
 
 # Clean
 clean:
@@ -275,6 +324,10 @@ help:
 	@echo "  rebuild          - Clean and rebuild"
 	@echo ""
 	@echo ""
+	@echo "Dataset (PNG images are not in git):"
+	@echo "  make dataset              		- Generate PNG datasets from installed fonts"
+	@echo "  make dataset-download     		- Download the released PNG datasets"
+	@echo ""
 	@echo "Run shortcuts:"
 
 	@echo "  make unit-tests          		- Build and run unit tests"
@@ -317,12 +370,13 @@ help:
 	@echo "  ./miniAI recognize --model IO/models/alpha_brain_png.bin --image phrase.png"
 	@echo ""
 
-.PHONY: all clean clean-models clean-configs clean-all rebuild run unit-tests version \
+.PHONY: fonts all clean clean-models clean-configs clean-all rebuild run unit-tests version \
 	train train-static-digits train-static train-png train-png-digits \
 	train-resume-static train-resume-static-digits train-resume-png train-resume-png-digits \
 	test test-static test-static-digits test-png test-png-digits test-image test-image-digits \
-	benchmark benchmark-static benchmark-static-digits benchmark-png benchmark-png-digits \
-	recognize recognize-phrase \\
+	eval benchmark benchmark-static benchmark-static-digits benchmark-png benchmark-png-digits \
+	recognize recognize-phrase \
+	dataset dataset-archive dataset-download \
 	structure loc help
 
 -include $(OBJ_ALL:.o=.d)

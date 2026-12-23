@@ -1,10 +1,14 @@
 #ifndef ARGPARSE_H
 #define ARGPARSE_H
 
+#include "../core/ModelInterface.h"
+#include "../dataset/Dataset.h"
+
 // Command types
 typedef enum {
     CMD_TRAIN,
     CMD_TEST,
+    CMD_EVAL,
     CMD_BENCHMARK,
     CMD_RECOGNIZE,
     CMD_HELP,
@@ -19,17 +23,27 @@ typedef enum {
     DATASET_SPEC_CUSTOM
 } DatasetSpec;
 
+// Feature extraction mode
+typedef enum {
+    FEATURE_RAW,       // Raw pixel values (default)
+    FEATURE_HOG        // HOG features
+} FeatureMode;
+
 // Parsed command-line arguments
 typedef struct {
     CommandType command;
     DatasetSpec dataset;
+    ModelType modelType;       // Model type: feedforward, cnn
+    FeatureMode featureMode;   // Feature extraction: raw, hog
     
     const char *dataPath;      // Path to data (directory for PNG, file for phrase)
     const char *modelFile;     // Path to model file
     const char *imageFile;     // Path to image file (for test/recognize)
     const char *configFile;    // Path to config file
     
+    DatasetSplit split;        // Which fonts test/eval measure (default: validation)
     int gridSize;              // Grid size (0 = auto-detect)
+    int optimizer;             // OptimizerType, or -1 to use the config
     int benchmarkReps;         // Benchmark repetitions (default 3)
     int loadModel;             // Load existing model (1) or train (0)
     int resumeModel;           // Load existing model and continue training (1)
@@ -45,7 +59,7 @@ CommandArgs parseArgs(int argc, char **argv);
 void printUsage(const char *progName);
 
 // Get default paths for dataset
-void getDefaultPaths(DatasetSpec spec, int useStatic, const char **dataPath, 
+void getDefaultPaths(DatasetSpec spec, int useStatic, ModelType modelType, const char **dataPath,
                     const char **modelFile, int *gridSize);
 
 #endif // ARGPARSE_H
