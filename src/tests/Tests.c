@@ -1455,7 +1455,7 @@ int testLookalikes(void) {
         { "Artemis lll Short", "Artemis III Short" }, { "AP| Reference", "API Reference" }, { "Il", "II" },
         { "CONTROlS", "CONTROIS" }, { "he|lo", "hello" },
         { "we'll I'll", "we'll I'll" }, { "a | b || c", "a | b || c" }, { "getItem Illinois all", "getItem Illinois all" },
-        { "ls -l", "ls -l" }, { "Al", "Al" }, { "", "" },
+        { "ls -l", "ls -l" }, { "DECEMBER l, 2026", "DECEMBER 1, 2026" }, { "l'eau", "l'eau" }, { "Al", "Al" }, { "", "" },
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         char text[64];
@@ -1614,6 +1614,10 @@ int testReadLines(void) {
             EXPECT(strcmp(lines[0].text, "A") == 0 && lines[0].confidence[0] > 0.99f, "each has its text and confidence");
             EXPECT(a.x0 == 20 && a.y0 == 20 && a.x1 == 96 && a.y1 == 31 && b.x0 == 20 && b.y0 == 70 && b.x1 == 76, "and its place on the image");
         }
+        char *json = lines ? textLinesToJson(lines, count, W, H) : NULL;
+        EXPECT(json && strstr(json, "{\"width\": 300, \"height\": 120, \"lines\": [") == json &&
+               strstr(json, "{\"text\": \"A\", \"x\": 20, \"y\": 70, \"width\": 57, \"height\": 12, \"confidence\": 1.000}\n]}"), "and as JSON");
+        free(json);
         textLinesFree(lines, count);
         char *text = lineReaderReadImage(model, &img, scratch, NULL);
         EXPECT(text && strcmp(text, "A\nA") == 0, "as text there is one line per line");

@@ -393,3 +393,17 @@ help:
 	structure loc help
 
 -include $(OBJ_ALL:.o=.d)
+
+# The reader for the browser (needs Emscripten): WebAssembly inside one script, used by the demo page
+WEB_OUT = .github/workflows/website/demo/miniai.js
+WEB_SRCS = $(SRCDIR)/web/WebApi.c $(SRC_CORE) $(SRC_CORE_MODELS) $(SRC_IMAGE) $(SRC_UTILS) $(SRCDIR)/dataset/Metrics.c
+
+web:
+	emcc -O3 -msimd128 -ffast-math -fno-finite-math-only -I./IO/external $(WEB_SRCS) -o $(WEB_OUT) \
+		-sMODULARIZE -sEXPORT_NAME=createMiniAI -sSINGLE_FILE -sENVIRONMENT=web,worker,node \
+		-sALLOW_MEMORY_GROWTH -sMAXIMUM_MEMORY=2GB -sSTACK_SIZE=1MB \
+		-sEXPORTED_FUNCTIONS=_webOpenModel,_webRead,_malloc,_free \
+		-sEXPORTED_RUNTIME_METHODS=FS,ccall,UTF8ToString,HEAPU8
+	@echo "Browser version in $(WEB_OUT)"
+
+.PHONY: web

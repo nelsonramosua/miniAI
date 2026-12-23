@@ -38,6 +38,9 @@ typedef struct {
 TextLine* lineReaderReadLines(BaseModel *model, RawImage *img, Arena *scratch, int *count);
 void textLinesFree(TextLine *lines, int count);
 
+// The lines of an image of this size as JSON: text, place and mean confidence. Returns malloc'd text.
+char* textLinesToJson(const TextLine *lines, int count, int width, int height);
+
 // Reads every line of an image, separated by newlines. Returns malloc'd text, "" if there is none.
 char* lineReaderReadImage(BaseModel *model, RawImage *img, Arena *scratch, float **confidences);
 

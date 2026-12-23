@@ -16,22 +16,13 @@
 static int recognizeJson(BaseModel *model, RawImage *img, Arena *scratch) {
     int count = 0;
     TextLine *lines = lineReaderReadLines(model, img, scratch, &count);
-    if (!lines) { fprintf(stderr, "Error: Could not read the image\n"); return 1; }
-    printf("{\"width\": %d, \"height\": %d, \"lines\": [", img->width, img->height);
-    for (int i = 0; i < count; i++) {
-        GlyphBox b = lines[i].box;
-        int letters = 0;
-        float sum = 0.0f;
-        for (int k = 0; lines[i].text[k]; k++) if (lines[i].text[k] != ' ') { sum += lines[i].confidence[k]; letters++; }
-        char *text = textToJson(lines[i].text);
-        printf("%s\n  {\"text\": %s", i ? "," : "", text ? text : "\"\"");
-        free(text);
-        printf(", \"x\": %d, \"y\": %d, \"width\": %d, \"height\": %d, \"confidence\": %.3f}",
-               b.x0, b.y0, b.x1 - b.x0 + 1, b.y1 - b.y0 + 1, letters ? sum / (float)letters : 0.0f);
-    }
-    printf("%s]}\n", count ? "\n" : "");
+    char *json = lines ? textLinesToJson(lines, count, img->width, img->height) : NULL;
+    if (json) printf("%s\n", json);
+    else fprintf(stderr, "Error: Could not read the image\n");
+    int failed = json == NULL;
+    free(json);
     textLinesFree(lines, count);
-    return 0;
+    return failed;
 }
 
 static int recognizeLines(const CommandArgs *args, BaseModel *model, Arena *scratch) {

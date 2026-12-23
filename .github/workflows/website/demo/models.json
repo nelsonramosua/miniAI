@@ -1,0 +1,8 @@
+{
+  "test": "Words found on 24 web pages from sites never used in training or tuning",
+  "models": [
+    { "id": "marks", "name": "Lines and punctuation", "note": "Newest. Whole lines, with punctuation and Portuguese accents.", "found": 0, "right": 0 },
+    { "id": "lines", "name": "Lines", "note": "Whole lines, but only English letters and digits.", "found": 0, "right": 0 },
+    { "id": "letters", "name": "Letter by letter", "note": "The first one. Cuts text into single letters, then names each.", "found": 0, "right": 0 }
+  ]
+}

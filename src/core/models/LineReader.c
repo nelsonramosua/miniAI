@@ -4,6 +4,7 @@
 #include "../../../headers/image/LineImage.h"
 #include "../../../headers/image/ScreenText.h"
 #include "../../../headers/image/WordContext.h"
+#include "../../../headers/utils/TextEncoding.h"
 #include "../../../headers/image/Page.h"
 #include <math.h>
 #include <stdio.h>
@@ -288,6 +289,27 @@ TextLine* lineReaderReadLines(BaseModel *model, RawImage *img, Arena *scratch, i
 void textLinesFree(TextLine *lines, int count) {
     for (int i = 0; lines && i < count; i++) { free(lines[i].text); free(lines[i].confidence); }
     free(lines);
+}
+
+char* textLinesToJson(const TextLine *lines, int count, int width, int height) {
+    size_t size = 128, used;
+    for (int i = 0; i < count; i++) size += strlen(lines[i].text) * 6 + 192;   // at most six bytes per character
+    char *json = malloc(size);
+    if (!json) return NULL;
+    used = (size_t)snprintf(json, size, "{\"width\": %d, \"height\": %d, \"lines\": [", width, height);
+    for (int i = 0; i < count; i++) {
+        GlyphBox b = lines[i].box;
+        int letters = 0;
+        float sum = 0.0f;
+        for (int k = 0; lines[i].text[k]; k++) if (lines[i].text[k] != ' ') { sum += lines[i].confidence[k]; letters++; }
+        char *text = textToJson(lines[i].text);
+        if (!text) { free(json); return NULL; }
+        used += (size_t)snprintf(json + used, size - used, "%s\n  {\"text\": %s, \"x\": %d, \"y\": %d, \"width\": %d, \"height\": %d, \"confidence\": %.3f}",
+                                 i ? "," : "", text, b.x0, b.y0, b.x1 - b.x0 + 1, b.y1 - b.y0 + 1, letters ? sum / (float)letters : 0.0f);
+        free(text);
+    }
+    snprintf(json + used, size - used, "%s]}", count ? "\n" : "");
+    return json;
 }
 
 char* lineReaderReadImage(BaseModel *model, RawImage *img, Arena *scratch, float **confidences) {

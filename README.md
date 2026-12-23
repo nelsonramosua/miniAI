@@ -581,6 +581,10 @@ reads column by column. On windows of 24 test sites it finds 81% of the words, a
 rest is mostly punctuation read as letters and bits of photographs. Text on photographs is read if it is light or dark
 throughout.
 
+**In the browser:** the [demo page](https://nelsonramosua.github.io/miniAI/demo/) reads images without sending them anywhere,
+and compares this reader with the ones before it. `make web` compiles miniAI to WebAssembly (needs Emscripten); then serve
+`.github/workflows/website/demo` with any web server.
+
 **For other programs:** `--json` prints only JSON, with places in pixels:
 
 ```bash

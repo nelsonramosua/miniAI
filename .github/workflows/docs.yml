@@ -11,6 +11,8 @@ on:
       - '.github/workflows/docs/**'
       - '.github/workflows/docs/diagrams/**'
       - '.github/workflows/docs.yml'
+      - 'src/**'
+      - 'headers/**'
   workflow_dispatch:
 
 permissions:
@@ -34,6 +36,9 @@ jobs:
     - name: Setup Pages
       uses: actions/configure-pages@v6
     
+    - name: Build the browser version
+      run: docker run --rm -v "$PWD:/src" -w /src emscripten/emsdk:7.0.5 make web
+
     - name: Assemble site
       run: |
         mkdir -p _site_build/_layouts
@@ -50,6 +55,9 @@ jobs:
         cp -f "$WEBSITE_DIR/index.css" _site_build/assets/css/style.css
 
         cp -fr "$DOCS_DIR/diagrams/." _site_build/docs/diagrams/
+
+        # The demo: miniAI in the browser
+        cp -fr "$WEBSITE_DIR/demo" _site_build/demo
 
         # Pages from docs/
         cp -f "$DOCS_DIR/index.md"        _site_build/index.md

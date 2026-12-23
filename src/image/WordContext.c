@@ -86,7 +86,9 @@ void fixLookalikes(char *text) {
         }
         int length = end - start, contracted = start > 0 && text[start - 1] == '\'', pipes = 0;
         for (int i = start; i < end; i++) pipes += text[i] == '|';
-        if (bars == length) {
+        if (length == 1 && text[start] == 'l' && (start == 0 || text[start - 1] == ' ') && text[end] != '\'') {
+            text[start] = '1';   // no word is a lone l, but "-l" is an option and "l'eau" is French
+        } else if (bars == length) {
             // Roman numerals, but not the end of "we'll", nor the "||" of programs
             if (length > 1 && length < 4 && !contracted && pipes < length)
                 for (int i = start; i < end; i++) text[i] = 'I';

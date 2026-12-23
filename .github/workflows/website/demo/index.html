@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>miniAI text reader</title>
+<meta name="claude:search" content="A page that reads the text in an image (OCR) with miniAI, a small neural network written in C that runs in the browser. Drop, paste or choose an image, pick one of three models, and compare what each one reads. Lines found are marked in yellow on the image, with the text beside it.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="demo.css">
+</head>
+<body>
+<header>
+  <a href="../index.html">miniAI</a>
+  <a href="https://github.com/nelsonramosua/miniAI">Source code</a>
+</header>
+<main>
+  <section class="intro">
+    <h1>Read the text in an image</h1>
+    <p>miniAI is a small neural network written from scratch in C. It runs inside this page, so your image never leaves your device.</p>
+  </section>
+
+  <div class="tools">
+    <label class="choose" for="file">Choose an image</label>
+    <input id="file" type="file" accept="image/*">
+    <span class="hint">or drop or paste one anywhere</span>
+    <div class="examples" id="examples" role="group" aria-label="Examples"></div>
+    <label class="check"><input id="photo" type="checkbox"> It is a photo of paper</label>
+  </div>
+
+  <fieldset id="models"><legend>Model</legend></fieldset>
+  <p id="basis"></p>
+
+  <div class="desk">
+    <figure>
+      <div id="picture"><canvas id="canvas"></canvas><div id="boxes"></div></div>
+    </figure>
+    <section class="read" aria-label="Text read">
+      <div class="bar"><strong id="status" role="status">Loading</strong><button id="copy" type="button">Copy text</button></div>
+      <ol id="lines"></ol>
+      <p id="key" hidden>Underlined words differ from the text in the example.</p>
+    </section>
+  </div>
+</main>
+<script src="demo.js"></script>
+</body>
+</html>
