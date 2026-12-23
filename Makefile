@@ -406,7 +406,7 @@ web:
 	emcc -O3 -msimd128 -ffast-math -fno-finite-math-only -I./IO/external $(WEB_SRCS) -o $(WEB_OUT) \
 		-sMODULARIZE -sEXPORT_NAME=createMiniAI -sSINGLE_FILE -sENVIRONMENT=web,worker,node \
 		-sALLOW_MEMORY_GROWTH -sMAXIMUM_MEMORY=2GB -sSTACK_SIZE=1MB \
-		-sEXPORTED_FUNCTIONS=_webOpenModel,_webRead,_webNameLetter,_malloc,_free \
+		-sEXPORTED_FUNCTIONS=_webOpenModel,_webLoadWords,_webRead,_webNameLetter,_malloc,_free \
 		-sEXPORTED_RUNTIME_METHODS=FS,ccall,UTF8ToString,HEAPU8
 	@echo "Browser version in $(WEB_OUT)"
 

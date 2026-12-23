@@ -115,6 +115,12 @@ static int nearestWord(const float *logs, const BaseModel *model, const int *cla
     int capital = isUpper((unsigned char)word[0]);
     float top = fit(logs, classOf, blank, columns, from, to, word, length);
     Spelling near[NEAR], found[NEAR];
+    // No word fits better than its least likely letter does in its best column
+    float seen[256];
+    for (int k = 0; k < blank; k++) {
+        seen[k] = NEVER;
+        for (int c = from; c < to; c++) seen[k] = fmaxf(seen[k], logs[(size_t)k * columns + c]);
+    }
     memcpy(best, word, (size_t)length);
     memcpy(near[0].word, word, (size_t)length);
     near[0].length = length;
@@ -127,6 +133,7 @@ static int nearestWord(const float *logs, const BaseModel *model, const int *cla
                     if (change == REMOVE && near[n].length <= SHORTEST) continue;
                     for (int k = 0; k < (change == REMOVE ? 1 : blank); k++) {
                         char c = model->charMap[k];
+                        if (change != REMOVE && seen[k] + WORD_BONUS <= top) continue;
                         if (change != REMOVE && (!isLetter((unsigned char)c) || isUpper((unsigned char)c) != (capitals || (at == 0 && capital)))) continue;
                         Spelling s = { .length = near[n].length + (change == INSERT) - (change == REMOVE) };
                         int skip = change != INSERT;

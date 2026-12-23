@@ -3,11 +3,15 @@
 
 Usage:
     python3 tools/makeWords.py --output IO/models/words.txt
+    python3 tools/makeWords.py --language pt --output pt.txt
 
 miniAI uses words.txt if it is in the same folder as a line reader. English words come from
 /usr/share/dict/words (on Debian and Ubuntu, the package wamerican). Portuguese words come from the LibreOffice
 dictionary of the Natura project (Universidade do Minho), with all their endings. That dictionary has
-its own licence (GPL, LGPL or MPL), so the list is made on your machine and is not part of miniAI.
+its own licence (GPL, LGPL or MPL), so it is no part of miniAI and its MIT licence.
+
+For another language, add its words to words.txt, one per line. The line reader knows only the letters
+of English and Portuguese.
 """
 import argparse
 import hashlib
@@ -61,9 +65,12 @@ def portuguese_words():
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--output", default="IO/models/words.txt")
+    parser.add_argument("--language", choices=("all", "en", "pt"), default="all")
     args = parser.parse_args()
-    with open(lines.DICTIONARY, encoding="utf-8") as f:
-        words = {w.strip() for w in f} | portuguese_words()
+    words = portuguese_words() if args.language != "en" else set()
+    if args.language != "pt":
+        with open(lines.DICTIONARY, encoding="utf-8") as f:
+            words |= {w.strip() for w in f}
     known = set(lines.CHARACTERS)
     words = sorted({w.lower() for w in words if w.isalpha() and 3 < len(w) <= 22 and set(w) <= known})
     os.makedirs(os.path.dirname(args.output) or ".", exist_ok=True)

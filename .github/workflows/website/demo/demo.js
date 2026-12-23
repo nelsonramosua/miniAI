@@ -133,6 +133,37 @@
     }
   }
 
+  // Lists of known words: ours by address, the visitor's own with their text
+  const own = new Map();
+  const lists = () => [...$('lists').querySelectorAll('input:checked')].map(box => own.has(box.value) ? { name: box.value, text: own.get(box.value) } : { name: box.value });
+  const LETTERS = /^[a-zàáâãçéêíóôõúü]+$/;
+
+  async function addList(file) {
+    if (file.size > 30e6) { $('words-status').textContent = `${file.name} is larger than 30 MB, so it was not added.`; return; }
+    const bytes = await file.arrayBuffer();
+    let text;
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { text = new TextDecoder('windows-1252').decode(bytes); }
+    // In a .dic file, what follows a slash or a tab is not part of the word
+    const all = new Set(text.split(/\r?\n/).map(l => l.split(/[\/\t]/)[0].trim().toLowerCase().normalize('NFC')).filter(w => w && !/^\d+$/.test(w)));
+    const good = [...all].filter(w => w.length > 3 && w.length <= 24 && LETTERS.test(w)), strange = [...all].filter(w => /[^\s\d\p{P}\p{S}a-zàáâãçéêíóôõúü]/u.test(w)).length;
+    const count = n => n.toLocaleString('en');
+    if (!good.length) { $('words-status').textContent = `${file.name} has no words that miniAI can use, so it was not added.`; return; }
+    const name = `${file.name} ${own.size + 1}`, label = el('label'), box = el('input');
+    own.set(name, good.join('\n'));
+    Object.assign(box, { type: 'checkbox', value: name, checked: true });
+    label.className = 'check';
+    label.append(box, ' ' + file.name);
+    $('list-file').before(label);
+    $('words-status').textContent = `Added ${count(good.length)} words from ${file.name}.` + (strange ? ` Skipped ${count(strange)} with letters it has not learned.` : '');
+    if (image) read();
+  }
+  $('lists').onchange = async e => {
+    if (e.target.id !== 'list-file') { if (image) read(); return; }
+    const file = e.target.files[0];
+    if (file) await addList(file);
+    e.target.value = '';
+  };
+
   let settle = 0;
   async function copy(text, done) {
     const status = $('status'), before = settle ? status.dataset.before : status.textContent;
@@ -152,7 +183,7 @@
     $('copy').disabled = true;
     $('status').textContent = 'Reading';
     try {
-      const { result, time } = await request(image, 'ctc');
+      const { result, time } = await request(image, 'ctc', { lists: lists() });
       if (mine === round) show(result.lines || result.text.split('\n').filter(Boolean).map(text => ({ text })), time);
     } catch (error) { if (mine === round) $('status').textContent = error.message; }
   }

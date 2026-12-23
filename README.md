@@ -590,8 +590,10 @@ name a letter you draw. `make web` compiles miniAI to WebAssembly (needs Emscrip
 
 **Known words (optional):** `make words` makes a list of English and Portuguese words, `IO/models/words.txt`. If it is
 beside the line reader, a doubtful word that is not on it becomes a listed one at most two letters away, provided it fits
-the image nearly as well: `condicaonadas` is read as `condicionadas`. Clear words stay as they are, listed or not. The
-Portuguese words come from a dictionary with its own licence (GPL, LGPL or MPL), so the list is made on your machine.
+the image nearly as well: `condicaonadas` is read as `condicionadas`. Clear words stay as they are, listed or not. For
+another language, add its words to that file, one per line; the network itself knows only the letters of English and
+Portuguese. The Portuguese words come from a dictionary with its own licence, which also covers the copy in the demo:
+see `.github/workflows/website/demo/words/LICENSES.txt`.
 
 **For other programs:** `--json` prints only JSON, with places in pixels:
 

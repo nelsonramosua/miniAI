@@ -1,3 +1,4 @@
+#include "../../headers/core/Words.h"
 #include "../../headers/core/ModelInterface.h"
 #include "../../headers/core/models/LineReader.h"
 #include "../../headers/dataset/Metrics.h"
@@ -32,6 +33,12 @@ int webOpenModel(const char *path) {
     if (memory && scratch) model = modelOpen(memory, path);
     if (model && model->type == MODEL_LINE && model->preprocess != LINE_PREPROCESS_VERSION) model = NULL;
     return model != NULL;
+}
+
+// Replaces the known words by those of a file, one per line. Returns how many there are.
+int webLoadWords(const char *path) {
+    int count = wordsLoad(path);
+    return count > 0 ? count : 0;
 }
 
 // The text as JSON, with the box each letter was cut out in

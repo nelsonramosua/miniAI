@@ -2,7 +2,7 @@
 importScripts('miniai.js');
 const ready = createMiniAI();
 const files = {};
-let open = null;
+let open = null, words = null;
 
 async function use(ai, model) {
   if (open === model) return;
@@ -17,14 +17,26 @@ async function use(ai, model) {
   open = model;
 }
 
+// The words that settle doubtful readings: any number of lists as one file
+async function useWords(ai, lists) {
+  const key = lists.map(l => l.name).join('|');
+  if (words === key) return;
+  const texts = await Promise.all(lists.map(async l => l.text ?? (await fetch(l.name)).text()));
+  ai.FS.writeFile('/words', texts.join('\n'));
+  ai.ccall('webLoadWords', 'number', ['string'], ['/words']);
+  ai.FS.unlink('/words');
+  words = key;
+}
+
 // One request at a time: they share the memory of one miniAI
 let last = Promise.resolve();
 onmessage = ({ data }) => { last = last.then(() => answer(data)); };
 
-async function answer({ id, model, pixels, width, height, letter }) {
+async function answer({ id, model, pixels, width, height, letter, lists }) {
   try {
     const ai = await ready;
     await use(ai, model);
+    if (lists) await useWords(ai, lists).catch(() => {});   // reading works without them
     const input = ai._malloc(width * height * 4);
     ai.HEAPU8.set(new Uint8Array(pixels), input);
     const started = performance.now();
