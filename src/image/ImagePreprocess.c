@@ -57,7 +57,7 @@ uint8_t calculateOtsuThreshold(const uint8_t *gray, int totalPixels) {
         float mB = sumB / wB;
         float mF = (sum - sumB) / wF;
 
-        float variance = wB * wF * (mB - mF) * (mB - mF);
+        float variance = (float)wB * (float)wF * (mB - mF) * (mB - mF);
 
         if (variance > maxVariance) {
             maxVariance = variance;
@@ -109,7 +109,8 @@ int isDarkOnLight(const uint8_t *gray, int width, int height) {
         borderSum += gray[y * width + (width - 1)];
         borderCount += 2;
     }
-    return borderSum / (float)borderCount > 128.0f;
+    // Compare with the image's own light and dark, not with mid-grey: white text on cyan is light on dark
+    return borderSum / (float)borderCount > (float)calculateOtsuThreshold(gray, width * height);
 }
 
 void invertGray(uint8_t *gray, int totalPixels) {

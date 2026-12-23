@@ -157,6 +157,7 @@ miniAI/
 │   │   └── TestUtils.c        # Testing utilities
 │   ├── image/                 # Image processing implementations
 │   │   ├── Glyph.c            # Glyph normalization shared by training and recognition
+│   │   ├── WordContext.c      # Lookalikes (l/I/1, O/0) from the rest of the word
 │   │   ├── LineLayout.c       # Upper/lower case from letter heights
 │   │   ├── ImageLoader.c      # PNG loader
 │   │   ├── ImagePreprocess.c  # Preprocessing
@@ -190,6 +191,8 @@ miniAI/
 │
 ├── tools/                     # Development tools
 │   ├── generateChars.py       # Generate character PNGs (single font)
+│   ├── captureScreens.py      # Cut labelled text lines out of real web pages
+│   ├── screenPages.tsv        # Which pages
 │   ├── downloadFonts.py       # Download the training fonts (make fonts)
 │   ├── googleFonts.tsv        # Which fonts, with split and checksum
 │   ├── generateCharsMultiFont.py # Generate the PNG datasets (make dataset)
@@ -447,7 +450,8 @@ Images whose names match no held-out font are all used for training.
 
 `eval` also reports the character error rate (CER: edits needed to fix the text, divided by its length) on the
 phrases in `IO/images/testPhrases/labels.tsv`, and on 80 web-style lines in `screens.tsv`: small and coloured text,
-dark mode, one held-out font each. Recreate them with `python3 tools/generatePhrases.py --eval` and `--screens`.
+dark mode, one held-out font each. To measure real web pages, capture labelled lines from the sites in
+`tools/screenPages.tsv` and pass them with `--phrases` (see `tools/captureScreens.py`). Recreate the built-in ones with `python3 tools/generatePhrases.py --eval` and `--screens`.
 
 #### Test on Single Image
 ```bash
@@ -1065,6 +1069,10 @@ CharSequence *seq = segmentPhrase(image, cfg);
 6. Sort components left-to-right within each line.
 7. Detect word spaces from inter-character gaps.
 8. Extract and normalize each character to a uniform grid, and keep its box.
+
+**Text on screens:** light and dark are told apart by the image's own levels, so white on cyan works; underlines are
+erased; letters lower than 24 px are enlarged first. `wordContextRescore()` settles lookalikes (`l`/`I`/`1`, `O`/`0`)
+with the rest of the word.
 
 **Upper and lower case:** normalization gives every glyph the same size, so the network cannot tell `w` from `W`.
 After prediction, `lineLayoutRescore()` finds the baseline and letter heights that explain the whole line best, and

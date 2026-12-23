@@ -7,6 +7,8 @@
 #include <math.h>
 
 #define INITIAL_CAPACITY 32
+#define SPACE_SHARE 14  // least width of a space, in percent of the line height
+#define SMALL_TEXT 24   // letters lower than this, in pixels, are enlarged before segmentation
 
 typedef struct {
     int x0, y0, x1, y1;
@@ -50,6 +52,8 @@ static void sortLineIndices(int *indices, int count, const Component *comps) {
     }
 }
 
+static int medianComponentHeight(const Component *comps, int count);
+
 static uint8_t* buildBinaryMask(const uint8_t *gray, int width, int height, uint8_t threshold) {
     int total = width * height;
     uint8_t *bin = (uint8_t*)malloc((size_t)total);
@@ -83,6 +87,56 @@ static void despeckleBinary(uint8_t *bin, int width, int height) {
         }
     }
     free(tmp);
+}
+
+// Erases underlines: thin horizontal strokes much longer than any stroke of a letter.
+// textHeight is the usual height of a component.
+static void removeUnderlines(uint8_t *bin, uint8_t *gray, int width, int height, int textHeight) {
+    int longRun = maxInt(12, textHeight * 8 / 5), shortRun = maxInt(3, textHeight * 2 / 5);
+    int maxThickness = maxInt(2, textHeight / 6);
+    uint8_t *isLine = (uint8_t*)calloc((size_t)height, 1);
+    if (!isLine) return;
+    for (int y = 0; y < height; y++)
+        for (int x = 0, run = 0; x < width; x++) {
+            run = bin[y * width + x] ? run + 1 : 0;
+            if (run >= longRun) { isLine[y] = 1; break; }
+        }
+
+    int y0 = 0;
+    while (y0 < height) {
+        if (!isLine[y0]) { y0++; continue; }
+        int y1 = y0;
+        while (y1 + 1 < height && isLine[y1 + 1]) y1++;
+        // Only descenders touch an underline; the strokes of joined letters have ink all along
+        int inked = 0, touching = 0;
+        for (int x = 0; x < width; x++) {
+            if (!bin[y0 * width + x] && !bin[y1 * width + x]) continue;
+            inked++;
+            touching += (y0 > 0 && bin[(y0 - 1) * width + x]) || (y1 + 1 < height && bin[(y1 + 1) * width + x]);
+        }
+        if (y1 - y0 + 1 <= maxThickness && touching * 3 <= inked) {
+            for (int y = y0; y <= y1; y++) {
+                int x = 0;
+                while (x < width) {
+                    int start = x;
+                    while (x < width && bin[y * width + x]) x++;
+                    if (x - start >= shortRun)
+                        for (int k = start; k < x; k++) {
+                            // Keep what belongs to a descender crossing the line
+                            int above = y0 > 0 && bin[(y0 - 1) * width + k];
+                            int below = y1 + 1 < height && bin[(y1 + 1) * width + k];
+                            if (above && below) continue;
+                            for (int row = maxInt(0, y0 - 1); row <= minInt(height - 1, y1 + 1); row++)
+                                if (row == y || !bin[row * width + k]) gray[row * width + k] = 255;
+                            bin[y * width + k] = 0;
+                        }
+                    x++;
+                }
+            }
+        }
+        y0 = y1 + 1;
+    }
+    free(isLine);
 }
 
 static int ensureCapacity(CharSequence *seq) {
@@ -460,7 +514,7 @@ static Component* splitWideComponents(Component *comps, int *count, const uint8_
             
             // Only split if the valley has near-zero ink (clear gap between chars)
             // This prevents splitting wide letters like W, M
-            if (bestCut >= 0 && bestInk <= 2) {
+            if (bestCut >= 0 && bestInk <= medianH / 16) {
                 // Split at bestCut
                 // Left part
                 if (newCount >= cap) {
@@ -697,7 +751,29 @@ static int computeSpaceThreshold(Component *comps, const Line *line) {
 
     int median = gaps[n / 2];
     free(gaps);
-    return maxInt(2, (median * 18) / 10);
+    // A space is also a fair share of the letter height, however tight the letters are
+    int lineHeight = line->yMax - line->yMin + 1;
+    return maxInt(maxInt(2, (median * 18) / 10), lineHeight * SPACE_SHARE / 100);
+}
+
+// Bilinear enlargement by a whole factor
+static uint8_t* enlarge(const uint8_t *gray, int width, int height, int factor) {
+    uint8_t *out = (uint8_t*)malloc((size_t)width * (size_t)height * (size_t)factor * (size_t)factor);
+    if (!out) return NULL;
+    for (int y = 0; y < height * factor; y++) {
+        float sy = ((float)y + 0.5f) / (float)factor - 0.5f;
+        int y0 = clampInt((int)floorf(sy), 0, height - 1), y1 = minInt(y0 + 1, height - 1);
+        float fy = sy > (float)y0 ? sy - (float)y0 : 0.0f;
+        for (int x = 0; x < width * factor; x++) {
+            float sx = ((float)x + 0.5f) / (float)factor - 0.5f;
+            int x0 = clampInt((int)floorf(sx), 0, width - 1), x1 = minInt(x0 + 1, width - 1);
+            float fx = sx > (float)x0 ? sx - (float)x0 : 0.0f;
+            float top = gray[y0 * width + x0] * (1 - fx) + gray[y0 * width + x1] * fx;
+            float bottom = gray[y1 * width + x0] * (1 - fx) + gray[y1 * width + x1] * fx;
+            out[(size_t)y * (size_t)(width * factor) + (size_t)x] = (uint8_t)(top * (1 - fy) + bottom * fy + 0.5f);
+        }
+    }
+    return out;
 }
 
 CharSequence* segmentPhrase(RawImage *img, SegmenterConfig cfg) {
@@ -706,24 +782,46 @@ CharSequence* segmentPhrase(RawImage *img, SegmenterConfig cfg) {
         return NULL;
     }
 
+    int width = img->width, height = img->height;
     uint8_t *gray = convertToGrayscale(img);
     if (!gray) return NULL;
 
     // Everything below assumes dark text on a light background
-    if (!isDarkOnLight(gray, img->width, img->height)) invertGray(gray, img->width * img->height);
-    int total = img->width * img->height;
+    if (!isDarkOnLight(gray, width, height)) invertGray(gray, width * height);
+    int total = width * height;
     stretchPaper(gray, total, calculateOtsuThreshold(gray, total));
     uint8_t threshold = calculateOtsuThreshold(gray, total);
-    uint8_t *bin = buildBinaryMask(gray, img->width, img->height, threshold);
+    uint8_t *bin = buildBinaryMask(gray, width, height, threshold);
     if (!bin) {
         free(gray);
         return NULL;
     }
 
-    despeckleBinary(bin, img->width, img->height);
+    despeckleBinary(bin, width, height);
 
     int compCount = 0;
-    Component *comps = findComponents(bin, img->width, img->height, &compCount);
+    Component *comps = findComponents(bin, width, height, &compCount);
+    if (comps && compCount > 0) {
+        int textHeight = medianComponentHeight(comps, compCount);
+        removeUnderlines(bin, gray, width, height, textHeight);
+
+        // Small letters touch or break at whole pixels: enlarge them and look again
+        int factor = textHeight > 0 && textHeight < SMALL_TEXT ? minInt(4, (SMALL_TEXT + textHeight - 1) / textHeight) : 1;
+        if (factor > 1 && (long)width * height * factor * factor < 100000000L) {
+            uint8_t *large = enlarge(gray, width, height, factor);
+            uint8_t *largeBin = large ? buildBinaryMask(large, width * factor, height * factor, threshold) : NULL;
+            if (largeBin) {
+                free(gray);
+                free(bin);
+                gray = large;
+                bin = largeBin;
+                width *= factor;
+                height *= factor;
+            } else free(large);
+        }
+        free(comps);
+        comps = findComponents(bin, width, height, &compCount);
+    }
     if (!comps || compCount == 0) {
         fprintf(stderr, "Warning: No components found in image\n");
         free(comps);
@@ -733,7 +831,7 @@ CharSequence* segmentPhrase(RawImage *img, SegmenterConfig cfg) {
     }
 
     mergeDiacritics(comps, &compCount);
-    comps = splitWideComponents(comps, &compCount, bin, img->width, img->height);
+    comps = splitWideComponents(comps, &compCount, bin, width, height);
 
     int lineCount = 0;
     Line *lines = assignLines(comps, compCount, &lineCount);
@@ -791,7 +889,7 @@ CharSequence* segmentPhrase(RawImage *img, SegmenterConfig cfg) {
             }
 
             GlyphBox box = { comps[idx].x0, comps[idx].y0, comps[idx].x1, comps[idx].y1 };
-            float *charData = glyphNormalize(gray, img->width, box, threshold, cfg.targetSize);
+            float *charData = glyphNormalize(gray, width, box, threshold, cfg.targetSize);
             if (charData && charSequenceAddChar(seq, charData, cfg.targetSize * cfg.targetSize, box) != 0) free(charData);
         }
 
