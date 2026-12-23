@@ -173,8 +173,9 @@ All compile-time defaults live in `AIHeader.h`. Runtime overrides come from `IO/
 | `WEIGHT_DECAY` | 0.01 | Shrinks weights by learning rate × this per step |
 | `GRAD_CLIP_NORM` | 5.0 | Upper bound for the gradient norm |
 | `TOTAL_PASSES` | 1500 | Most epochs to run |
-| `EARLY_STOP_PASSES` | 60 | Stop after this many epochs without a better validation score |
-| `DECAY_STEP` / `DECAY_RATE` | 300 / 0.5 | Learning rate decay |
+| `EARLY_STOP_PASSES` | 15 | Stop after this many epochs without a better validation score |
+| `DECAY_STEP` / `PNG_DECAY_STEP` | 300 / 12 | Epochs between learning rate decays, static and PNG datasets |
+| `DECAY_RATE` | 0.5 | Learning rate decay factor |
 | `BATCH_SIZE` | 32 | Mini-batch size |
 | `STATIC_NOISE` / `PNG_NOISE` | 0.20 / 0 | Share of pixels flipped while training |
 

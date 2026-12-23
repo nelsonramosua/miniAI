@@ -65,6 +65,7 @@ float trainModel(BaseModel *model, Dataset *train, Dataset *val, Arena *scratch,
     float lr = g_trainConfig.learningRate;
     int numSamples = datasetGetNumSamples(train);
     float noise = train->isStatic ? STATIC_NOISE : PNG_NOISE;
+    int decayStep = train->isStatic ? DECAY_STEP : PNG_DECAY_STEP;
     float result = -1.0f;
     float *batchSamples[BATCH_SIZE];
     int batchLabels[BATCH_SIZE];
@@ -72,7 +73,7 @@ float trainModel(BaseModel *model, Dataset *train, Dataset *val, Arena *scratch,
     printf("--- TRAINING PHASE (%s) [%s] ---\n", train->name, modelTypeName(model->type));
     if (g_trainConfig.verbose)
         printf("[verbose] up to %d passes, batch=%d, initial LR=%.4f, decay every %d passes (x%.1f)\n\n",
-               TOTAL_PASSES, BATCH_SIZE, lr, DECAY_STEP, DECAY_RATE);
+               TOTAL_PASSES, BATCH_SIZE, lr, decayStep, DECAY_RATE);
 
     // Find out now, not after hours of training, that the model cannot be written
     ensureParentDir(saveFile);
@@ -107,7 +108,7 @@ float trainModel(BaseModel *model, Dataset *train, Dataset *val, Arena *scratch,
             count = 0;
         }
 
-        if (pass % DECAY_STEP == 0) lr *= DECAY_RATE;
+        if (pass % decayStep == 0) lr *= DECAY_RATE;
 
         if (val && (pass % VAL_INTERVAL == 0 || pass == TOTAL_PASSES)) {
             Metrics m;
@@ -130,7 +131,7 @@ float trainModel(BaseModel *model, Dataset *train, Dataset *val, Arena *scratch,
                 printf("No improvement for %d passes, stopping.\n", EARLY_STOP_PASSES);
                 break;
             }
-        } else if (!val && (pass % DECAY_STEP == 0 || (g_trainConfig.verbose && pass % 100 == 0))) {
+        } else if (!val && (pass % decayStep == 0 || (g_trainConfig.verbose && pass % 100 == 0))) {
             printf("Pass %d/%d | Avg Loss: %.6f | LR: %.6f\n", pass, TOTAL_PASSES, sampleLoss(model, train, scratch), lr);
         }
     }

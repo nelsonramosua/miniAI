@@ -916,10 +916,11 @@ void tensorSoftmax(Tensor *out, Tensor *in) {
 
 // Training Configuration
 #define TOTAL_PASSES    1500     // Most epochs to run
-#define DECAY_STEP      300      // Epochs between LR decays
+#define DECAY_STEP      300      // Epochs between LR decays, static datasets
+#define PNG_DECAY_STEP  12       // The same for PNG datasets
 #define DECAY_RATE      0.5f     // LR decay factor
 #define VAL_INTERVAL      5      // Epochs between validation checks
-#define EARLY_STOP_PASSES 60     // Stop after this many epochs without improvement
+#define EARLY_STOP_PASSES 15     // Stop after this many epochs without improvement
 #define BATCH_SIZE      32       // mini-batch size
 
 // Testing

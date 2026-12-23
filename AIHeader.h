@@ -13,7 +13,8 @@
 #define GRAD_CLIP_NORM  5.0f     // Upper bound for the norm of the whole gradient
 
 #define TOTAL_PASSES    1500     // Upper bound; with validation fonts training stops much earlier
-#define DECAY_STEP      300      // Decay 5 times
+#define DECAY_STEP      300      // Static datasets: passes between learning rate decays
+#define PNG_DECAY_STEP  12       // The same for PNG datasets, where one pass is over 1,000 batches
 #define DECAY_RATE      0.5f
 // Share of pixels flipped while training. Static datasets have one sample per class, so noise is
 // their only variation; on PNG datasets it costs far more accuracy than it brings.
@@ -23,7 +24,7 @@
 #define BATCH_SIZE      32       // mini-batch size
 
 #define VAL_INTERVAL      5      // passes between validation checks
-#define EARLY_STOP_PASSES 60     // stop after this many passes without a better validation score
+#define EARLY_STOP_PASSES 15     // stop after this many passes without a better validation score
 #define LOSS_SAMPLES      50     // samples behind the loss shown while training
 
 // Changes whenever glyphNormalize() output changes; models only fit the version they trained on
