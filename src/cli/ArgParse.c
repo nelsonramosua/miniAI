@@ -281,11 +281,11 @@ CommandArgs parseArgs(int argc, char **argv) {
     // Determine useStatic if not specified
     // Logic:
     // - If --image provided: default to PNG (realistic testing)
-    // - If recognize command: always PNG (needs PNG models)
+    // - If recognize or eval command: PNG (they read images)
     // - If --data specified: PNG
     // - Otherwise: static (faster training/testing)
     if (args.useStatic == -1) {
-        if (args.command == CMD_RECOGNIZE || args.dataPath != NULL || args.imageFile != NULL) {
+        if (args.command == CMD_RECOGNIZE || args.command == CMD_EVAL || args.dataPath != NULL || args.imageFile != NULL) {
             args.useStatic = 0;  // PNG
         } else {
             args.useStatic = 1;  // Static by default for train/test/benchmark without images
