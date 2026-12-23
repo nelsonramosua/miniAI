@@ -111,6 +111,15 @@ static float fit(const float *logs, const int *classOf, int blank, int columns, 
     return addLogs(now[states - 1], now[states - 2]);
 }
 
+// The list ignores case, so it cannot tell that poInts is points
+static int hasStrayCapital(const char *word, int length) {
+    for (int i = 1; i + 1 < length; i++) {
+        unsigned char before = (unsigned char)word[i - 1], after = (unsigned char)word[i + 1];
+        if (word[i] == 'I' && isLetter(before) && !isUpper(before) && isLetter(after) && !isUpper(after)) return 1;
+    }
+    return 0;
+}
+
 // Puts the best listed word near `word` in `best` and returns its length
 static int nearestWord(const float *logs, const BaseModel *model, const int *classOf, int columns, int from, int to,
                        const char *word, int length, char *best) {
@@ -147,7 +156,7 @@ static int nearestWord(const float *logs, const BaseModel *model, const int *cla
                         memcpy(s.word, near[n].word, (size_t)at);
                         if (change != REMOVE) s.word[at] = c;
                         memcpy(s.word + at + (change != REMOVE), near[n].word + at + skip, (size_t)(near[n].length - at - skip));
-                        int listed = wordsKnow(s.word, s.length);
+                        int listed = wordsKnow(s.word, s.length) && !hasStrayCapital(s.word, s.length);
                         if (round == 1 && !listed) continue;
                         s.score = fit(logs, classOf, blank, columns, from, to, s.word, s.length);
                         float value = s.score + bonus - EDIT_PENALTY * (float)round;
@@ -225,7 +234,7 @@ int wordsRepair(const float *scores, const BaseModel *model, int columns, char *
         int old = end - i, now = old;
         const char *word = *text + i;
         if (digits == 1 && old >= SHORTEST && old <= LONGEST && spellOut(word, old, digit, best)) word = best;
-        else if (letters == length && old >= SHORTEST && old <= LONGEST && digits < 2 && !clear && !wordsKnow(word, old)) {
+        else if (letters == length && old >= SHORTEST && old <= LONGEST && digits < 2 && !clear && (!wordsKnow(word, old) || hasStrayCapital(word, old))) {
             int from = i > 0 ? start[i - 1] + 1 : 0, to = end < length ? start[end] : columns;
             // The character before may go on for some columns
             while (i > 0 && from < to && isBest(logs, classes, columns, from, classOf[(unsigned char)(*text)[i - 1]])) from++;
