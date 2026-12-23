@@ -607,7 +607,7 @@ columns can spell the right text, so training needs only the text, not where eac
 `--photo` evens out the light, removes what surrounds the sheet, straightens it by its ruled lines, erases those lines
 and levels each line of text by its letters (`src/image/Page.c`). The sheet should be clearly brighter than the table.
 Leave it out for screenshots, and for flat scans, which read as well without it. On 12 photographed receipts (CORD) not
-used for tuning it finds 60% of the words, and 64% of what it prints is right. It does not read handwriting.
+used for tuning it finds 64% of the words, and 64% of what it prints is right. It does not read handwriting.
 
 ### 5. Hyperparameter Benchmarking
 
