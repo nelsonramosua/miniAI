@@ -16,7 +16,9 @@ static int evalPhrases(const CommandArgs *args, BaseModel *model, Arena *scratch
     FILE *f = fopen(labels, "r");
     if (!f) { fprintf(stderr, "Error: Could not open %s\n", labels); return 1; }
 
-    int dirLen = (int)(strrchr(labels, '/') - labels);
+    const char *slash = strrchr(labels, '/');
+    const char *dir = slash ? labels : ".";
+    int dirLen = slash ? (int)(slash - labels) : 1;
     const char *wantedData = args->dataset == DATASET_SPEC_DIGITS ? "digits" : "alpha";
     int edits[3] = {0}, editsNoCase[3] = {0}, chars[3] = {0}, phrases[3] = {0};
     int failed = 0;
@@ -39,7 +41,7 @@ static int evalPhrases(const CommandArgs *args, BaseModel *model, Arena *scratch
         // Only images below the folder of the labels file
         if (image[0] == '/' || strstr(image, "..")) { fprintf(stderr, "Error: %s must stay inside its folder\n", image); failed = 1; continue; }
         char path[1024];
-        snprintf(path, sizeof(path), "%.*s/%s", dirLen, labels, image);
+        snprintf(path, sizeof(path), "%.*s/%s", dirLen, dir, image);
         RawImage *img = imageLoad(path);
         if (!img) { fprintf(stderr, "Error: Could not load %s\n", path); failed = 1; continue; }
         CharSequence *seq = segmentPhrase(img, defaultSegmenterConfig(args->gridSize));
@@ -73,6 +75,12 @@ int cmdEval(const CommandArgs *args) {
     Dataset *ds = NULL, *view = NULL;
     int result = 1;
     if (!perm || !scratch) { fprintf(stderr, "Error: Could not allocate memory\n"); goto cleanup; }
+
+    if (args->phrasesFile) {   // only the lines: no dataset needed
+        BaseModel *reader = openTrainedModel(args, perm);
+        if (reader) result = evalPhrases(args, reader, scratch, args->phrasesFile, args->phrasesFile);
+        goto cleanup;
+    }
 
     ds = openDataset(args);
     if (!ds) goto cleanup;
