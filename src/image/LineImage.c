@@ -255,9 +255,8 @@ static int layOut(Layout *l, GlyphBox area) {
     return columns;
 }
 
-GlyphBox* findTextLines(const uint8_t *gray, int width, int height, int *count) {
+static GlyphBox* layOutPage(const uint8_t *gray, int width, int height, int darkOnLight, int threshold, int *count) {
     size_t total = (size_t)width * (size_t)height;
-    int darkOnLight = isDarkOnLight(gray, width, height), threshold = calculateOtsuThreshold(gray, width * height);
     uint8_t *ink = malloc(total);
     Layout l = { .ink = ink, .width = width, .lines = malloc(16 * sizeof(GlyphBox)), .room = 16 };
     *count = 0;
@@ -269,4 +268,12 @@ GlyphBox* findTextLines(const uint8_t *gray, int width, int height, int *count) 
     if (!ink || l.failed) { free(l.lines); return NULL; }
     *count = l.count;
     return l.lines;
+}
+
+GlyphBox* findTextLines(const uint8_t *gray, int width, int height, int *count) {
+    return layOutPage(gray, width, height, isDarkOnLight(gray, width, height), calculateOtsuThreshold(gray, width * height), count);
+}
+
+GlyphBox* layOutInk(const uint8_t *page, int width, int height, int *count) {
+    return layOutPage(page, width, height, 1, 127, count);
 }
