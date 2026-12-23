@@ -9,6 +9,7 @@
 #include "../../headers/image/LineImage.h"
 #include "../../headers/core/Ctc.h"
 #include "../../headers/core/models/LineReader.h"
+#include "../../headers/utils/TextEncoding.h"
 #include "../../headers/image/ImagePreprocess.h"
 #include "../../headers/image/Segmenter.h"
 #include "../../headers/image/Glyph.h"
@@ -1446,6 +1447,29 @@ int testLineLayers(void) {
     return g_failed;
 }
 
+int testTextEncoding(void) {
+    suiteBegin("Text encoding");
+    char *text = textFromUtf8("Ação — 5 €"), *back = text ? textToUtf8(text) : NULL;
+    EXPECT(text && strlen(text) == 10, "one byte per character");
+    EXPECT(back && strcmp(back, "Ação — 5 €") == 0, "UTF-8 survives the round trip");
+    EXPECT(text && editDistance(text, "A\307\303O \227 5 \200", 1) == 0, "case is ignored for accented letters too");
+    free(text);
+    free(back);
+    text = textFromUtf8("“It’s” 1–2…");
+    EXPECT(text && strcmp(text, "\"It's\" 1-2...") == 0, "marks that look alike become one");
+    free(text);
+    text = textFromUtf8("a\xE2\x82");
+    EXPECT(text && text[0] == 'a' && text[1] == TEXT_UNKNOWN, "a cut sequence is not read past its end");
+    free(text);
+    text = textFromUtf8("日b");
+    EXPECT(text && text[0] == TEXT_UNKNOWN && strcmp(text + 1, "b") == 0, "characters it cannot hold are marked");
+    free(text);
+    int known = 1;
+    for (const char *c = CHARMAP_LINES; *c; c++) known &= strchr(c + 1, *c) == NULL;
+    EXPECT(known && strlen(CHARMAP_LINES) == 133 && strlen(CHARMAP_LINES) < MODEL_CHARMAP_MAX, "every character has one class");
+    return g_failed;
+}
+
 int testLineImages(void) {
     suiteBegin("Line images");
     enum { W = 60, H = 70 };
@@ -1543,6 +1567,7 @@ int runAllTests(void) {
     testWordContext();
     testCtc();
     testLineLayers();
+    testTextEncoding();
     testLineImages();
 
     printf("\n========================================\n");

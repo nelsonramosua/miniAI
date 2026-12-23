@@ -2,6 +2,7 @@
 #include "../../../headers/cli/Common.h"
 #include "../../../headers/dataset/Metrics.h"
 #include "../../../headers/core/models/LineReader.h"
+#include "../../../headers/utils/TextEncoding.h"
 #include "../../../headers/image/ImageLoader.h"
 #include "../../../AIHeader.h"
 #include <ctype.h>
@@ -45,7 +46,7 @@ static int evalPhrases(const CommandArgs *args, BaseModel *model, Arena *scratch
         snprintf(path, sizeof(path), "%.*s/%s", dirLen, dir, image);
         RawImage *img = imageLoad(path);
         if (!img) { fprintf(stderr, "Error: Could not load %s\n", path); failed = 1; continue; }
-        char *read;
+        char *read, *expected = textFromUtf8(text);
         if (model->type == MODEL_LINE) {
             read = lineReaderReadImage(model, img, scratch, NULL);
         } else {
@@ -55,14 +56,17 @@ static int evalPhrases(const CommandArgs *args, BaseModel *model, Arena *scratch
             if (seq) freeCharSequence(seq);
         }
         imageFree(img);
-        if (!read) { failed = 1; continue; }
+        char *shown = read ? textToUtf8(read) : NULL;
+        if (!read || !expected || !shown) { failed = 1; free(read); free(expected); free(shown); continue; }
 
-        edits[g] += editDistance(text, read, 0);
-        editsNoCase[g] += editDistance(text, read, 1);
-        chars[g] += (int)strlen(text);
+        edits[g] += editDistance(expected, read, 0);
+        editsNoCase[g] += editDistance(expected, read, 1);
+        chars[g] += (int)strlen(expected);
         phrases[g]++;
-        if (args->verbose) printf("  %-28s \"%s\" -> \"%s\"\n", image, text, read);
+        if (args->verbose) printf("  %-28s \"%s\" -> \"%s\"\n", image, text, shown);
         free(read);
+        free(expected);
+        free(shown);
     }
     fclose(f);
 

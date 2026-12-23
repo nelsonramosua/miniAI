@@ -4,6 +4,7 @@
 #include "../../../headers/dataset/TestUtils.h"
 #include "../../../headers/core/ModelInterface.h"
 #include "../../../headers/core/models/LineReader.h"
+#include "../../../headers/utils/TextEncoding.h"
 #include "../../../headers/image/ImageLoader.h"
 #include "../../../headers/image/Segmenter.h"
 #include "../../../AIHeader.h"
@@ -18,9 +19,15 @@ static int recognizeLines(const CommandArgs *args, BaseModel *model, Arena *scra
     char *text = lineReaderReadImage(model, img, scratch, &confidences);
     imageFree(img);
     if (!text) { fprintf(stderr, "Error: Could not read the image\n"); return 1; }
-    printf("\n%s\n", text);
+    char *shown = textToUtf8(text);
+    if (shown) printf("\n%s\n", shown);
+    free(shown);
     for (int i = 0; args->verbose && text[i]; i++)
-        if (text[i] != ' ' && text[i] != '\n') printf("%3d |  %c   |   %.2f%%\n", i, text[i], confidences[i] * 100);
+        if (text[i] != ' ' && text[i] != '\n') {
+            char *one = textToUtf8((char[]){ text[i], '\0' });
+            if (one) printf("%3d |  %s   |   %.2f%%\n", i, one, confidences[i] * 100);
+            free(one);
+        }
     free(text);
     free(confidences);
     return 0;

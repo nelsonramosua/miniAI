@@ -15,8 +15,8 @@ typedef enum {
 } ModelType;
 
 #define MODEL_MAGIC 0x4D494E49      // "MINI" in ASCII
-#define MODEL_FILE_VERSION 2
-#define MODEL_CHARMAP_MAX 128
+#define MODEL_FILE_VERSION 3
+#define MODEL_CHARMAP_MAX 256
 
 // Start of a .bin file. The layers and weights follow, so a file describes itself completely.
 typedef struct {

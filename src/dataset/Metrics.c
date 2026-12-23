@@ -86,6 +86,11 @@ void metricsFree(Metrics *m) {
     m->confusion = NULL;
 }
 
+// tolower() for Windows-1252, whatever the locale
+static int lower(int c) {
+    return c >= 0xC0 && c <= 0xDE && c != 0xD7 ? c + 32 : c < 0x80 ? tolower(c) : c;
+}
+
 int editDistance(const char *a, const char *b, int ignoreCase) {
     size_t la = strlen(a), lb = strlen(b);
     int *row = malloc((lb + 1) * sizeof(int));
@@ -97,7 +102,7 @@ int editDistance(const char *a, const char *b, int ignoreCase) {
         row[0] = (int)i;
         for (size_t j = 1; j <= lb; j++) {
             int ca = (unsigned char)a[i - 1], cb = (unsigned char)b[j - 1];
-            if (ignoreCase) { ca = tolower(ca); cb = tolower(cb); }
+            if (ignoreCase) { ca = lower(ca); cb = lower(cb); }
             int best = diagonal + (ca != cb);
             if (row[j] + 1 < best) best = row[j] + 1;
             if (row[j - 1] + 1 < best) best = row[j - 1] + 1;
