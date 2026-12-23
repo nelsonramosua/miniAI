@@ -26,6 +26,7 @@ static Tensor* denseBackward(Layer *self, Tensor *dOut, Arena *scratch, int need
     Tensor *in = self->input;
     int batch = in->rows;
     long work = (long)batch * w->rows * w->cols;
+    (void)work;   // only the OpenMP pragmas use it
 
     // dW = in^T * dOut. Each thread owns some rows of W, so the result does not depend on thread count.
     #pragma omp parallel for schedule(static) if (work > PARALLEL_MIN_WORK)

@@ -268,6 +268,16 @@ static int medianComponentHeight(const Component *comps, int count) {
     return median;
 }
 
+// Merges component `part` into `base`; the last component takes the free place
+static void mergeInto(Component *comps, int *count, int base, int part) {
+    comps[base].x0 = minInt(comps[base].x0, comps[part].x0);
+    comps[base].y0 = minInt(comps[base].y0, comps[part].y0);
+    comps[base].x1 = maxInt(comps[base].x1, comps[part].x1);
+    comps[base].y1 = maxInt(comps[base].y1, comps[part].y1);
+    comps[base].area += comps[part].area;
+    comps[part] = comps[--*count];
+}
+
 static void mergeDiacritics(Component *comps, int *count) {
     int n = *count;
     if (n <= 1) return;
@@ -277,12 +287,13 @@ static void mergeDiacritics(Component *comps, int *count) {
     
     // Pass 1: Only merge dots/accents that are DIRECTLY ABOVE a base glyph (for i, j, accents)
     int accentMaxH = maxInt(4, medianH / 3);  // More restrictive: dots are tiny
-    for (int i = 0; i < n; i++) {
+    int i = 0;
+    while (i < n) {
         int hi = comps[i].y1 - comps[i].y0 + 1;
         int wi = comps[i].x1 - comps[i].x0 + 1;
         
         // Only consider very small, roughly square components (dots)
-        if (hi > accentMaxH || wi > accentMaxH) continue;
+        if (hi > accentMaxH || wi > accentMaxH) { i++; continue; }
 
         int best = -1;
         int bestScore = 999999;
@@ -313,26 +324,18 @@ static void mergeDiacritics(Component *comps, int *count) {
             }
         }
 
-        if (best >= 0) {
-            comps[best].x0 = minInt(comps[best].x0, comps[i].x0);
-            comps[best].y0 = minInt(comps[best].y0, comps[i].y0);
-            comps[best].x1 = maxInt(comps[best].x1, comps[i].x1);
-            comps[best].y1 = maxInt(comps[best].y1, comps[i].y1);
-            comps[best].area += comps[i].area;
-
-            comps[i] = comps[n - 1];
-            n--;
-            i--;
-        }
+        if (best >= 0) mergeInto(comps, &n, best, i);
+        else i++;
     }
 
     // Pass 2: Merge only truly tiny fragments (anti-aliasing artifacts, < 8 pixels)
     int tinyArea = maxInt(8, medianH);  // Much smaller threshold
-    for (int i = 0; i < n; i++) {
+    i = 0;
+    while (i < n) {
         int wi = comps[i].x1 - comps[i].x0 + 1;
         int hi = comps[i].y1 - comps[i].y0 + 1;
         // Must be tiny in both area AND dimensions
-        if (comps[i].area > tinyArea || wi > 2 || hi > 2) continue;
+        if (comps[i].area > tinyArea || wi > 2 || hi > 2) { i++; continue; }
 
         int best = -1;
         for (int j = 0; j < n; j++) {
@@ -351,17 +354,8 @@ static void mergeDiacritics(Component *comps, int *count) {
             break;
         }
 
-        if (best >= 0) {
-            comps[best].x0 = minInt(comps[best].x0, comps[i].x0);
-            comps[best].y0 = minInt(comps[best].y0, comps[i].y0);
-            comps[best].x1 = maxInt(comps[best].x1, comps[i].x1);
-            comps[best].y1 = maxInt(comps[best].y1, comps[i].y1);
-            comps[best].area += comps[i].area;
-
-            comps[i] = comps[n - 1];
-            n--;
-            i--;
-        }
+        if (best >= 0) mergeInto(comps, &n, best, i);
+        else i++;
     }
 
     // Pass 3: DISABLED - thin stroke merge was too aggressive

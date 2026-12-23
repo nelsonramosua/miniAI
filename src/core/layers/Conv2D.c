@@ -58,6 +58,7 @@ static Tensor* convBackward(Layer *self, Tensor *dOut, Arena *scratch, int needI
     int batch = dOut->rows;
     size_t patchSize = (size_t)s.rows * s.positions;
     long work = (long)batch * s.filters * (long)patchSize;
+    (void)work;   // only the OpenMP pragmas use it
 
     // dW = dOut * patches^T. Threads split the filters, so the result does not depend on thread count.
     #pragma omp parallel for schedule(static) if (work > PARALLEL_MIN_WORK)

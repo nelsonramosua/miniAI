@@ -36,6 +36,8 @@ static int evalPhrases(const CommandArgs *args, BaseModel *model, Arena *scratch
         if (g == 3) { fprintf(stderr, "Error: unknown font group '%s' in %s\n", fonts, labels); failed = 1; continue; }
         if (args->split != SPLIT_ALL && (int)args->split != g) continue;
 
+        // Only images below the folder of the labels file
+        if (image[0] == '/' || strstr(image, "..")) { fprintf(stderr, "Error: %s must stay inside its folder\n", image); failed = 1; continue; }
         char path[1024];
         snprintf(path, sizeof(path), "%.*s/%s", dirLen, labels, image);
         RawImage *img = imageLoad(path);

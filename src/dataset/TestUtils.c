@@ -4,6 +4,7 @@
 #include "../../headers/core/Optim.h"
 #include "../../headers/utils/Utils.h"
 #include "../../AIHeader.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,6 +29,7 @@ static float sampleLoss(BaseModel *model, Dataset *ds, Arena *scratch) {
 
         arenaReset(scratch);
         Tensor *input = tensorAlloc(scratch, ds->inputSize, 1);
+        if (!input) break;
         memcpy(input->data, sample, (size_t)ds->inputSize * sizeof(float));
         total += modelComputeLoss(model, modelForward(model, input, scratch), label, scratch);
         count++;
@@ -45,6 +47,20 @@ static void ensureParentDir(const char *path) {
     mkdir(dir, 0755);  // fails harmlessly if it exists; a real problem shows up when saving
 }
 
+// Whether `path` can be created or overwritten. Leaves an existing file as it is and creates none.
+static int canWrite(const char *path) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
+    if (fd >= 0) {
+        close(fd);
+        unlink(path);
+        return 1;
+    }
+    fd = errno == EEXIST ? open(path, O_WRONLY) : -1;
+    if (fd < 0) return 0;
+    close(fd);
+    return 1;
+}
+
 float trainModel(BaseModel *model, Dataset *train, Dataset *val, Arena *scratch, const char *saveFile) {
     float lr = g_trainConfig.learningRate;
     int numSamples = datasetGetNumSamples(train);
@@ -60,12 +76,7 @@ float trainModel(BaseModel *model, Dataset *train, Dataset *val, Arena *scratch,
 
     // Find out now, not after hours of training, that the model cannot be written
     ensureParentDir(saveFile);
-    if (!val && access(saveFile, F_OK) != 0) {
-        FILE *probe = fopen(saveFile, "wb");
-        if (!probe) { fprintf(stderr, "Error: Could not write to %s\n", saveFile); return -1.0f; }
-        fclose(probe);
-        remove(saveFile);
-    }
+    if (!val && !canWrite(saveFile)) { fprintf(stderr, "Error: Could not write to %s\n", saveFile); return -1.0f; }
 
     int *indices = malloc((size_t)numSamples * sizeof(int));
     if (!indices) { fprintf(stderr, "Error: Could not allocate indices array\n"); return -1.0f; }

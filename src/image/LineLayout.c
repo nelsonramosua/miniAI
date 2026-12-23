@@ -70,6 +70,7 @@ void lineLayoutRescore(float *probs, const GlyphBox *boxes, int n, const char *c
     // Some glyph stands on the baseline, and some glyph is as tall as a capital or as an 'x'
     LineFit best = { 0 };
     float bestScore = -INFINITY;
+    int found = 0;
     for (int b = 0; b < n; b++) {
         int seen = 0;
         for (int k = 0; k < b && !seen; k++) seen = boxes[k].y1 == boxes[b].y1;
@@ -83,12 +84,12 @@ void lineLayoutRescore(float *probs, const GlyphBox *boxes, int n, const char *c
                 LineFit fits[2] = { { (float)(boxes[b].y1 + 1), height, x }, { (float)(boxes[b].y1 + 1), height / x, x } };
                 for (int f = 0; f < 2; f++) {
                     float score = lineScore(probs, boxes, n, charMap, classes, fits[f]);
-                    if (score > bestScore) { bestScore = score; best = fits[f]; }
+                    if (score > bestScore) { bestScore = score; best = fits[f]; found = 1; }
                 }
             }
         }
     }
-    if (bestScore == -INFINITY) return;
+    if (!found) return;
 
     for (int i = 0; i < n; i++) {
         float *row = probs + i * classes;

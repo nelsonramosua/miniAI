@@ -189,7 +189,7 @@ HOGDescriptor hogCompute(float *grayImage, int width, int height, HOGConfig cfg)
     
     // Allocate cell histograms
     int numCells = numCellsX * numCellsY;
-    float *cellHistograms = (float*)malloc(numCells * cfg.numBins * sizeof(float));
+    float *cellHistograms = (float*)malloc((size_t)numCells * (size_t)cfg.numBins * sizeof(float));
     if (!cellHistograms) {
         free(result.features);
         free(magnitude);
