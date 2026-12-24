@@ -48,21 +48,31 @@ onmessage = ({ data }) => {
   last = last.then(() => new Promise(next => setTimeout(next))).then(() => answer(data));   // hears newer requests first
 };
 
-async function answer({ id, model, pixels, width, height, letter, lists }) {
+async function answer({ id, model, pixels, width, height, letter, lists, save }) {
   let running = false;
   try {
     if (lists && id < newest) throw new Error('A newer image took its place.');
     const ai = await ready;
-    await use(ai, model);
-    if (!letter) await (language ??= useLanguage(ai)).catch(() => { language = null; });   // as with words, reading works without it; tried again next time
+    if (!save) await use(ai, model);
+    if (!letter && !save) await (language ??= useLanguage(ai)).catch(() => { language = null; });   // as with words, reading works without it; tried again next time
     if (lists) await useWords(ai, lists).catch(() => {});   // reading works without them
     const input = ai._malloc(width * height * 4);
     if (!input) throw new Error('This image is too large for this device.');
     postMessage({ id, started: true });
     running = true;
     ai.HEAPU8.set(new Uint8Array(pixels), input);
+    if (save) {   // the image read last for the page, as a document
+      const saved = ai.ccall('webSavePdf', 'number', ['string', 'number', 'number', 'number', 'number'], ['/page.pdf', input, width, height, save.dpi]);
+      ai._free(input);
+      running = false;
+      if (!saved) throw new Error('The PDF could not be made.');
+      const pdf = ai.FS.readFile('/page.pdf');
+      ai.FS.unlink('/page.pdf');
+      postMessage({ id, pdf }, [pdf.buffer]);
+      return;
+    }
     const started = performance.now();
-    const output = letter ? ai._webNameLetter(input, width, height) : ai._webRead(input, width, height);
+    const output = letter ? ai._webNameLetter(input, width, height) : ai._webRead(input, width, height, lists ? 1 : 0);
     const time = performance.now() - started, result = output ? JSON.parse(ai.UTF8ToString(output)) : null;
     ai._free(output);
     ai._free(input);

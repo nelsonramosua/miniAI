@@ -5,6 +5,7 @@
  * JavaScript (worker.js) loads a model once and then hands over the pixels of one image at a time.
  */
 #include "../../headers/core/Language.h"
+#include "../../headers/core/SearchablePdf.h"
 #include "../../headers/core/Words.h"
 #include "../../headers/core/ModelInterface.h"
 #include "../../headers/core/models/LineReader.h"
@@ -28,6 +29,10 @@ TrainingConfig g_trainConfig = { .hiddenSize = DEFAULT_HIDDEN, .learningRate = D
 
 static Arena *memory, /**< Keeps the model */ *scratch;  ///< Working memory
 static BaseModel *model;  ///< The model in use, or NULL
+static TextLine *kept;    ///< Lines of the last reading that was to be kept, for webSavePdf(), or NULL
+static int keptCount;     ///< How many
+static int keptWidth;     ///< Width of the image they were read on
+static int keptHeight;    ///< Height of that image
 
 /**
  * Opens a model, which replaces the one before. That one is gone either way.
@@ -122,15 +127,40 @@ char* webNameLetter(uint8_t *rgba, int width, int height) {
  * Reads an image.
  * @param rgba  Pixels, 4 bytes each; stay with the caller.
  * @param width,height  Size of the image.
+ * @param keep  1 to keep the lines for webSavePdf(), in place of those kept before.
  * @return JSON to free(): "lines", or "text" and "cuts" from networks that read letters. NULL on failure.
  */
-char* webRead(uint8_t *rgba, int width, int height) {
+char* webRead(uint8_t *rgba, int width, int height, int keep) {
     if (!model) return NULL;
     RawImage img = { .width = width, .height = height, .channels = 4, .data = rgba };
     if (model->type != MODEL_LINE) return readLetters(&img);
     int count = 0;
     TextLine *lines = lineReaderReadAny(model, &img, scratch, &count);
     char *json = lines ? textLinesToJson(lines, count, width, height) : NULL;
-    textLinesFree(lines, count);
+    if (keep) {
+        textLinesFree(kept, keptCount);
+        kept = lines;
+        keptCount = lines ? count : 0;
+        keptWidth = width;
+        keptHeight = height;
+    } else textLinesFree(lines, count);
     return json;
+}
+
+/**
+ * Writes the image of the last kept reading as a PDF document whose text can be searched.
+ * @param path  Where to.
+ * @param rgba  Its pixels, 4 bytes each. Changed: they become 3 bytes each.
+ * @param width,height  Size of the image.
+ * @param dpi  Pixels per inch, or 0 if not known.
+ * @return 1 on success, 0 on failure or if the last kept reading is of an image of another size.
+ */
+int webSavePdf(const char *path, uint8_t *rgba, int width, int height, float dpi) {
+    if (!kept || width != keptWidth || height != keptHeight) return 0;
+    for (size_t i = 0; i < (size_t)width * (size_t)height; i++) memmove(rgba + 3 * i, rgba + 4 * i, 3);
+    RawImage img = { .width = width, .height = height, .channels = 3, .data = rgba };
+    SearchablePdf *pdf = pdfCreate(path);
+    if (!pdf) return 0;
+    int failed = pdfAddPage(pdf, &img, NULL, dpi, kept, keptCount) != 0;
+    return (pdfClose(pdf) == 0) && !failed;
 }
