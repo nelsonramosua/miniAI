@@ -42,6 +42,7 @@ miniAI/
 │   │   ├── Ctc.c              # Loss and reading for lines without letter positions
 │   │   ├── Language.c         # Settles look-alikes by what usually follows (CTC beam search)
 │   │   ├── Words.c            # Settles words with a list of known ones
+│   │   ├── SearchablePdf.c    # PDF documents with the text that was read
 │   │   ├── layers/            # Dense.c, Conv2D.c, MaxPool.c, Activations.c, LineLayers.c; Layer.c
 │   │   └── models/
 │   │       ├── Sequential.c   # Training, prediction and model files for any list of layers
@@ -62,7 +63,7 @@ miniAI/
 │   │   ├── WordContext.c      # Lookalikes (l/I/1, O/0) from the rest of the word
 │   │   ├── LineImage.c        # Normalizes lines of text; columns and reading order
 │   │   ├── ScreenText.c       # Finds text among panels, buttons and pictures
-│   │   ├── Page.c             # Photographs of paper: light, straightening, ruled lines
+│   │   ├── Page.c             # Photographs of paper; PageLight.c, PageRules.c and PageText.c do the parts
 │   │   └── HOG.c              # Gradient histograms (not connected to any model yet)
 │   ├── utils/                 # Random.c, TextEncoding.c (UTF-8), Utils.c
 │   ├── web/WebApi.c           # Functions for the browser (make web)
@@ -74,7 +75,7 @@ miniAI/
 │   ├── fonts/, lines/         # Fonts (make fonts) and lines of text (make lines), not in git
 │   ├── models/                # Trained models (.bin), language.bin (make language), words.txt (make words)
 │   ├── configs/               # Best settings found by benchmark
-│   └── external/stb_image.h   # PNG decoder
+│   └── external/              # stb_image.h, stb_image_write.h: image decoder and encoder
 │
 ├── tools/                     # Python, only to prepare data and documentation
 │   ├── downloadFonts.py       # Fonts for training, listed in googleFonts.tsv (make fonts)
@@ -85,7 +86,10 @@ miniAI/
 │   ├── captureScreens.py      # Labelled lines from real web pages, listed in screenPages.tsv
 │   ├── generatePhrases.py     # Test phrases
 │   ├── generateChars.py       # PNG letters in one font
+│   ├── realLines.py           # Labelled lines cut out of real photographs
 │   ├── averageModels.py       # Average of two models
+│   ├── growModel.py           # Makes a trained line reader larger, to train it further
+│   ├── shrinkModel.py         # Stores its weights in 8 bits
 │   └── drawDiagrams.py        # The diagrams (make diagrams)
 │
 ├── .github/workflows/         # CI, releases, documentation (docs/) and website with the demo (website/)
@@ -245,6 +249,32 @@ All compile-time defaults live in `AIHeader.h`. Runtime overrides come from `IO/
 | `DECAY_RATE` | 0.5 | Learning rate decay factor |
 | `BATCH_SIZE` | 32 | Mini-batch size |
 | `STATIC_NOISE` / `PNG_NOISE` | 0.20 / 0 | Share of pixels flipped while training |
+
+---
+
+## Tests
+
+`make unit-tests` builds and runs 417 checks, one file per area in `src/tests/`:
+
+| Part | What is tested |
+|---|---|
+| **Arena, Tensor, Grad, Shuffle** | Alignment, overflow, reset; products, softmax and initialization against known values; derivatives |
+| **FeedForward, CNN** | Shapes, finite outputs, falling loss, saving and opening |
+| **Layers, Gradient check, Optimizers** | Each layer's backpropagation against finite differences; AdamW and SGD steps; gradient clipping |
+| **Model file, Training checkpoint** | Exact round trip; damaged, old and mismatched files are refused; the best weights are kept |
+| **Dataset split** | No font is in two of training, validation and test |
+| **CTC, Line layers** | Loss against adding up every path; gradients; reading |
+| **Image loading, Image preprocessing, Contrast, Line layout** | Transparent images; threshold, polarity, normalization; upper and lower case |
+| **Word context, Lookalikes, Language, Known words, Lone shapes, Text encoding** | l/I/1 and O/0; doubtful words and digits inside them; UTF-8 |
+| **Text on screens, Line images, Lines and their places, Pages on their side** | Panels, buttons, columns, reading order, JSON; turned pages |
+| **Photographed pages** | Uneven light, slopes, ruled lines, text cut out without losing thin strokes or commas |
+
+To look for memory errors too, as every pull request does:
+
+```bash
+make clean
+make unit-tests CFLAGS="-g -O1 -fopenmp -fsanitize=address,undefined"
+```
 
 ---
 
