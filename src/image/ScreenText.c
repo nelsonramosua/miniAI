@@ -227,7 +227,7 @@ static int letterOf(const Group *groups, int n, int mark, int usual) {
     for (int i = 0; i < n && groups[i].box.x0 - m.x1 <= MAX_LETTER; i++) {
         GlyphBox b = groups[i].box;
         int aside = maxI(0, maxI(b.x0 - m.x1, m.x0 - b.x1)), above = maxI(0, maxI(b.y0 - m.y1, m.y0 - b.y1));
-        if (i == mark || isPicture(&groups[i], usual) || aside > heightOf(b) || !isMarkOf(m, b)) continue;
+        if (i == mark || isPicture(&groups[i], usual) || aside * 2 > maxI(heightOf(b), usual) * 3 || !isMarkOf(m, b)) continue;
         int distance = aside + 2 * above;
         if (best < 0 || distance < nearest) { best = i; nearest = distance; }
     }
@@ -252,8 +252,10 @@ static int joinGroups(Group *groups, int n, int *parent, int usual, Join how) {
                 continue;
             }
             int gap = b.x0 - a.x1, high = maxI(heightOf(a), heightOf(b));
-            // Words may be further apart; what stands above or below is not beside
-            if (gap * 4 >= -high && gap * 2 <= high * (how == JOIN_WORDS ? 3 : 2) && sideBySide(a, b)) unite(parent, i, k);
+            // Words may be further apart, above all in code, where a space is as wide as a letter. What stands
+            // above or below is not beside.
+            int most = how == JOIN_WORDS ? 2 * maxI(high, usual) : high;
+            if (gap * 4 >= -high && gap <= most && sideBySide(a, b)) unite(parent, i, k);
         }
     }
     for (int i = 0; i < n; i++) {
