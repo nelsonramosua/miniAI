@@ -1530,6 +1530,26 @@ int testWords(void) {
         free(text);
         free(sure);
     }
+    // b a I a b, listed as baiab: the capital goes only if the image allows a small letter
+    f = fopen(path, "w");
+    if (f) { fputs("baiab\n", f); fclose(f); }
+    wordsLoad(path);
+    for (int clearly = 0; clearly < 2; clearly++) {
+        BaseModel capital = { .charMap = "abIi", .outputSize = CLASSES };
+        static const int shown[] = { 1, 0, 2, 0, 1 };
+        float s[CLASSES * COLUMNS] = {0};
+        for (int c = 0; c < COLUMNS; c++) s[(c % 2 ? 4 : shown[c / 2]) * COLUMNS + c] = 9.0f;
+        s[3 * COLUMNS + 4] = clearly ? 0.0f : 7.0f;
+        char *text = calloc(COLUMNS + 1, 1);
+        float *sure = calloc(COLUMNS, sizeof(float));
+        if (text && sure) {
+            strcpy(text, "baIab");
+            EXPECT(wordsRepair(s, &capital, COLUMNS, &text, &sure) == 0 && strcmp(text, clearly ? "baIab" : "baiab") == 0,
+                   clearly ? "a clear capital inside a word stays, as in LinkedIn" : "a stray capital I inside a word becomes small");
+        }
+        free(text);
+        free(sure);
+    }
     // No doubt: the word stays, listed or not
     scores[0 * COLUMNS + 6] = 0.0f;
     char *text = calloc(COLUMNS + 1, 1);

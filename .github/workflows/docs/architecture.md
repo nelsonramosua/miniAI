@@ -83,6 +83,7 @@ miniAI/
 │   ├── captureScreens.py      # Labelled lines from real web pages, listed in screenPages.tsv
 │   ├── generatePhrases.py     # Test phrases
 │   ├── generateChars.py       # PNG letters in one font
+│   ├── averageModels.py       # Average of two models
 │   └── drawDiagrams.py        # The diagrams (make diagrams)
 │
 ├── .github/workflows/         # CI, releases, documentation (docs/) and website with the demo (website/)

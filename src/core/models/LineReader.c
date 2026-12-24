@@ -19,6 +19,7 @@
 #define PHOTO_MIN_CONFIDENCE 0.75f   // on paper, for text followed along its line
 #define PHOTO_FLAT_CONFIDENCE 0.9f   // and for pieces found as on a screen
 #define SURE_OF_SCREEN 0.993f        // mean confidence above which an image is not tried as a photograph
+#define ENOUGH_TEXT 20.0f            // characters, to be sure that it is a screen
 #define PHOTO_ADVANTAGE 1.1f         // how much more a photograph must give; screens gave at most 1.06
 #define LONE_INK 60                   // of 255; fainter columns separate shapes
 #define LONE_WIDTH 4                  // narrower ones may be specks
@@ -454,7 +455,7 @@ TextLine* lineReaderReadAny(BaseModel *model, RawImage *img, Arena *scratch, int
     TextLine *lines = lineReaderReadLines(model, img, scratch, count);
     if (!lines) return NULL;
     float screen = surelyRead(lines, *count, &mean);
-    if (mean >= SURE_OF_SCREEN) return lines;
+    if (mean >= SURE_OF_SCREEN && screen >= ENOUGH_TEXT) return lines;
     int found = 0;
     TextLine *photo = lineReaderReadPhoto(model, img, scratch, &found);
     if (!photo) return lines;   // still a reading

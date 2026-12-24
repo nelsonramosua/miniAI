@@ -13,6 +13,7 @@ neither. Portuguese words come from the dictionary of LibreOffice, downloaded on
 import argparse
 import glob
 import hashlib
+import io
 import multiprocessing
 import os
 import random
@@ -20,7 +21,7 @@ import struct
 import urllib.request
 
 from fontTools.ttLib import TTFont
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 import generateCharsMultiFont as chars
 
@@ -242,7 +243,21 @@ def punctuate(words, rng, portuguese):
     return text
 
 
+def short_text(rng):
+    """What stands alone on maps, buttons, tables and badges."""
+    n = rng.randint
+    return rng.choice((
+        lambda: str(n(0, 99)), lambda: str(n(0, 9)), lambda: str(n(100, 999)),
+        lambda: f"{n(-9, 45)}°", lambda: f"{n(0, 100)}%", lambda: f"{n(1, 20)}.", lambda: f"({n(1, 99)})",
+        lambda: rng.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZ"), lambda: rng.choice("aeoàéAEOÀÉ"),
+        lambda: rng.choice("OK Ok ok No On Off Go Up EN PT ES FR en pt Min Max min max All New Top Sim Não Ver Mar Sul CSS PDF RSS FAQ UTC".split()),
+        lambda: rng.choice([w for w in rng.sample(COMMON + COMMON_PT, 40) if len(w) < 4] or ["in"]),
+    ))()
+
+
 def random_text(rng):
+    if rng.random() < 0.08:
+        return short_text(rng)
     portuguese = rng.random() < 0.45
     words = [random_word(rng, portuguese) for _ in range(rng.choice((1, 1, 2, 2, 3, 3, 4, 5, 6)))]
     style = rng.random()
@@ -284,6 +299,39 @@ def random_colours(rng):
             return ink, paper
 
 
+def photograph(image, size, rng):
+    """The line as a phone camera would see it on paper: out of focus, moved, grainy and not quite level."""
+    paper = image.getpixel((0, 0))
+    low, high = image.getextrema()
+    if rng.random() < 0.6:   # the sheet is neither flat nor straight
+        room = max(1, round(size * 0.12))
+        wide = Image.new("L", (image.width, image.height + 2 * room), paper)
+        wide.paste(image, (0, room))
+        tilt, bend = rng.uniform(-room, room), rng.uniform(-room, room) * 0.6
+        steps = max(1, image.width // 24)
+        edge = [i * image.width // steps for i in range(steps + 1)]
+        drop = [tilt * (2 * x / image.width - 1) / 2 + bend * (2 * x / image.width - 1) ** 2 for x in edge]
+        mesh = [((x0, 0, x1, wide.height), (x0, d0, x0, wide.height + d0, x1, wide.height + d1, x1, d1))
+                for x0, x1, d0, d1 in zip(edge, edge[1:], drop, drop[1:]) if x1 > x0]
+        image = wide.transform(wide.size, Image.MESH, mesh, Image.BICUBIC, fillcolor=paper)
+    image = image.filter(ImageFilter.GaussianBlur(size * rng.uniform(0.015, 0.075)))
+    if rng.random() < 0.4:   # the hand moved
+        weights = [0] * 25
+        dx, dy = rng.choice(((1, 0), (0, 1), (1, 1), (1, -1)))
+        for i in (-1, 0, 1) if size < 30 else (-2, -1, 0, 1, 2):
+            weights[12 + i * dx + 5 * i * dy] = 1
+        image = image.filter(ImageFilter.Kernel((5, 5), weights))
+    fade = rng.uniform(0.35, 1)   # dim light: ink and paper come closer
+    image = image.point([round(paper + (v - paper) * fade) for v in range(256)])
+    noise = Image.effect_noise(image.size, (high - low) * fade * rng.uniform(0.01, 0.1))
+    image = ImageChops.add(image, noise, 1, -128)
+    if rng.random() < 0.7:
+        data = io.BytesIO()
+        image.save(data, "JPEG", quality=rng.randint(35, 90))
+        image = Image.open(data).convert("L")
+    return image
+
+
 def draw_line(text, font_path, rng):
     """One line as a grayscale crop."""
     size = rng.choice((rng.uniform(10, 18), rng.uniform(13, 26), rng.uniform(20, 48)))
@@ -291,18 +339,21 @@ def draw_line(text, font_path, rng):
     zoom = 1 if rng.random() < 0.3 else rng.choice((3, 4))
     font = chars.load_font(font_path, max(8, round(size * zoom)), rng.choice((None, 300, 400, 500, 600, 700, 800)))
     spacing = 0.0
-    if rng.random() < 0.25:
-        spacing = rng.choice((rng.uniform(-0.05, 0), rng.uniform(0, 0.1), rng.uniform(0.1, 0.35))) * size * zoom
+    if rng.random() < (0.5 if text.isupper() else 0.32):   # capitals are often spread out
+        spacing = rng.choice((rng.uniform(-0.07, 0), rng.uniform(-0.04, 0), rng.uniform(0, 0.1), rng.uniform(0.1, 0.35))) * size * zoom
+    # Some pages set words closer together or further apart than the font does
+    between = rng.uniform(-0.35, 0.6) * font.getlength(" ") if " " in text and rng.random() < 0.3 else 0.0
     stroke = 0
     if zoom > 1 and rng.random() < 0.12:
         stroke = max(1, round(size * zoom / 40))   # a browser's imitation of bold
 
-    if spacing:
+    if spacing or between:
         # Kerning included: each letter starts where the text before it ends
-        starts = [font.getlength(text[:i + 1]) - font.getlength(text[i]) + i * spacing for i in range(len(text))]
+        starts = [font.getlength(text[:i + 1]) - font.getlength(text[i]) + i * spacing + text[:i].count(" ") * between
+                  for i in range(len(text))]
     else:
         starts = [0]
-    pieces = list(text) if spacing else [text]
+    pieces = list(text) if spacing or between else [text]
     ascent, descent = font.getmetrics()
     margin = int(size * zoom)
     width = int(starts[-1] + font.getlength(pieces[-1])) + 2 * margin
@@ -341,6 +392,10 @@ def draw_line(text, font_path, rng):
         mask = mask.resize((max(4, round(mask.width * stretch / zoom)), max(6, round(mask.height / zoom))), Image.BOX)
 
     ink, paper = random_colours(rng)
+    camera = rng.random() < 0.3
+    if camera and rng.random() < 0.8:   # mostly dark ink on light paper
+        paper = tuple(rng.randint(150, 250) for _ in range(3))
+        ink = tuple(rng.randint(0, 80) for _ in range(3))
     background = Image.new("RGB", mask.size, paper)
     if rng.random() < 0.15:   # gradients and photographs
         other = tuple(min(255, max(0, c + rng.randint(-60, 60))) for c in paper)
@@ -353,6 +408,8 @@ def draw_line(text, font_path, rng):
     if rng.random() < 0.08:
         image = image.filter(ImageFilter.GaussianBlur(rng.uniform(0.2, 0.7)))
     image = image.convert("L")
+    if camera and min(image.size) > 8:
+        return photograph(image, size, rng)
     if rng.random() < 0.08:
         noise = Image.effect_noise(image.size, rng.uniform(4, 16))
         image = Image.blend(image, noise, 0.12)
