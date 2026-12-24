@@ -19,8 +19,8 @@
  * @param text  Class of each character.
  * @param length  Number of characters.
  * @param[out] grad  d loss / d scores [classes x columns].
- * @param scratch  Working memory, given back at the end unless it fills up.
- * @return The loss, or -1 if the text does not fit in the columns or scratch is full.
+ * @param scratch  Working memory, given back at the end.
+ * @return The loss, -1 if the text does not fit in the columns, or -2 if scratch is full.
  */
 float ctcLoss(const float *scores, int classes, int columns, const int *text, int length,
               float *grad, Arena *scratch);

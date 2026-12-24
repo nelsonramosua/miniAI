@@ -134,8 +134,6 @@ static float addLogs(float a, float b) {
  * Node before it, -1 for none
  * @var Node::class
  * Its class
- * @var Node::column
- * Where it begins
  * @var Node::length
  * Characters up to here
  */
@@ -143,7 +141,7 @@ static float addLogs(float a, float b) {
  * A character of a text followed by the search. Texts share their beginnings: each node is one more
  * character.
  */
-typedef struct { int parent, class, column, length; } Node;
+typedef struct { int parent, class, length; } Node;
 
 /**
  * @var Beam::node
@@ -166,6 +164,45 @@ static Beam* findBeam(Beam *beams, int count, const Node *nodes, int parent, int
     for (int i = 0; i < count; i++)
         if (beams[i].node >= 0 && nodes[beams[i].node].parent == parent && nodes[beams[i].node].class == class) return &beams[i];
     return NULL;
+}
+
+/**
+ * Finds where each character of a text stands, on the likeliest way to spell it. The search cannot tell: it
+ * knows only where a character was first tried, however unlikely it was there.
+ * @param logs  Log probabilities [classes x columns].
+ * @param blank  Class of the blank.
+ * @param columns  Number of columns.
+ * @param text,length  Class of each character. It must fit in the columns.
+ * @param[out] confidence  Highest probability of each character where it stands.
+ * @param[out] start  First column of each character.
+ * @return 0, or -1 if out of memory.
+ */
+static int placeLetters(const float *logs, int blank, int columns, const int *text, int length, float *confidence, int *start) {
+    int states = 2 * length + 1;   // blanks at even places, characters between them
+    float *now = malloc((size_t)states * sizeof(float));
+    unsigned char *back = malloc((size_t)states * (size_t)columns);   // states moved on since the column before
+    if (!now || !back) { free(now); free(back); return -1; }
+    for (int t = 0; t < columns; t++)
+        for (int s = states - 1; s >= 0; s--) {   // downwards: the ones before still hold the last column
+            float best = t ? now[s] : s < 2 ? 0.0f : NEVER;
+            int step = 0;
+            if (t && s > 0 && now[s - 1] > best) { best = now[s - 1]; step = 1; }
+            if (t && s > 1 && s % 2 && text[s / 2] != text[s / 2 - 1] && now[s - 2] > best) { best = now[s - 2]; step = 2; }
+            now[s] = best + logs[(size_t)(s % 2 ? text[s / 2] : blank) * columns + t];
+            back[(size_t)t * states + s] = (unsigned char)step;
+        }
+    for (int i = 0; i < length; i++) { confidence[i] = 0.0f; start[i] = 0; }
+    int s = length && now[states - 2] > now[states - 1] ? states - 2 : states - 1;
+    for (int t = columns - 1; t >= 0; t--) {
+        if (s % 2) {
+            start[s / 2] = t;
+            confidence[s / 2] = fmaxf(confidence[s / 2], expf(logs[(size_t)text[s / 2] * columns + t]));
+        }
+        s -= back[(size_t)t * states + s];
+    }
+    free(now);
+    free(back);
+    return 0;
 }
 
 int languageRead(const float *scores, const BaseModel *model, int columns, int *text, float *confidence, int *start) {
@@ -210,7 +247,7 @@ int languageRead(const float *scores, const BaseModel *model, int columns, int *
                     if (!more) { free(nodes); free(logs); free(next); return -1; }
                     nodes = more;
                 }
-                nodes[used] = (Node){ node, k, t, node >= 0 ? nodes[node].length + 1 : 1 };
+                nodes[used] = (Node){ node, k, node >= 0 ? nodes[node].length + 1 : 1 };
                 next[found++] = (Beam){ used++, NEVER, score, now[b].extra + CHARACTER_BONUS +
                                         LANGUAGE_WEIGHT * languageScore(before + MOST_BEFORE - length, length, model->charMap[k]) };
             }
@@ -225,21 +262,10 @@ int languageRead(const float *scores, const BaseModel *model, int columns, int *
     }
 
     int length = now[0].node >= 0 ? nodes[now[0].node].length : 0;
-    for (int n = now[0].node, i = length - 1; n >= 0; n = nodes[n].parent, i--) {
-        text[i] = nodes[n].class;
-        start[i] = nodes[n].column;
-    }
-    for (int i = 0; i < length; i++) {
-        int end = i + 1 < length ? start[i + 1] : columns;
-        float best = NEVER;
-        for (int t = start[i]; t < end; t++) {
-            if (t > start[i] && logs[text[i] * columns + t] < CANDIDATE) break;
-            best = fmaxf(best, logs[text[i] * columns + t]);
-        }
-        confidence[i] = expf(best);
-    }
+    for (int n = now[0].node, i = length - 1; n >= 0; n = nodes[n].parent, i--) text[i] = nodes[n].class;
+    int failed = placeLetters(logs, blank, columns, text, length, confidence, start) != 0;
     free(nodes);
     free(logs);
     free(next);
-    return length;
+    return failed ? -1 : length;
 }

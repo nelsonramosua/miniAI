@@ -360,9 +360,18 @@ int testTrainLines(void) {
     if (model && writeTrainingLines(train, 64) == 0 && writeTrainingLines(val, 4) == 0) {
         snprintf(model->charMap, sizeof(model->charMap), "%s", CHARMAP_LINES);
         model->preprocess = LINE_PREPROCESS_VERSION;
-        EXPECT(trainLineReader(model, folder, 1, file) >= 0.0f, "it trains and is measured");
+        EXPECT(trainLineReader(model, folder, 1, file, 0) >= 0.0f, "it trains and is measured");
         BaseModel *saved = modelOpen(perm, file);
         EXPECT(saved && ((SequentialModel*)saved)->numLayers == 3, "and its file has the same layers");
+
+        // One small step makes this network no better, so what is in the file must stay
+        FILE *f = fopen(file, "w");
+        if (f) { fputs("kept", f); fclose(f); }
+        char kept[8] = "";
+        EXPECT(trainLineReader(model, folder, 1, file, 1) >= 0.0f, "it can be trained further");
+        f = fopen(file, "r");
+        if (f) { if (!fgets(kept, sizeof(kept), f)) kept[0] = '\0'; fclose(f); }
+        EXPECT(strcmp(kept, "kept") == 0, "but a model that is no better does not replace the file");
     }
     unlink(train);
     unlink(val);

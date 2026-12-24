@@ -6,6 +6,7 @@
  */
 #include "../../../headers/core/models/Sequential.h"
 #include "../../../headers/core/layers/Layers.h"
+#include "../../../headers/image/LineImage.h"
 #include "../../../AIHeader.h"
 #include <fcntl.h>
 #include <math.h>
@@ -125,11 +126,17 @@ static float seqComputeLoss(BaseModel *self, Tensor *scores, int label, Arena *s
 /** Writes the model file. See modelSaveBase(). */
 static int seqSave(BaseModel *self, const char *filename) {
     SequentialModel *m = (SequentialModel*)self;
-    int fd = open(filename, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    // Written beside the old one, which stays until the new one is whole
+    size_t room = strlen(filename) + 5;
+    char *part = malloc(room);
+    if (!part) return -1;
+    snprintf(part, room, "%s.tmp", filename);
+    int fd = open(part, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     FILE *f = fd >= 0 ? fdopen(fd, "wb") : NULL;
     if (!f) {
         if (fd >= 0) close(fd);
-        fprintf(stderr, "Error: Could not open %s for writing\n", filename);
+        fprintf(stderr, "Error: Could not open %s for writing\n", part);
+        free(part);
         return -1;
     }
 
@@ -146,7 +153,12 @@ static int seqSave(BaseModel *self, const char *filename) {
         ok = fwrite(m->params[i].value->data, sizeof(float), n, f) == n;
     }
     if (fclose(f) != 0) ok = 0;
-    if (!ok) fprintf(stderr, "Error: Could not write %s (disk full?)\n", filename);
+    if (ok && rename(part, filename) != 0) ok = 0;
+    if (!ok) {
+        fprintf(stderr, "Error: Could not write %s (disk full?)\n", filename);
+        remove(part);
+    }
+    free(part);
     return ok ? 0 : -1;
 }
 
@@ -212,6 +224,21 @@ static int seqLoad(BaseModel *self, const char *filename) {
     return readWeights(m, f, filename);
 }
 
+/**
+ * Whether a model has the shape its kind needs. A file can hold any layers, and what reads the scores counts on
+ * one class for each character.
+ */
+static int fitsItsKind(const SequentialModel *m, const ModelHeader *header) {
+    int isLine = header->type == MODEL_LINE;
+    for (int i = 0; i < m->numLayers; i++) {
+        int32_t kind = m->layers[i].spec.kind;
+        int forLines = kind == LAYER_LINE_CONV || kind == LAYER_LINE_POOL || kind == LAYER_RESIDUAL;
+        if (isLine ? !forLines && kind != LAYER_RELU && kind != LAYER_DROPOUT : forLines) return 0;
+    }
+    if (isLine) return m->base.inputSize == LINE_HEIGHT && (int)strlen(header->charMap) == m->base.outputSize - 1;
+    return m->base.outputSize < (int)sizeof(header->charMap);
+}
+
 BaseModel* modelOpen(Arena *arena, const char *filename) {
     ModelHeader header;
     LayerSpec specs[SEQ_MAX_LAYERS];
@@ -220,6 +247,11 @@ BaseModel* modelOpen(Arena *arena, const char *filename) {
 
     BaseModel *model = sequentialCreate(arena, header.type, specs, header.numLayers);
     if (!model) { fclose(f); return NULL; }
+    if (!fitsItsKind((SequentialModel*)model, &header)) {
+        fprintf(stderr, "Error: %s has layers that miniAI cannot use\n", filename);
+        fclose(f);
+        return NULL;
+    }
     model->preprocess = header.preprocess;
     memcpy(model->charMap, header.charMap, sizeof(model->charMap));
     return readWeights((SequentialModel*)model, f, filename) == 0 ? model : NULL;

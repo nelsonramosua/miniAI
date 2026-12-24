@@ -25,9 +25,9 @@ static int trainLines(const CommandArgs *args) {
     if (model && model->type != MODEL_LINE) fprintf(stderr, "Error: %s is not a line reader\n", args->modelFile);
     else if (model) {
         modelPrintSummary(model);
-        cer = trainLineReader(model, args->linesFolder, args->passes > 0 ? args->passes : LINE_PASSES, args->modelFile);
+        cer = trainLineReader(model, args->linesFolder, args->passes > 0 ? args->passes : LINE_PASSES, args->modelFile, args->resumeModel);
     }
-    if (cer >= 0.0f) printf("\nBest validation CER: %.2f%%, saved to %s\n", cer, args->modelFile);
+    if (cer >= 0.0f) printf("\nBest validation CER: %.2f%%, in %s\n", cer, args->modelFile);
     arenaFree(perm);
     return cer < 0.0f;
 }

@@ -140,6 +140,7 @@ static void learnLine(Worker *w, const LineSample *line) {
     Tensor *grad = scores ? tensorAlloc(w->scratch, 1, scores->cols) : NULL;
     if (!grad) { w->failed = 1; return; }
     float loss = ctcLoss(scores->data, w->model->base.outputSize, columns, classes, length, grad->data, w->scratch);
+    if (loss < -1.0f) { w->failed = 1; return; }
     if (loss < 0.0f) return;   // more text than columns
     if (sequentialBackward(w->model, grad, w->scratch) != 0) { w->failed = 1; return; }
     w->loss += loss / (length ? length : 1);
@@ -168,7 +169,7 @@ static float errorRate(Worker *workers, const LineDataset *ds) {
     return failed || !chars ? -1.0f : 100.0f * (float)edits / (float)chars;
 }
 
-float trainLineReader(BaseModel *base, const char *folder, int passes, const char *modelFile) {
+float trainLineReader(BaseModel *base, const char *folder, int passes, const char *modelFile, int resumed) {
     SequentialModel *m = (SequentialModel*)base;
     char path[1024];
     float best = -1.0f;
@@ -185,7 +186,14 @@ float trainLineReader(BaseModel *base, const char *folder, int passes, const cha
     long steps = (long)batches * passes, step = 0;
     if (batches < 1) { fprintf(stderr, "Error: at least %d training lines are needed\n", LINE_BATCH); goto cleanup; }
     printf("Training on %d lines, watching %d; %ld steps of %d lines\n", train->count, val->count, steps, LINE_BATCH);
-    for (int i = 0; i < train->count; i++) order[i] = i;
+    int wide = 0;
+    for (int i = 0; i < train->count; i++) { order[i] = i; wide += train->samples[i].width > MAX_TRAIN_WIDTH; }
+    if (wide) printf("%d lines are too wide to learn from\n", wide);
+    if (resumed) {   // the file holds these weights: only better ones may replace them
+        best = errorRate(workers, val);
+        if (best < 0.0f) { fprintf(stderr, "Error: Could not measure the model\n"); goto cleanup; }
+        printf("Validation CER before training: %.2f%%\n", best);
+    }
 
     double started = omp_get_wtime(), loss = 0.0;
     long lines = 0;

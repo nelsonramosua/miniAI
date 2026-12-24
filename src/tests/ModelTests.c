@@ -2,6 +2,7 @@
 
 #include "../../headers/tests/Tests.h"
 #include "../../headers/tests/TestFramework.h"
+#include "../../headers/core/models/LineReader.h"
 #include "../../headers/core/Arena.h"
 #include "../../headers/core/Tensor.h"
 #include "../../headers/core/ModelInterface.h"
@@ -9,6 +10,7 @@
 #include "../../AIHeader.h"
 #include <stdio.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
@@ -516,6 +518,11 @@ int testOptimizers(void) {
     p.grad->data[1] = 40.0f;
     optimizerStep(&opt, 1.0f, 1);
     EXPECT(feq(p.value->data[0], -0.6f) && feq(p.value->data[1], -0.8f), "clipping limits the norm and keeps the direction");
+
+    float before = p.value->data[0];
+    p.grad->data[0] = NAN;
+    optimizerStep(&opt, 1.0f, 1);
+    EXPECT(p.value->data[0] == before && p.grad->data[0] == 0.0f, "a step without a finite gradient changes nothing");
     arenaFree(arena);
     return g_failed;
 }
@@ -523,7 +530,7 @@ int testOptimizers(void) {
 int testModelFile(void) {
     suiteBegin("Model file");
     const char *file = "/tmp/miniAI_test_model_v2.bin";
-    Arena *perm = arenaInit(16 * MB), *scratch = arenaInit(4 * MB);
+    Arena *perm = arenaInit(64 * MB), *scratch = arenaInit(4 * MB);
     float x[64];
     for (int i = 0; i < 64; i++) x[i] = (float)rand() / RAND_MAX;
 
@@ -545,6 +552,22 @@ int testModelFile(void) {
     fwrite(&version, sizeof(version), 1, f);
     fclose(f);
     EXPECT(modelOpen(perm, file) == NULL, "modelOpen: rejects other versions");
+
+    // A line reader whose classes and characters do not agree would be read past its end
+    BaseModel *reader = createLineReader(perm);
+    EXPECT(reader && modelSaveBase(reader, file) == 0 && modelOpen(perm, file) != NULL, "modelOpen: takes a line reader");
+    if (reader) {
+        reader->charMap[strlen(reader->charMap) - 1] = '\0';
+        modelSaveBase(reader, file);
+    }
+    EXPECT(modelOpen(perm, file) == NULL, "modelOpen: rejects classes without a character");
+
+    // A folder in the way of the new file stops the saving; the old model must still be there
+    char part[64];
+    snprintf(part, sizeof(part), "%s.tmp", file);
+    modelSaveBase(m, file);
+    EXPECT(mkdir(part, 0700) == 0 && modelSaveBase(m, file) != 0 && modelOpen(perm, file) != NULL, "a failed save keeps the old model");
+    rmdir(part);
 
     remove(file);
     arenaFree(scratch);

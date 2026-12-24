@@ -166,6 +166,12 @@ static int widthOf(const Tensor *t, int perColumn) {
     return t->rows == 1 && t->cols % perColumn == 0 ? t->cols / perColumn : 0;
 }
 
+/** Zeroed tensor [1 x perColumn * width] for a line, or NULL if that is too large or scratch is full. */
+static Tensor* lineTensor(Arena *scratch, int perColumn, int width) {
+    int64_t size = (int64_t)perColumn * width;
+    return size > 0 && size <= INT32_MAX / (int64_t)sizeof(float) ? tensorAlloc(scratch, 1, (int)size) : NULL;
+}
+
 // ---- Convolution: args channels, height, filters, kernel height, kernel width ----
 
 /** Sizes of a LAYER_LINE_CONV layer. */
@@ -179,7 +185,7 @@ static Tensor* lineConvForward(Layer *self, Tensor *in, Arena *scratch, int trai
     (void)training;
     ConvShape s = convShape(self);
     int width = widthOf(in, self->inputSize);
-    Tensor *out = width ? tensorAlloc(scratch, 1, self->outputSize * width) : NULL;
+    Tensor *out = lineTensor(scratch, self->outputSize, width);
     if (!out || convolve(&s, self->params[0].value->data, self->params[1].value->data, in->data, width,
                          out->data, &self->workspace, scratch) != 0) return NULL;
     return out;
@@ -189,7 +195,7 @@ static Tensor* lineConvForward(Layer *self, Tensor *in, Arena *scratch, int trai
 static Tensor* lineConvBackward(Layer *self, Tensor *dOut, Arena *scratch, int needInputGrad) {
     ConvShape s = convShape(self);
     int width = widthOf(dOut, self->outputSize);
-    Tensor *dIn = needInputGrad ? tensorAlloc(scratch, 1, self->inputSize * width) : dOut;
+    Tensor *dIn = needInputGrad ? lineTensor(scratch, self->inputSize, width) : dOut;
     if (!dIn || convolveBack(&s, self->params[0].value->data, self->params[0].grad->data, self->params[1].grad->data,
                              dOut->data, width, needInputGrad ? dIn->data : NULL, self->workspace, scratch) != 0) return NULL;
     return dIn;
@@ -248,7 +254,7 @@ static Tensor* linePoolForward(Layer *self, Tensor *in, Arena *scratch, int trai
     (void)training;
     const int32_t *a = self->spec.args;
     int width = widthOf(in, self->inputSize), outW = ceilDiv(width, a[3]), outH = ceilDiv(a[1], a[2]);
-    Tensor *out = width ? tensorAlloc(scratch, 1, self->outputSize * outW) : NULL;
+    Tensor *out = lineTensor(scratch, self->outputSize, outW);
     self->indices = arenaAlloc(scratch, (size_t)self->outputSize * outW * sizeof(int));
     if (!out || !self->indices) return NULL;
     self->input = in;

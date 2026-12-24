@@ -36,6 +36,14 @@ void optimizerStep(Optimizer *opt, float lr, int batchSize) {
             for (int j = 0; j < g->rows * g->cols; j++) squares += (double)g->data[j] * g->data[j];
         }
         float norm = (float)sqrt(squares) * scale;
+        if (!isfinite(norm)) {   // one bad line must not spoil every weight
+            for (int i = 0; i < opt->numParams; i++) {
+                Tensor *g = opt->params[i].grad;
+                memset(g->data, 0, (size_t)g->rows * (size_t)g->cols * sizeof(float));
+            }
+            opt->step--;
+            return;
+        }
         if (norm > opt->clipNorm) scale *= opt->clipNorm / norm;
     }
 

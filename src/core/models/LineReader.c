@@ -506,7 +506,8 @@ static float surelyRead(const TextLine *lines, int count, float *mean) {
     for (int i = 0; i < count; i++) {
         float sum = 0.0f;
         int length = 0;
-        for (; lines[i].text[length]; length++) sum += lines[i].confidence[length];
+        for (int k = 0; lines[i].text[k]; k++)   // gaps between pieces have no confidence of their own
+            if (lines[i].text[k] != ' ') { sum += lines[i].confidence[k]; length++; }
         total += sum;
         letters += length;
         if (length) sure += (float)length * powf(sum / (float)length, 8.0f);

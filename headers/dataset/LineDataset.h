@@ -35,8 +35,9 @@ void lineDatasetFree(LineDataset *ds);
  * @param folder  Folder of the two files.
  * @param passes  Times over the training lines.
  * @param modelFile  Where to save it.
+ * @param resumed  1 if modelFile already holds these weights: it is then only replaced by better ones.
  * @return The lowest character error rate on val.lines in percent, or -1 on failure.
  */
-float trainLineReader(BaseModel *model, const char *folder, int passes, const char *modelFile);
+float trainLineReader(BaseModel *model, const char *folder, int passes, const char *modelFile, int resumed);
 
 #endif // LINEDATASET_H

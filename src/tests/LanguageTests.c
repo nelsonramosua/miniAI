@@ -154,6 +154,15 @@ int testLanguage(void) {
         EXPECT(length == 2 && start[0] == 1 && start[1] == 3 && sure[0] > 0.99f && (clearly ? sure[1] > 0.99f : sure[1] < 0.5f), "places and confidences are those of the image");
     }
 
+    {   // a letter hardly possible at first, and clear later: it stands where it is clear
+        float late[CLASSES * COLUMNS] = {0}, sureLate[COLUMNS];
+        int text[COLUMNS], start[COLUMNS];
+        for (int c = 0; c < COLUMNS; c++) late[(c == 4 ? 0 : 3) * COLUMNS + c] = 9.0f;
+        late[1] = 4.0f;
+        int length = languageRead(late, &model, COLUMNS, text, sureLate, start);
+        EXPECT(length == 1 && text[0] == 0 && start[0] == 4 && sureLate[0] > 0.99f, "a letter stands where it is clear, not where it was first possible");
+    }
+
     float same[CLASSES * COLUMNS] = {0}, sure[COLUMNS];
     int text[COLUMNS], start[COLUMNS];
     for (int c = 0; c < COLUMNS; c++) same[(c == 2 ? 3 : 0) * COLUMNS + c] = 9.0f;

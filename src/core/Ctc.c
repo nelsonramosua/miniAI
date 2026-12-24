@@ -43,7 +43,7 @@ float ctcLoss(const float *scores, int classes, int columns, const int *text, in
     double *ahead = arenaAlloc(scratch, cells * sizeof(double));
     double *rest = arenaAlloc(scratch, (size_t)states * sizeof(double));
     double *next = arenaAlloc(scratch, (size_t)states * sizeof(double));
-    if (!probs || !ahead || !rest || !next) return -1.0f;
+    if (!probs || !ahead || !rest || !next) { scratch->used = start; return -2.0f; }
 
     #define LABEL(s) ((s) % 2 ? text[(s) / 2] : blank)
     // A blank may be skipped between two different characters
