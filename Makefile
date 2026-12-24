@@ -11,8 +11,10 @@ CFLAGS += -O3 -march=native
 LIBS = -lm 
 
 ifeq ($(OS),Darwin)
-    OPENMP_CFLAGS = -Xpreprocessor -fopenmp
-    OPENMP_LDFLAGS = -lomp
+    # Apple's compiler comes without OpenMP: brew install libomp
+    LIBOMP := $(firstword $(wildcard /opt/homebrew/opt/libomp /usr/local/opt/libomp))
+    OPENMP_CFLAGS = -Xpreprocessor -fopenmp $(if $(LIBOMP),-I$(LIBOMP)/include)
+    OPENMP_LDFLAGS = $(if $(LIBOMP),-L$(LIBOMP)/lib) -lomp
 else
     OPENMP_CFLAGS = -fopenmp
     OPENMP_LDFLAGS = -lgomp
