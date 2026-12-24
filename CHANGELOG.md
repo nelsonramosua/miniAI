@@ -9,6 +9,9 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- `make docs` builds a reference of all functions with Doxygen.
+- `tools/realLines.py` cuts training lines out of the CORD receipts and TextOCR photographs, and `tools/growModel.py` makes a trained line reader larger.
+- Releases and the Docker image contain the line reader with its language and word lists.
 - **Line reader**: `train --lines` trains a network that reads whole lines of text without cutting them into letters (CTC). `recognize` and `eval` accept its models. `make lines`, `make train-lines`.
 - Demo page: miniAI reads images in the browser, marks the text found, and compares a feed-forward network with a CNN on single letters. `make web` compiles it to WebAssembly.
 - The line reader knows 133 characters: punctuation, symbols and Portuguese accents. Model files made by earlier versions, of any kind, no longer open and have to be trained again.
@@ -49,6 +52,9 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Marks the dataset generator drew over `0`, `1`, `I`, `i` and `l`. Real text does not have them.
 
 ### Changed
+- Unknown options and wrong values are errors, and errors no longer print the whole help.
+- The lines of a page are read on several threads.
+- The unit tests are in one file per area.
 - **Model files have a new format; train models again.** Older files are rejected with a message.
 - Models train on whole batches. The CNN step measured 7 times faster on one thread and 3 times faster on four.
 - Training images and segmented characters go through the same glyph normalization (`glyphNormalize`).
@@ -61,6 +67,11 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `trainModel` progress output now includes total passes (`Pass 500/3000`).
 
 ### Fixed
+- Phone photographs stored sideways are turned upright, and transparent images get a background.
+- Training further no longer replaces a model with a worse one, and a failed save keeps the old file.
+- Model files with unfit layers are refused; some could write outside memory.
+- Demo page: a slow download no longer replaces the image chosen after it.
+- Very long and noisy images are read much faster.
 - Photographs of paper: thin strokes, commas and the dots of letters were lost when a line was cut out of the page.
 - Light text on mid-tone colours was read as background, underlined links as letters, and small `m`, `n` and `h` were split in two.
 - Spaces appeared inside words with tight letters.
