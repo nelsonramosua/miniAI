@@ -66,7 +66,7 @@ miniAI/
 │   │   └── HOG.c              # Gradient histograms (not connected to any model yet)
 │   ├── utils/                 # Random.c, TextEncoding.c (UTF-8), Utils.c
 │   ├── web/WebApi.c           # Functions for the browser (make web)
-│   └── tests/                 # Tests.c, UnitTestsConfig.c (make unit-tests)
+│   └── tests/                 # One file per area, run by Tests.c (make unit-tests)
 │
 ├── IO/                        # Input and output
 │   ├── MemoryDatasets.c/.h    # Built-in letters

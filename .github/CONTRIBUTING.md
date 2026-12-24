@@ -376,13 +376,13 @@ valgrind --leak-check=full ./miniAI train --dataset digits --static
 
 When adding new features:
 
-1. **Add test cases** to `src/tests/Tests.c` and declare new suites in `headers/tests/Tests.h`. New layers go in `testGradientCheck()`.
+1. **Add test cases** to the file in `src/tests` that covers the area (`PageTests.c`, `LanguageTests.c`...). Declare new suites in `headers/tests/Tests.h` and call them in `src/tests/Tests.c`. New layers go in `testGradientCheck()`.
 2. **Test edge cases** (invalid inputs, boundary conditions).
 3. **Document test procedure** in your PR.
 
 Example:
 ```c
-// In src/tests/Tests.c
+// In src/tests/CoreTests.c
 int testNewFeature(void) {
     suiteBegin("New feature");
     Arena *arena = arenaInit(1 * MB);

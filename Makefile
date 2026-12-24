@@ -41,9 +41,8 @@ SRC_IMAGE = $(wildcard $(SRCDIR)/image/*.c)
 SRC_UTILS = $(wildcard $(SRCDIR)/utils/*.c)
 SRC_DATA = $(IODIR)/MemoryDatasets.c
 
-# Test sources - listed explicitly for the unit-tests target only.
-# They are NEVER compiled as part of OBJ_ALL.
-TEST_SRCS = $(SRCDIR)/tests/Tests.c $(SRCDIR)/tests/UnitTestsConfig.c
+# Test sources, for the unit-tests target only. They are NEVER compiled as part of OBJ_ALL.
+TEST_SRCS = $(wildcard $(SRCDIR)/tests/*.c)
 
 # Object files with directory structure preserved
 OBJ_ROOT = $(OBJDIR)/miniAI.o

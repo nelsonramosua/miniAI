@@ -156,7 +156,7 @@ miniAI/
 │   │   └── HOG.c              # Gradient histograms (not connected to any model yet)
 │   ├── utils/                 # Random.c, TextEncoding.c (UTF-8), Utils.c
 │   ├── web/WebApi.c           # Functions for the browser (make web)
-│   └── tests/                 # Tests.c, UnitTestsConfig.c (make unit-tests)
+│   └── tests/                 # One file per area, run by Tests.c (make unit-tests)
 │
 ├── IO/                        # Input and output
 │   ├── MemoryDatasets.c/.h    # Built-in letters
@@ -1402,7 +1402,7 @@ To add new features:
 1. Maintain zero-dependency philosophy.
 2. Use arena allocator for allocations.
 3. Document functions with comments.
-4. Add tests to `src/tests/Tests.c`; for a new command, also add its usage to the help.
+4. Add tests to the file in `src/tests` that covers the area; for a new command, also add its usage to the help.
 5. Update this README, the pages in `.github/workflows/docs/` and, if the flow changes, the diagrams (`make diagrams`).
 
 See Contributing section below for detailed guidelines.
