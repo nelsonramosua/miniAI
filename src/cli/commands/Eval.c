@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief The eval command: accuracy on unseen fonts and character error rate on phrases.
+ */
 #include "../../../headers/cli/Commands.h"
 #include "../../../headers/cli/Common.h"
 #include "../../../headers/dataset/Metrics.h"
@@ -10,8 +14,17 @@
 #include <stdlib.h>
 #include <string.h>
 
-// Character error rate over the labelled phrases. Columns of the labels file:
-// image (relative to the file), dataset (alpha/digits), fonts (train/val/test), text
+/**
+ * Prints the character error rate over the labelled phrases, per group of fonts.
+ * Columns of the labels file: image (relative to the file), dataset (alpha/digits), fonts (train/val/test),
+ * text. Images must stay inside the folder of the labels file.
+ * @param args  Selects the dataset, the fonts and the grid; `verbose` shows every phrase.
+ * @param model  Line reader, or a model that reads letters.
+ * @param scratch  Working memory.
+ * @param labels  Path of the labels file.
+ * @param title  Heading to print.
+ * @return 0 on success, 1 if the file or any of its phrases could not be used.
+ */
 static int evalPhrases(const CommandArgs *args, BaseModel *model, Arena *scratch,
                        const char *labels, const char *title) {
     static const char *groups[] = { "train", "val", "test" };
@@ -69,6 +82,10 @@ static int evalPhrases(const CommandArgs *args, BaseModel *model, Arena *scratch
         free(shown);
     }
     fclose(f);
+    if (args->phrasesFile && phrases[0] + phrases[1] + phrases[2] == 0) {
+        fprintf(stderr, "Error: No phrase could be read from %s\n", labels);
+        return 1;
+    }
 
     for (int g = 0; g < 3; g++)
         if (chars[g])

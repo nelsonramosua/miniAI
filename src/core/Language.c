@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Language model kept in a hash table, and the beam search that reads a line with it.
+ */
 #include "../../headers/core/Language.h"
 #include <math.h>
 #include <stdint.h>
@@ -5,25 +9,37 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MOST_BEFORE 8            // characters of context a file may ask for
-#define SCALE (1.0f / 16.0f)     // of the numbers in the file
-#define UNKNOWN (-9.0f)          // log probability of a character the file does not have
-#define DIGIT (-2.302585f)       // the file has only 0, for any of ten
+#define MOST_BEFORE 8            ///< characters of context a file may ask for
+#define SCALE (1.0f / 16.0f)     ///< Of the numbers in the file
+#define UNKNOWN (-9.0f)          ///< log probability of a character the file does not have
+#define DIGIT (-2.302585f)       ///< The file has only 0, for any of ten
 
-#define LANGUAGE_WEIGHT 0.25f    // of the language against the image
-#define CHARACTER_BONUS 0.5f     // for each character, or the language would favour short texts
-#define BEAMS 12                 // texts followed at a time
-#define CANDIDATE (-7.0f)        // log probability a character needs to be tried
-#define NEVER (-1e9f)
+#define LANGUAGE_WEIGHT 0.25f    ///< Weight of the language against the image
+#define CHARACTER_BONUS 0.5f     ///< Added for each character, or the language would favour short texts
+#define BEAMS 12                 ///< texts followed at a time
+#define CANDIDATE (-7.0f)        ///< log probability a character needs to be tried
+#define NEVER (-1e9f)            ///< Stands for the logarithm of 0
 
+/**
+ * @var Entry::mark
+ * From the hash of the characters; 0 is empty
+ * @var Entry::log
+ * Minus the log probability of the last character, in units of SCALE
+ * @var Entry::rest
+ * The same for falling back from this context to a shorter one
+ */
+/** One context and character of the file, as stored in it. */
 typedef struct { uint16_t mark; uint8_t log, rest; } Entry;
 
-static Entry *g_entries;         // open addressing; mark 0 is empty
-static uint64_t g_mask;
-static int g_before;
+static Entry *g_entries;         ///< The table: open addressing; mark 0 is empty. NULL without a language
+static uint64_t g_mask;          ///< Size of the table - 1
+static int g_before;             ///< Characters of context the language looks at
 
+/** Whether a Windows-1252 character is a capital, with or without accent. */
 static int isUpper(unsigned char c) { return (c >= 'A' && c <= 'Z') || (c >= 0xC0 && c <= 0xDE && c != 0xD7); }
+/** Whether a Windows-1252 character is a letter. */
 static int isLetter(unsigned char c) { return isUpper(c) || (c >= 'a' && c <= 'z') || (c >= 0xDF && c != 0xF7); }
+/** Whether a character is a digit. */
 static int isDigit(unsigned char c) { return c >= '0' && c <= '9'; }
 
 void languageFree(void) {
@@ -59,6 +75,11 @@ void languageLoadBeside(const char *modelPath) {
     free(path);
 }
 
+/**
+ * Looks up an entry. A language must be loaded.
+ * @param key  The last characters as one number, a byte each, the latest lowest.
+ * @return The entry, or NULL if the file does not have it.
+ */
 static const Entry* find(uint64_t key) {
     uint64_t h = key * 0x9E3779B97F4A7C15ULL;
     h ^= h >> 29;
@@ -69,9 +90,13 @@ static const Entry* find(uint64_t key) {
     return NULL;
 }
 
+/** A character as the file has it: small letters, and 0 for every digit. */
 static unsigned char plain(unsigned char c) { return isDigit(c) ? '0' : isUpper(c) ? c + 32 : c; }
 
-// How likely a capital or small letter is, from the letters before it
+/**
+ * How likely a capital or small letter is, from the letters before it.
+ * @return Its log probability, 0 for anything but letters.
+ */
 static float caseScore(const char *before, int length, unsigned char c) {
     if (!isLetter(c)) return 0.0f;
     unsigned char last = length > 0 ? (unsigned char)before[length - 1] : ' ', other = length > 1 ? (unsigned char)before[length - 2] : ' ';
@@ -98,22 +123,86 @@ float languageScore(const char *before, int length, char c) {
 
 // ---- Search ----
 
+/** Logarithm of the sum of two numbers given by their logarithms. */
 static float addLogs(float a, float b) {
     if (a < b) { float t = a; a = b; b = t; }
     return b <= NEVER / 2 ? a : a + log1pf(expf(b - a));
 }
 
-// Texts share their beginnings: each node is one more character
-typedef struct { int parent, class, column, length; } Node;
-typedef struct { int node; float blank, letter, extra; } Beam;   // log probabilities, by how the last column ended
+/**
+ * @var Node::parent
+ * Node before it, -1 for none
+ * @var Node::class
+ * Its class
+ * @var Node::length
+ * Characters up to here
+ */
+/**
+ * A character of a text followed by the search. Texts share their beginnings: each node is one more
+ * character.
+ */
+typedef struct { int parent, class, length; } Node;
 
+/**
+ * @var Beam::node
+ * Last character, -1 for the empty text
+ * @var Beam::blank
+ * Ending in a blank
+ * @var Beam::letter
+ * Ending in the last character
+ * @var Beam::extra
+ * From the language and the length
+ */
+/** A text the search follows, with log probabilities by how the last column ended. */
+typedef struct { int node; float blank, letter, extra; } Beam;
+
+/** How good a text is: image, language and length together. */
 static float worth(const Beam *b) { return addLogs(b->blank, b->letter) + b->extra; }
 
-// The beam for the text of `parent` and one more character, if there is one
+/** The beam for the text of `parent` and one more character, if there is one, or NULL. */
 static Beam* findBeam(Beam *beams, int count, const Node *nodes, int parent, int class) {
     for (int i = 0; i < count; i++)
         if (beams[i].node >= 0 && nodes[beams[i].node].parent == parent && nodes[beams[i].node].class == class) return &beams[i];
     return NULL;
+}
+
+/**
+ * Finds where each character of a text stands, on the likeliest way to spell it. The search cannot tell: it
+ * knows only where a character was first tried, however unlikely it was there.
+ * @param logs  Log probabilities [classes x columns].
+ * @param blank  Class of the blank.
+ * @param columns  Number of columns.
+ * @param text,length  Class of each character. It must fit in the columns.
+ * @param[out] confidence  Highest probability of each character where it stands.
+ * @param[out] start  First column of each character.
+ * @return 0, or -1 if out of memory.
+ */
+static int placeLetters(const float *logs, int blank, int columns, const int *text, int length, float *confidence, int *start) {
+    int states = 2 * length + 1;   // blanks at even places, characters between them
+    float *now = malloc((size_t)states * sizeof(float));
+    unsigned char *back = malloc((size_t)states * (size_t)columns);   // states moved on since the column before
+    if (!now || !back) { free(now); free(back); return -1; }
+    for (int t = 0; t < columns; t++)
+        for (int s = states - 1; s >= 0; s--) {   // downwards: the ones before still hold the last column
+            float best = t ? now[s] : s < 2 ? 0.0f : NEVER;
+            int step = 0;
+            if (t && s > 0 && now[s - 1] > best) { best = now[s - 1]; step = 1; }
+            if (t && s > 1 && s % 2 && text[s / 2] != text[s / 2 - 1] && now[s - 2] > best) { best = now[s - 2]; step = 2; }
+            now[s] = best + logs[(size_t)(s % 2 ? text[s / 2] : blank) * columns + t];
+            back[(size_t)t * states + s] = (unsigned char)step;
+        }
+    for (int i = 0; i < length; i++) { confidence[i] = 0.0f; start[i] = 0; }
+    int s = length && now[states - 2] > now[states - 1] ? states - 2 : states - 1;
+    for (int t = columns - 1; t >= 0; t--) {
+        if (s % 2) {
+            start[s / 2] = t;
+            confidence[s / 2] = fmaxf(confidence[s / 2], expf(logs[(size_t)text[s / 2] * columns + t]));
+        }
+        s -= back[(size_t)t * states + s];
+    }
+    free(now);
+    free(back);
+    return 0;
 }
 
 int languageRead(const float *scores, const BaseModel *model, int columns, int *text, float *confidence, int *start) {
@@ -158,7 +247,7 @@ int languageRead(const float *scores, const BaseModel *model, int columns, int *
                     if (!more) { free(nodes); free(logs); free(next); return -1; }
                     nodes = more;
                 }
-                nodes[used] = (Node){ node, k, t, node >= 0 ? nodes[node].length + 1 : 1 };
+                nodes[used] = (Node){ node, k, node >= 0 ? nodes[node].length + 1 : 1 };
                 next[found++] = (Beam){ used++, NEVER, score, now[b].extra + CHARACTER_BONUS +
                                         LANGUAGE_WEIGHT * languageScore(before + MOST_BEFORE - length, length, model->charMap[k]) };
             }
@@ -173,21 +262,10 @@ int languageRead(const float *scores, const BaseModel *model, int columns, int *
     }
 
     int length = now[0].node >= 0 ? nodes[now[0].node].length : 0;
-    for (int n = now[0].node, i = length - 1; n >= 0; n = nodes[n].parent, i--) {
-        text[i] = nodes[n].class;
-        start[i] = nodes[n].column;
-    }
-    for (int i = 0; i < length; i++) {
-        int end = i + 1 < length ? start[i + 1] : columns;
-        float best = NEVER;
-        for (int t = start[i]; t < end; t++) {
-            if (t > start[i] && logs[text[i] * columns + t] < CANDIDATE) break;
-            best = fmaxf(best, logs[text[i] * columns + t]);
-        }
-        confidence[i] = expf(best);
-    }
+    for (int n = now[0].node, i = length - 1; n >= 0; n = nodes[n].parent, i--) text[i] = nodes[n].class;
+    int failed = placeLetters(logs, blank, columns, text, length, confidence, start) != 0;
     free(nodes);
     free(logs);
     free(next);
-    return length;
+    return failed ? -1 : length;
 }

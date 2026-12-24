@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Creates models by type, and helpers for their names and paths.
+ */
 #include <stdlib.h>
 #include <string.h>
 #include "../../headers/core/ModelInterface.h"

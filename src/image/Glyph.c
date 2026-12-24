@@ -1,18 +1,29 @@
+/**
+ * @file
+ * @brief Scales glyphs to the input of a network.
+ */
 #include "../../headers/image/Glyph.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
-#define GLYPH_FILL (2.0f / 3.0f)   // share of the grid taken by the glyph's longer side
+#define GLYPH_FILL (2.0f / 3.0f)   ///< Share of the grid taken by the glyph's longer side
 
-// Length of the overlap between [a0, a1] and pixel [p, p + 1]
+/** Length of the overlap between [a0, a1] and pixel [p, p + 1]. */
 static float overlap(float a0, float a1, int p) {
     float lo = a0 > (float)p ? a0 : (float)p;
     float hi = a1 < (float)(p + 1) ? a1 : (float)(p + 1);
     return hi > lo ? hi - lo : 0.0f;
 }
 
-// Mean ink in the source rectangle, weighting partly covered pixels. Outside the box there is no ink.
+/**
+ * Mean ink in the source rectangle, weighting partly covered pixels. Outside the box there is no ink.
+ * @param gray  Image, dark on light.
+ * @param width  Pixels per row.
+ * @param box  The glyph.
+ * @param x0,y0,x1,y1  Rectangle, in pixel edges: pixel p spans [p, p + 1].
+ * @return Ink from 0 (white) to 1 (black).
+ */
 static float averageInk(const uint8_t *gray, int width, GlyphBox box, float x0, float y0, float x1, float y1) {
     int px0 = (int)floorf(x0), px1 = (int)ceilf(x1) - 1;
     int py0 = (int)floorf(y0), py1 = (int)ceilf(y1) - 1;
@@ -43,7 +54,10 @@ void stretchPaper(uint8_t *gray, int count, uint8_t threshold) {
     }
 }
 
-// Darkness of the glyph's core: the 90th percentile of its ink pixels, so specks do not count
+/**
+ * Darkness of the glyph's core, from 0 to 1: the 90th percentile of its ink pixels, so specks do not count. 1
+ * if there is no ink.
+ */
 static float fullInk(const uint8_t *gray, int width, GlyphBox box, uint8_t threshold) {
     long histogram[256] = {0}, count = 0, seen = 0;
     for (int y = box.y0; y <= box.y1; y++)

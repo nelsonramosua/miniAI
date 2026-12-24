@@ -35,6 +35,11 @@ WORKDIR /app
 COPY --from=builder /build/miniAI .
 COPY --from=builder /build/IO ./IO
 COPY --from=builder /build/tools ./tools
+# The reader, and beside it what it uses by itself: the language and the known words
+COPY --from=builder /build/.github/workflows/website/demo/models/ctc.bin ./IO/models/line_reader.bin
+COPY --from=builder /build/.github/workflows/website/demo/models/language.bin ./IO/models/
+COPY --from=builder /build/.github/workflows/website/demo/words/*.txt ./IO/models/
+RUN cat IO/models/en.txt IO/models/pt.txt > IO/models/words.txt && rm IO/models/en.txt IO/models/pt.txt
 COPY --from=builder /build/README.md .
 COPY --from=builder /build/LICENSE .
 

@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Arena allocator.
+ */
 #include "../../headers/core/Arena.h"
 #include <stdlib.h>
 #include <string.h>
@@ -20,8 +24,9 @@ Arena* arenaInit(size_t capacity) {
 
 void* arenaAlloc(Arena *arena, size_t size) {
     // Basic 8-byte alignment
-    size = (size + 7) & ~7;
-    if (arena->used + size > arena->capacity) { fprintf(stderr, "Error: Arena out of memory (requested %zu, available %zu)\n", size, arena->capacity - arena->used); return NULL; }
+    if (size > SIZE_MAX - 7) return NULL;
+    size = (size + 7) & ~(size_t)7;
+    if (size > arena->capacity - arena->used) { fprintf(stderr, "Error: Arena out of memory (requested %zu, available %zu)\n", size, arena->capacity - arena->used); return NULL; }
     
     void *ptr = arena->buffer + arena->used;
     arena->used += size;

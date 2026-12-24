@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief The recognize command: reads the text of an image.
+ */
 #include "../../../headers/cli/Commands.h"
 #include "../../../headers/cli/Common.h"
 #include "../../../headers/dataset/Metrics.h"
@@ -12,7 +16,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-// Only JSON goes to the standard output, so other programs can read it
+/**
+ * Prints the lines of an image as JSON. Only JSON goes to the standard output, so other programs can read it.
+ * @param model  Line reader.
+ * @param img  Image; stays with the caller.
+ * @param photo  1 to read it as a photographed page, 0 to decide from the image.
+ * @param scratch  Working memory.
+ * @return 0 on success, 1 on failure.
+ */
 static int recognizeJson(BaseModel *model, RawImage *img, int photo, Arena *scratch) {
     int count = 0;
     TextLine *lines = photo ? lineReaderReadPhoto(model, img, scratch, &count) : lineReaderReadAny(model, img, scratch, &count);
@@ -25,6 +36,11 @@ static int recognizeJson(BaseModel *model, RawImage *img, int photo, Arena *scra
     return failed;
 }
 
+/**
+ * Reads an image with a line reader and prints its text, as JSON with --json. With --verbose it adds the
+ * confidence of each character.
+ * @return 0 on success, 1 on failure.
+ */
 static int recognizeLines(const CommandArgs *args, BaseModel *model, Arena *scratch) {
     RawImage *img = imageLoad(args->imageFile);
     if (!img) { fprintf(stderr, "Error: Could not load %s\n", args->imageFile); return 1; }

@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief The benchmark command.
+ */
 #include "../../../headers/cli/Commands.h"
 #include "../../../headers/cli/Common.h"
 #include "../../../headers/dataset/TestUtils.h"

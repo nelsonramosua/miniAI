@@ -1,22 +1,34 @@
+/**
+ * @file
+ * @brief Fits the baseline and letter heights of a line of text.
+ *
+ * Heights are in units of the capital height. Measured on 80 fonts, none of them held out.
+ */
 #include "../../headers/image/LineLayout.h"
 #include <math.h>
 #include <string.h>
 
-// Heights are in units of the capital height. Measured on 80 fonts, none of them held out.
+/** Height of 'x' in a usual font. */
 #define XHEIGHT_MEAN  0.73f
-#define XHEIGHT_SD    0.035f
-#define FONT_SD       0.04f    // spread of a character's position between fonts
-#define PIXEL_SD      0.7f     // uncertainty of a box edge, in pixels
-#define MISFIT        0.02f    // least weight of a character: some fonts break the rules
-#define TEMPERATURE   2.0f     // the network is too sure of upper/lowercase
-#define MIN_PROB      1e-4f    // less likely characters do not take part in fitting the line
+#define XHEIGHT_SD    0.035f   ///< Its spread between fonts
+#define FONT_SD       0.04f    ///< Spread of a character's position between fonts
+#define PIXEL_SD      0.7f     ///< Uncertainty of a box edge, in pixels
+#define MISFIT        0.02f    ///< least weight of a character: some fonts break the rules
+#define TEMPERATURE   2.0f     ///< the network is too sure of upper/lowercase
+#define MIN_PROB      1e-4f    ///< less likely characters do not take part in fitting the line
 
+/** The heights of a line of text. */
 typedef struct {
-    float baseline, capital;   // y of the baseline, height of a capital, in pixels
-    float xHeight;             // height of 'x' as a share of the capital height
+    float baseline, /**< y of the baseline, in pixels */ capital;  ///< Height of a capital, in pixels
+    float xHeight;             ///< Height of 'x' as a share of the capital height
 } LineFit;
 
-// Where a character's top and bottom should be, relative to the baseline
+/**
+ * Where a character's top and bottom should be, relative to the baseline.
+ * @param c  Character.
+ * @param xHeight  Height of 'x' as a share of the capital height.
+ * @param[out] top,bottom  In capital heights, up from the baseline.
+ */
 static void expectedExtent(char c, float xHeight, float *top, float *bottom) {
     if (strchr("acegmnopqrsuvwxyz", c)) *top = xHeight + 0.01f;
     else if (strchr("bdfhijkl", c))     *top = 1.04f;
@@ -28,6 +40,7 @@ static void expectedExtent(char c, float xHeight, float *top, float *bottom) {
     else                    *bottom = -0.01f;
 }
 
+/** How well a character fits its box on a line, from MISFIT to a little over 1. */
 static float fitOf(char c, GlyphBox box, LineFit line) {
     float top, bottom;
     expectedExtent(c, line.xHeight, &top, &bottom);
@@ -37,6 +50,16 @@ static float fitOf(char c, GlyphBox box, LineFit line) {
     return MISFIT + expf(-0.5f * (dTop * dTop + dBottom * dBottom) / (FONT_SD * FONT_SD + pixel * pixel));
 }
 
+/**
+ * How well a line explains all the glyphs on it.
+ * @param probs  Probabilities, one row per glyph.
+ * @param boxes  Where the glyphs are.
+ * @param n  Number of glyphs.
+ * @param charMap  Character of each class.
+ * @param classes  Its length.
+ * @param line  Heights to try.
+ * @return A log likelihood; higher is better.
+ */
 static float lineScore(const float *probs, const GlyphBox *boxes, int n, const char *charMap, int classes, LineFit line) {
     float prior = (line.xHeight - XHEIGHT_MEAN) / XHEIGHT_SD;
     float score = -0.5f * prior * prior;
@@ -51,6 +74,7 @@ static float lineScore(const float *probs, const GlyphBox *boxes, int n, const c
     return score;
 }
 
+/** Scales a row of probabilities to sum to 1, unless they are all 0. */
 static void normalizeRow(float *row, int classes) {
     float sum = 0.0f;
     for (int c = 0; c < classes; c++) sum += row[c];

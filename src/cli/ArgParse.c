@@ -1,6 +1,12 @@
+/**
+ * @file
+ * @brief Command-line parser and help text.
+ */
 #include "../../headers/cli/ArgParse.h"
 #include "../../headers/core/Optim.h"
 #include "../../AIHeader.h"
+#include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,7 +27,7 @@ void printUsage(const char *progName) {
     printf("Model Architecture Options:\n");
     printf("  --model-type <type>  Model architecture: feedforward, cnn\n");
     printf("                       (default: cnn for alpha+PNG, feedforward otherwise)\n");
-    printf("  --features <mode>    Feature extraction: raw, hog (default: raw)\n\n");
+    printf("  --features <mode>    Feature extraction: raw, hog (default: raw; hog has no effect yet)\n\n");
     
     printf("Dataset Options:\n");
     printf("  --dataset <type>    Dataset type: digits, alpha (default: alpha)\n");
@@ -51,8 +57,8 @@ void printUsage(const char *progName) {
     printf("    - digits: 5x5 grid, model: digit_brain.bin\n");
     printf("    - alpha:  8x8 grid, model: alpha_brain.bin\n");
     printf("  PNG (--data):       From PNG files, realistic testing\n");
-    printf("    - digits: 8x8 grid (IO/pngDigits), model: digit_brain_png.bin\n");
-    printf("    - alpha:  16x16 grid (IO/pngAlphaChars), model: alpha_brain_png.bin\n");
+    printf("    - digits: 8x8 grid (IO/images/digitsPNG), model: digit_brain_png.bin\n");
+    printf("    - alpha:  16x16 grid (IO/images/alphanumericPNG), model: alpha_cnn_png.bin (ff: alpha_brain_png.bin)\n");
     printf("  Note: Models trained on static datasets won't work with PNG and vice-versa!\n\n");
     printf("  Note: Testing with --image automatically uses PNG mode (use --static to override)\n\n");
     
@@ -60,29 +66,29 @@ void printUsage(const char *progName) {
     printf("  # Train with static dataset (5x5, fast)\n");
     printf("  %s train --dataset digits --static\n\n", progName);
     
-    printf("  # Train with PNG dataset (8x8, uses IO/pngDigits)\n");
+    printf("  # Train with PNG dataset (8x8, uses IO/images/digitsPNG)\n");
     printf("  %s train --dataset digits --data\n\n", progName);
     
     printf("  # Train with custom PNG directory\n");
     printf("  %s train --dataset digits --data custom/pngs\n\n", progName);
     
     printf("  # Test static model on static dataset\n");
-    printf("  %s test --model models/digit_brain.bin --dataset digits --static\n\n", progName);
+    printf("  %s test --model IO/models/digit_brain.bin --dataset digits --static\n\n", progName);
     
-    printf("  # Test PNG model on PNG dataset (uses IO/pngDigits)\n");
-    printf("  %s test --model models/digit_brain_png.bin --dataset digits --data\n\n", progName);
+    printf("  # Test PNG model on PNG dataset (uses IO/images/digitsPNG)\n");
+    printf("  %s test --model IO/models/digit_brain_png.bin --dataset digits --data\n\n", progName);
     
     printf("  # Test PNG model on image (PNG mode is automatic, passing --data not mandatory)\n");
-    printf("  %s test --model models/digit_brain_png.bin --image test.png\n\n", progName);
+    printf("  %s test --model IO/models/digit_brain_png.bin --dataset digits --image test.png\n\n", progName);
     
     printf("  # Force static mode with image (rarely needed)\n");
-    printf("  %s test --model models/digit_brain.bin --image test.png --static\n\n", progName);
+    printf("  %s test --model IO/models/digit_brain.bin --dataset digits --image test.png --static\n\n", progName);
     
     printf("  # Benchmark on PNG dataset\n");
     printf("  %s benchmark --dataset digits --data --reps 5\n\n", progName);
     
-    printf("  # Recognize phrase (always uses PNG model)\n");
-    printf("  %s recognize --model models/alpha_brain_png.bin --image phrase.png\n\n", progName);
+    printf("  # Read the text of a page\n");
+    printf("  %s recognize --model IO/models/line_reader.bin --image page.png\n\n", progName);
     
     printf("Model Types:\n");
     printf("  feedforward   Classic Multi-Layer Perceptron (fast, simple)\n");
@@ -91,7 +97,7 @@ void printUsage(const char *progName) {
     printf("Feature Modes:\n");
     printf("  raw           Use raw pixel values (default)\n");
     printf("  hog           Use HOG (Histogram of Oriented Gradients) features\n");
-    printf("                (improves font/size invariance for feedforward)\n\n");
+    printf("                (no effect yet)\n\n");
     
     printf("CNN Examples:\n");
     printf("  %s train --model-type cnn --data\n", progName);
@@ -136,6 +142,31 @@ void getDefaultPaths(DatasetSpec spec, int useStatic, ModelType modelType, const
             if (gridSize) *gridSize = 8;
             break;
     }
+}
+
+/** The same options with CMD_INVALID as command, to return from parseArgs(). */
+static CommandArgs invalid(CommandArgs args) {
+    args.command = CMD_INVALID;
+    return args;
+}
+
+/**
+ * Reads a whole number that is not negative.
+ * @param option  Its option, for the message.
+ * @param text  What was given.
+ * @param[out] number  The number.
+ * @return 0, or -1 with a message.
+ */
+static int readNumber(const char *option, const char *text, int *number) {
+    char *end;
+    errno = 0;
+    long n = strtol(text, &end, 10);
+    if (end == text || *end != '\0' || errno || n < 0 || n > INT_MAX) {
+        fprintf(stderr, "Error: %s needs a whole number (got '%s')\n", option, text);
+        return -1;
+    }
+    *number = (int)n;
+    return 0;
 }
 
 CommandArgs parseArgs(int argc, char **argv) {
@@ -188,6 +219,7 @@ CommandArgs parseArgs(int argc, char **argv) {
         args.command = CMD_VERSION;
         return args;
     } else {
+        fprintf(stderr, "Error: Unknown command: %s\n", cmd);
         args.command = CMD_INVALID;
         return args;
     }
@@ -203,7 +235,10 @@ CommandArgs parseArgs(int argc, char **argv) {
                 args.dataset = DATASET_SPEC_DIGITS;
             } else if (strcmp(argv[i], "alpha") == 0) {
                 args.dataset = DATASET_SPEC_ALPHA;
-            } else args.dataset = DATASET_SPEC_CUSTOM;
+            } else {
+                fprintf(stderr, "Error: --dataset must be digits or alpha (got '%s')\n", argv[i]);
+                return invalid(args);
+            }
             i++;
         } else if (strcmp(argv[i], "--data") == 0) {
             // Check if next argument is a path (not a flag)
@@ -231,7 +266,8 @@ CommandArgs parseArgs(int argc, char **argv) {
         } else if (strcmp(argv[i], "--photo") == 0) {
             args.photo = 1; i++;
         } else if (strcmp(argv[i], "--passes") == 0 && i + 1 < argc) {
-            args.passes = atoi(argv[++i]); i++;
+            if (readNumber(argv[i], argv[i + 1], &args.passes) != 0) return invalid(args);
+            i += 2;
         } else if (strcmp(argv[i], "--optimizer") == 0 && i + 1 < argc) {
             OptimizerType type;
             i++;
@@ -255,15 +291,18 @@ CommandArgs parseArgs(int argc, char **argv) {
             args.split = (DatasetSplit)s;
             i++;
         } else if (strcmp(argv[i], "--grid") == 0 && i + 1 < argc) {
-            args.gridSize = atoi(argv[++i]); i++;
+            if (readNumber(argv[i], argv[i + 1], &args.gridSize) != 0) return invalid(args);
+            i += 2;
         } else if (strcmp(argv[i], "--reps") == 0 && i + 1 < argc) {
-            args.benchmarkReps = atoi(argv[++i]); i++;
+            if (readNumber(argv[i], argv[i + 1], &args.benchmarkReps) != 0) return invalid(args);
+            i += 2;
         } else if (strcmp(argv[i], "--load") == 0) {
             args.loadModel = 1; i++;
         } else if (strcmp(argv[i], "--resume") == 0) {
             args.resumeModel = 1; i++;
         } else if (strcmp(argv[i], "--seed") == 0 && i + 1 < argc) {
-            args.seed = atoi(argv[++i]); i++;
+            if (readNumber(argv[i], argv[i + 1], &args.seed) != 0) return invalid(args);
+            i += 2;
         } else if (strcmp(argv[i], "--json") == 0) {
             args.json = 1; i++;
         } else if (strcmp(argv[i], "--verbose") == 0 || strcmp(argv[i], "-v") == 0) {
@@ -275,6 +314,9 @@ CommandArgs parseArgs(int argc, char **argv) {
                 args.modelType = MODEL_CNN;
             } else if (strcmp(argv[i], "feedforward") == 0 || strcmp(argv[i], "ff") == 0) {
                 args.modelType = MODEL_FEEDFORWARD;
+            } else {
+                fprintf(stderr, "Error: --model-type must be cnn or ff (got '%s')\n", argv[i]);
+                return invalid(args);
             }
             i++;
         } else if (strcmp(argv[i], "--features") == 0 && i + 1 < argc) {
@@ -283,6 +325,9 @@ CommandArgs parseArgs(int argc, char **argv) {
                 args.featureMode = FEATURE_HOG;
             } else if (strcmp(argv[i], "raw") == 0) {
                 args.featureMode = FEATURE_RAW;
+            } else {
+                fprintf(stderr, "Error: --features must be raw or hog (got '%s')\n", argv[i]);
+                return invalid(args);
             }
             i++;
         } else if (strcmp(argv[i], "digits") == 0) {
@@ -294,8 +339,13 @@ CommandArgs parseArgs(int argc, char **argv) {
         } else if (strcmp(argv[i], "run") == 0) {
             // Legacy: support "run" as load flag
             args.loadModel = 1; i++;
+        } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
+            args.command = CMD_HELP;
+            return args;
         } else {
-            i++; // Unrecognized argument, skip it
+            // Those with a value get here if it is missing
+            fprintf(stderr, "Error: Unknown option, or one without its value: %s\n", argv[i]);
+            return invalid(args);
         }
     }
     
@@ -340,6 +390,10 @@ CommandArgs parseArgs(int argc, char **argv) {
     }
     
     // Validation
+    if (args.linesFolder && args.command == CMD_TRAIN && args.loadModel) {
+        fprintf(stderr, "Error: --load does not apply to --lines; use --resume to train a model further\n");
+        args.command = CMD_INVALID;
+    }
     if (args.photo && args.command != CMD_RECOGNIZE) {
         fprintf(stderr, "Error: --photo only applies to recognize\n");
         args.command = CMD_INVALID;

@@ -1,6 +1,9 @@
+/**
+ * @file
+ * @brief The layers of the fully connected network.
+ */
 #include "../../../headers/core/models/Sequential.h"
 
-// input -> hidden -> output, fully connected
 BaseModel* createFeedForwardModel(Arena *arena, int inputSize, int hiddenSize, int outputSize) {
     LayerSpec specs[] = {
         { LAYER_DENSE, { inputSize, hiddenSize } },

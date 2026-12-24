@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief From an image to the input of a network, and the steps in between.
+ */
 #include "../../headers/image/ImagePreprocess.h"
 #include "../../headers/image/Glyph.h"
 #include <stdlib.h>
@@ -5,12 +9,10 @@
 #include <math.h>
 #include <stdio.h>
 
-// convert RGB pixel to grayscale (luminance)
 uint8_t rgbToGray(uint8_t r, uint8_t g, uint8_t b) {
     return (uint8_t)(0.299f * r + 0.587f * g + 0.114f * b);
 }
 
-// convert image to grayscale (if needed)
 uint8_t* convertToGrayscale(RawImage *img) {
     int totalPixels = img->width * img->height;
     uint8_t *gray = (uint8_t*)malloc(totalPixels);
@@ -25,6 +27,8 @@ uint8_t* convertToGrayscale(RawImage *img) {
             int idx = i * img->channels;
             gray[i] = rgbToGray( img->data[idx], img->data[idx + 1], img->data[idx + 2]);
         }
+    } else {
+        for (int i = 0; i < totalPixels; i++) gray[i] = img->data[(size_t)i * img->channels];   // gray and alpha
     }
 
     return gray;
@@ -80,7 +84,7 @@ uint8_t calculateOtsuThreshold(const uint8_t *gray, int totalPixels) {
     return threshold;
 }
 
-// Bounds of all ink (pixels below threshold), or the full image if there is none
+/** Bounds of all ink (pixels below threshold), or the full image if there is none. */
 static GlyphBox findInkBox(const uint8_t *gray, int width, int height, uint8_t threshold) {
     GlyphBox box = { width, height, -1, -1 };
     for (int y = 0; y < height; y++)

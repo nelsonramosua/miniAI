@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Files of labelled lines, and the training of the line reader.
+ */
 #include "../../headers/dataset/LineDataset.h"
 #include "../../headers/dataset/Metrics.h"
 #include "../../headers/core/Ctc.h"
@@ -10,10 +14,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_SIDE 8192
-#define WORKERS 16                 // parts of a batch; fixed, so results do not depend on the thread count
-#define MAX_TRAIN_WIDTH 1000       // wider lines add little and need much memory
-#define WORKER_SCRATCH ((size_t)96 * 1024 * 1024)
+#define MAX_SIDE 8192              ///< Largest width or height of a line in a file
+#define WORKERS 16                 ///< Parts of a batch; fixed, so results do not depend on the thread count
+#define MAX_TRAIN_WIDTH 1000       ///< Widest line trained on; wider ones add little and need much memory
+/** Working memory of each worker. */
+#define WORKER_SCRATCH ((size_t)224 * 1024 * 1024)
 
 LineDataset* lineDatasetLoad(const char *filename) {
     FILE *f = fopen(filename, "rb");
@@ -71,25 +76,45 @@ void lineDatasetFree(LineDataset *ds) {
 
 // ---- Training ----
 
-// Shares the weights of the model but has its own gradients
+/**
+ * A part of the training that runs on its own thread. Shares the weights of the model but has its own
+ * gradients.
+ */
 typedef struct {
-    Arena *memory, *scratch;
-    SequentialModel *model;
-    double loss;
-    int lines, failed;
+    Arena *memory, /**< Keeps the model */ *scratch;  ///< Reset for each line
+    SequentialModel *model;  ///< Copy that points to the shared weights
+    double loss;             ///< Sum over its lines, per character
+    int lines, /**< Lines learned from */ failed;  ///< 1 if memory ran out
 } Worker;
 
+/**
+ * Builds the copy of the model a worker uses.
+ * @param[out] w  Worker; its arenas must be freed even after a failure.
+ * @param master  Model whose weights are shared.
+ * @return 0 on success, -1 on failure.
+ */
 static int workerInit(Worker *w, SequentialModel *master) {
     *w = (Worker){ .memory = arenaInit(MODEL_ARENA), .scratch = arenaInit(WORKER_SCRATCH) };
     if (!w->memory || !w->scratch) return -1;
-    w->model = (SequentialModel*)createLineReader(w->memory);
+    LayerSpec specs[SEQ_MAX_LAYERS];   // a model made larger with tools/growModel.py has other layers
+    for (int i = 0; i < master->numLayers; i++) specs[i] = master->layers[i].spec;
+    w->model = (SequentialModel*)sequentialCreate(w->memory, MODEL_LINE, specs, master->numLayers);
     if (!w->model || w->model->numParams != master->numParams) return -1;
+    memcpy(w->model->base.charMap, master->base.charMap, sizeof(w->model->base.charMap));
+    w->model->base.preprocess = master->base.preprocess;
     for (int i = 0; i < master->numLayers; i++)
         for (int p = 0; p < master->layers[i].numParams; p++)
             w->model->layers[i].params[p].value = master->layers[i].params[p].value;
     return 0;
 }
 
+/**
+ * Finds the class of every character of a text.
+ * @param text  Text, one byte per character.
+ * @param charMap  Character of each class.
+ * @param[out] classes  One entry per character.
+ * @return The number of characters, or -1 if one is not in the map.
+ */
 static int textToClasses(const char *text, const char *charMap, int *classes) {
     int n = 0;
     for (; text[n]; n++) {
@@ -100,6 +125,10 @@ static int textToClasses(const char *text, const char *charMap, int *classes) {
     return n;
 }
 
+/**
+ * Adds the gradients and the loss of one line to a worker. Skips lines without ink, too wide, with unknown
+ * characters or with more text than columns.
+ */
 static void learnLine(Worker *w, const LineSample *line) {
     int columns = 0, length = (int)strlen(line->text);
     if (!line->pixels || line->width > MAX_TRAIN_WIDTH) return;
@@ -111,12 +140,19 @@ static void learnLine(Worker *w, const LineSample *line) {
     Tensor *grad = scores ? tensorAlloc(w->scratch, 1, scores->cols) : NULL;
     if (!grad) { w->failed = 1; return; }
     float loss = ctcLoss(scores->data, w->model->base.outputSize, columns, classes, length, grad->data, w->scratch);
+    if (loss < -1.0f) { w->failed = 1; return; }
     if (loss < 0.0f) return;   // more text than columns
     if (sequentialBackward(w->model, grad, w->scratch) != 0) { w->failed = 1; return; }
     w->loss += loss / (length ? length : 1);
     w->lines++;
 }
 
+/**
+ * Character error rate of the current weights over a set of lines.
+ * @param workers  WORKERS workers; their scratch memory is used.
+ * @param ds  Lines.
+ * @return The rate in percent, or -1 on failure or if there is no text.
+ */
 static float errorRate(Worker *workers, const LineDataset *ds) {
     long edits = 0, chars = 0;
     int failed = 0;
@@ -133,7 +169,7 @@ static float errorRate(Worker *workers, const LineDataset *ds) {
     return failed || !chars ? -1.0f : 100.0f * (float)edits / (float)chars;
 }
 
-float trainLineReader(BaseModel *base, const char *folder, int passes, const char *modelFile) {
+float trainLineReader(BaseModel *base, const char *folder, int passes, const char *modelFile, int resumed) {
     SequentialModel *m = (SequentialModel*)base;
     char path[1024];
     float best = -1.0f;
@@ -150,7 +186,14 @@ float trainLineReader(BaseModel *base, const char *folder, int passes, const cha
     long steps = (long)batches * passes, step = 0;
     if (batches < 1) { fprintf(stderr, "Error: at least %d training lines are needed\n", LINE_BATCH); goto cleanup; }
     printf("Training on %d lines, watching %d; %ld steps of %d lines\n", train->count, val->count, steps, LINE_BATCH);
-    for (int i = 0; i < train->count; i++) order[i] = i;
+    int wide = 0;
+    for (int i = 0; i < train->count; i++) { order[i] = i; wide += train->samples[i].width > MAX_TRAIN_WIDTH; }
+    if (wide) printf("%d lines are too wide to learn from\n", wide);
+    if (resumed) {   // the file holds these weights: only better ones may replace them
+        best = errorRate(workers, val);
+        if (best < 0.0f) { fprintf(stderr, "Error: Could not measure the model\n"); goto cleanup; }
+        printf("Validation CER before training: %.2f%%\n", best);
+    }
 
     double started = omp_get_wtime(), loss = 0.0;
     long lines = 0;

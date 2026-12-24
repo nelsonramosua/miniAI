@@ -35,7 +35,7 @@ jobs:
           - os: macos-latest
             platform: macos
             cc: gcc
-            artifact: miniAI-macos-x64
+            artifact: miniAI-macos-arm64
     
     steps:
     - name: Checkout code
@@ -95,6 +95,11 @@ jobs:
         cp README.md LICENSE release/miniAI/
         cp -r tools release/miniAI/
         mkdir -p release/miniAI/IO/models
+        # The reader, and beside it what it uses by itself: the language and the known words
+        cp .github/workflows/website/demo/models/ctc.bin release/miniAI/IO/models/line_reader.bin
+        cp .github/workflows/website/demo/models/language.bin release/miniAI/IO/models/
+        cat .github/workflows/website/demo/words/en.txt .github/workflows/website/demo/words/pt.txt > release/miniAI/IO/models/words.txt
+        cp .github/workflows/website/demo/words/LICENSES.txt .github/workflows/website/demo/words/GPL-2.txt release/miniAI/IO/models/
         mkdir -p release/miniAI/IO/configs
         mkdir -p release/miniAI/IO/images
       
@@ -204,8 +209,8 @@ jobs:
         files: |
           miniAI-linux-x64/miniAI-linux-x64.zip
           miniAI-linux-x64/miniAI-linux-x64.zip.sha256
-          miniAI-macos-x64/miniAI-macos-x64.zip
-          miniAI-macos-x64/miniAI-macos-x64.zip.sha256
+          miniAI-macos-arm64/miniAI-macos-arm64.zip
+          miniAI-macos-arm64/miniAI-macos-arm64.zip.sha256
           miniai-dataset/miniai-dataset.tar.gz
           miniai-dataset/miniai-dataset.tar.gz.sha256
       env:

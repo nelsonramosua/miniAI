@@ -3,7 +3,7 @@
   const $ = id => document.getElementById(id);
   const EXAMPLES = [['shop', 'Web page'], ['noticias', 'Portuguese'], ['touching', 'Tight letters'], ['phrase', 'Plain phrase']];
   const MAX_PIXELS = 12e6, TIME_LIMIT = 90000, MARKER = [255, 228, 92];
-  let worker = null, count = 0, round = 0, image = null, found = [];
+  let worker = null, count = 0, round = 0, opening = 0, image = null, found = [];
   const waiting = new Map();
   const el = (tag, text) => { const e = document.createElement(tag); if (text != null) e.textContent = text; return e; };
 
@@ -20,15 +20,18 @@
       worker.onmessage = ({ data }) => {
         const w = waiting.get(data.id);
         if (!w) return;
+        // Downloads and earlier requests do not count: the limit is for reading alone
+        if (data.started) { w.timer = setTimeout(() => stop('This took too long, so miniAI gave up.'), TIME_LIMIT); return; }
         waiting.delete(data.id);
         clearTimeout(w.timer);
         data.error ? w.reject(new Error(data.error)) : w.resolve(data);
+        if (data.broken) stop('miniAI stopped. The image may be too large for this device.');   // a new one starts with the next image
       };
       worker.onerror = () => stop('miniAI could not start in this browser.');
     }
     return new Promise((resolve, reject) => {
-      const id = ++count, timer = setTimeout(() => stop('This took too long, so miniAI gave up.'), TIME_LIMIT);
-      waiting.set(id, { resolve, reject, timer });
+      const id = ++count;
+      waiting.set(id, { resolve, reject });
       worker.postMessage({ id, ...request });
     });
   }
@@ -188,15 +191,33 @@
     } catch (error) { if (mine === round) $('status').textContent = error.message; }
   }
 
-  async function open(blob, example) {
+  // Takes the image itself, or a function that fetches it. Only the last one asked for is shown.
+  async function open(source, example) {
+    const mine = ++opening;
     let picture;
-    try { picture = await createImageBitmap(blob); } catch { $('status').textContent = 'The browser cannot open this file as an image'; return; }
-    image = pixelsOf(picture, $('canvas'), MAX_PIXELS);
+    try {
+      const blob = typeof source === 'function' ? await source() : source;
+      picture = await createImageBitmap(blob);
+      if (mine !== opening) { picture.close(); return; }
+      image = pixelsOf(picture, $('canvas'), MAX_PIXELS);
+      picture.close();
+    } catch (error) {
+      if (mine !== opening) return;
+      ++round;   // nor may an earlier reading replace the message
+      clearTimeout(settle);
+      settle = 0;
+      $('status').textContent = typeof source === 'function' ? 'The example could not be loaded. Check your connection' : 'The browser cannot open this file as an image';
+      return;
+    }
     document.querySelector('.stage').classList.toggle('tall', image.height > 1.2 * image.width);
     for (const b of $('examples').children) b.setAttribute('aria-pressed', b.dataset.id === example);
     read();
   }
-  const fetchImage = async id => (await fetch(`examples/${id}.png`)).blob();
+  const fetchImage = async id => {
+    const answer = await fetch(`examples/${id}.png`);
+    if (!answer.ok) throw new Error('The example could not be loaded.');
+    return answer.blob();
+  };
   const openFile = file => { if (file) { open(file, null); scrollTo({ top: 0 }); } };
 
   $('file').onchange = e => { openFile(e.target.files[0]); e.target.value = ''; };
@@ -212,13 +233,14 @@
     button.type = 'button';
     button.dataset.id = id;
     button.append(thumb, name);
-    button.onclick = async () => open(await fetchImage(id), id);
+    button.onclick = () => open(() => fetchImage(id), id);
     $('examples').append(button);
   }
 
   // Cutting into letters against reading the line, on the same picture
   async function compareCuts() {
-    const picture = await createImageBitmap(await fetchImage('touching'));
+    let picture;
+    try { picture = await createImageBitmap(await fetchImage('touching')); } catch (error) { for (const id of ['cut', 'whole']) $(id + '-text').textContent = 'The example could not be loaded.'; return; }
     for (const [id, model] of [['cut', 'cnn'], ['whole', 'ctc']]) {
       const canvas = el('canvas'), img = pixelsOf(picture, canvas, MAX_PIXELS);
       $(id).append(canvas);
@@ -281,6 +303,8 @@
   $('clear').onclick = () => { $('typed').value = ''; wipe(); nameLetter(); };
 
   (async () => {
-    try { await open(await fetchImage('shop'), 'shop'); compareCuts(); typeLetter(); } catch { $('status').textContent = 'The page could not load its files. Reload to try again'; }
+    await open(() => fetchImage('shop'), 'shop');
+    compareCuts();
+    typeLetter();
   })();
 }

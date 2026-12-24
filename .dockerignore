@@ -1,0 +1,8 @@
+.git
+obj
+IO/fonts
+IO/lines
+IO/text
+IO/images
+IO/screens*
+IO/models/*

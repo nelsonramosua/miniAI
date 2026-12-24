@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief The train command, for networks that read letters and for line readers.
+ */
 #include "../../../headers/cli/Commands.h"
 #include "../../../headers/cli/Common.h"
 #include "../../../headers/dataset/TestUtils.h"
@@ -7,6 +11,11 @@
 #include "../../../AIHeader.h"
 #include <stdio.h>
 
+/**
+ * Trains a line reader on the lines in `args->linesFolder`, from new weights or, with --resume, from a stored
+ * model.
+ * @return 0 on success, 1 on failure.
+ */
 static int trainLines(const CommandArgs *args) {
     Arena *perm = arenaInit(MODEL_ARENA);
     if (!perm) return 1;
@@ -16,9 +25,9 @@ static int trainLines(const CommandArgs *args) {
     if (model && model->type != MODEL_LINE) fprintf(stderr, "Error: %s is not a line reader\n", args->modelFile);
     else if (model) {
         modelPrintSummary(model);
-        cer = trainLineReader(model, args->linesFolder, args->passes > 0 ? args->passes : LINE_PASSES, args->modelFile);
+        cer = trainLineReader(model, args->linesFolder, args->passes > 0 ? args->passes : LINE_PASSES, args->modelFile, args->resumeModel);
     }
-    if (cer >= 0.0f) printf("\nBest validation CER: %.2f%%, saved to %s\n", cer, args->modelFile);
+    if (cer >= 0.0f) printf("\nBest validation CER: %.2f%%, in %s\n", cer, args->modelFile);
     arenaFree(perm);
     return cer < 0.0f;
 }

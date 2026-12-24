@@ -15,6 +15,16 @@ env:
   BUILD_TYPE: Release
 
 jobs:
+  # The page is only published from main: find out before that whether it still compiles
+  web-build:
+    name: Web build
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    - name: Compile to WebAssembly
+      run: docker run --rm -v "$PWD:/src" -w /src emscripten/emsdk:7.0.5 make web
+
   # Job 1: Build and Test on multiple platforms
   build-and-test:
     name: Build & Test (${{ matrix.os }})
@@ -92,6 +102,14 @@ jobs:
     - name: Run unit tests
       run: |
         make unit-tests
+
+    - name: Read the example images
+      run: |
+        demo=.github/workflows/website/demo
+        ./miniAI recognize --json --model $demo/models/ctc.bin --image $demo/examples/phrase.png | tee read.json
+        grep -q "The quick brown fox" read.json
+        grep -q "jumps over 13 lazy dogs" read.json
+        ./miniAI recognize --photo --model $demo/models/ctc.bin --image $demo/examples/phrase.png | grep "quick brown"
     
     - name: Check model was created
       run: |

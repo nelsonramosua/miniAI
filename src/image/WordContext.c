@@ -1,18 +1,38 @@
+/**
+ * @file
+ * @brief Settles lookalikes such as l/I/1 and O/0 with the rest of the word.
+ */
 #include "../../headers/image/WordContext.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
+/**
+ * @var SMALL
+ * Small letters, and anything else
+ * @var CAPITAL
+ * Capitals
+ * @var DIGIT
+ * Digits
+ * @var KINDS
+ * How many kinds there are
+ */
+/** Kinds of character, for the tables below. */
 enum { SMALL, CAPITAL, DIGIT, KINDS };
 
-// Rough shares in English text; only their order of magnitude matters
+/**
+ * Share of words that begin with each kind. Rough shares in English text; only their order of magnitude
+ * matters.
+ */
 static const float FIRST[KINDS] = { 0.60f, 0.32f, 0.08f };
-static const float NEXT[KINDS][KINDS] = {   // [previous][next]
+/** Share of each kind after the one before it, inside a word: [previous][next]. */
+static const float NEXT[KINDS][KINDS] = {
     { 0.970f, 0.020f, 0.010f },
     { 0.550f, 0.430f, 0.020f },
     { 0.050f, 0.050f, 0.900f },
 };
 
+/** Kind of a character. */
 static int kindOf(char c) {
     return c >= '0' && c <= '9' ? DIGIT : c >= 'A' && c <= 'Z' ? CAPITAL : SMALL;
 }
@@ -63,16 +83,19 @@ void wordContextRescore(float *probs, const unsigned char *starts, int n, const 
     free(from);
 }
 
+/** Whether a Windows-1252 character is a capital, with or without accent. */
 static int isCapital(char c) {
     unsigned char u = (unsigned char)c;
     return (u >= 'A' && u <= 'Z') || (u >= 0xC0 && u <= 0xDE && u != 0xD7);
 }
 
+/** Whether a Windows-1252 character is a small letter, with or without accent. */
 static int isSmall(char c) {
     unsigned char u = (unsigned char)c;
     return (u >= 'a' && u <= 'z') || (u >= 0xDF && u != 0xF7);
 }
 
+/** Whether a character is drawn as a bar: I, l or |. */
 static int isBar(char c) { return c == 'I' || c == 'l' || c == '|'; }
 
 void fixLookalikes(char *text) {
