@@ -69,6 +69,10 @@ static int evalPhrases(const CommandArgs *args, BaseModel *model, Arena *scratch
         free(shown);
     }
     fclose(f);
+    if (args->phrasesFile && phrases[0] + phrases[1] + phrases[2] == 0) {
+        fprintf(stderr, "Error: No phrase could be read from %s\n", labels);
+        return 1;
+    }
 
     for (int g = 0; g < 3; g++)
         if (chars[g])

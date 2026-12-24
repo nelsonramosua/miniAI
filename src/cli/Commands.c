@@ -30,8 +30,7 @@ int executeCommand(const CommandArgs *args) {
             
         case CMD_INVALID:
         default:
-            fprintf(stderr, "Error: Invalid command\n\n");
-            printUsage("miniAI");
+            fprintf(stderr, "Run 'miniAI help' to see the commands and their options.\n");
             return 1;
     }
 }

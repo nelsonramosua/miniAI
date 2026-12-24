@@ -182,6 +182,7 @@ static void readCrop(BaseModel *model, uint8_t *gray, int cols, int rows, GlyphB
     free(line);
     if (!c.text) { all->failed = 1; return; }
     int length = (int)strlen(c.text);
+    if ((int)strspn(c.text, " ") == length) { free(c.text); free(c.sure); return; }   // no letters
     for (int k = 0; k < length; k++) c.mean += c.sure[k] / (float)length;
     all->items[all->count++] = c;
 }
