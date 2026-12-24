@@ -281,19 +281,17 @@ static int bandsFill(Bands *bands, const Group *groups, int n, int reach) {
     *bands = (Bands){ .count = last / BAND + 1 };
     bands->first = calloc((size_t)bands->count + 2, sizeof(int));
     if (!bands->first) return -1;
-    for (int pass = 0; pass < 2; pass++) {   // count, then fill
-        for (int i = 0; i < n; i++) {
-            GlyphBox b = groups[i].box;
-            int more = heightOf(b) * reach / 10 + (reach > 0);
-            for (int k = bandOf(bands, b.y0 - more); k <= bandOf(bands, b.y1 + more); k++) {
-                if (pass) bands->item[bands->first[k + 1]++] = i;
-                else bands->first[k + 2]++;
-            }
-        }
-        if (pass) break;
-        for (int k = 1; k <= bands->count + 1; k++) bands->first[k] += bands->first[k - 1];
-        bands->item = malloc(((size_t)bands->first[bands->count + 1] + 1) * sizeof(int));
-        if (!bands->item) return -1;
+    // Count, then fill
+    for (int i = 0; i < n; i++) {
+        int more = heightOf(groups[i].box) * reach / 10 + (reach > 0), end = bandOf(bands, groups[i].box.y1 + more);
+        for (int k = bandOf(bands, groups[i].box.y0 - more); k <= end; k++) bands->first[k + 2]++;
+    }
+    for (int k = 1; k <= bands->count + 1; k++) bands->first[k] += bands->first[k - 1];
+    bands->item = malloc(((size_t)bands->first[bands->count + 1] + 1) * sizeof(int));
+    if (!bands->item) return -1;
+    for (int i = 0; i < n; i++) {
+        int more = heightOf(groups[i].box) * reach / 10 + (reach > 0), end = bandOf(bands, groups[i].box.y1 + more);
+        for (int k = bandOf(bands, groups[i].box.y0 - more); k <= end; k++) bands->item[bands->first[k + 1]++] = i;
     }
     return 0;
 }

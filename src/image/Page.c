@@ -320,7 +320,7 @@ static int findStrokes(const uint8_t *gray, int width, int height, int ruleInk, 
                 for (int i = first[row]; i >= 0; i = after[i]) {
                     Stroke *o = &found->items[open[i]];
                     float off = fabsf(o->yEnd - centre), least = s ? fabsf(s->yEnd - centre) : 1.5f;
-                    if (o->x1 < x && (off < least || (off == least && (!s || i < chosen)))) { s = o; chosen = i; }
+                    if (o->x1 < x && (off < least || (off <= least && (!s || i < chosen)))) { s = o; chosen = i; }
                 }
             if (!s) {
                 if (openCount == height) continue;
@@ -708,7 +708,7 @@ static int eraseRules(uint8_t *gray, int width, int height, int side, int ruleIn
                 int gap = b->x0 - a->x1;
                 if (k <= i || b->linked || gap < 1) continue;
                 float off = fabsf(b->y[0] - (a->y[n - 1] + slope * (float)gap)), price = (float)gap + 8 * off;
-                if (off <= 2.5f && (price < cost || (price == cost && k < best))) { cost = price; best = k; }
+                if (off <= 2.5f && (price < cost || (price <= cost && k < best))) { cost = price; best = k; }
             }
         if (best >= 0) { a->next = best; s.items[best].linked = 1; }
     }
