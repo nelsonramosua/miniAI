@@ -3,7 +3,7 @@
 
 tools/googleFonts.tsv lists them: split, category, path in github.com/google/fonts and SHA-256, all
 at one commit, so everyone gets the same files. They are saved in IO/fonts/ as <split>-<Font>.ttf
-and are not tracked in git. Their licences (OFL, Apache, UFL) allow this use.
+and are not tracked in git. Icon fonts, listed by address, go to IO/fonts/icons/. Their licences (OFL, Apache, UFL, MIT) allow this use.
 
     python3 tools/downloadFonts.py
 """
@@ -33,12 +33,14 @@ def read_list(path=LIST):
 
 def local_name(split, path):
     """Roboto[wdth,wght].ttf in the training split -> train-Roboto.ttf"""
+    if path.startswith("https://"):
+        return f"icons/{split}-{os.path.basename(path)}"
     stem = os.path.basename(path).rsplit(".", 1)[0].split("[")[0]
     return f"{split}-{stem}.ttf"
 
 
 def fetch(commit, path):
-    url = URL.format(commit=commit, path=urllib.parse.quote(path))
+    url = path if path.startswith("https://") else URL.format(commit=commit, path=urllib.parse.quote(path))
     request = urllib.request.Request(url, headers={"User-Agent": "python-urllib"})
     for attempt in range(3):
         try:
@@ -67,7 +69,7 @@ def install(commit, row):
 
 def main():
     commit, rows = read_list()
-    os.makedirs(FONT_DIR, exist_ok=True)
+    os.makedirs(os.path.join(FONT_DIR, "icons"), exist_ok=True)
     counts, failed = {}, 0
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
         jobs = {pool.submit(install, commit, row): row for row in rows}

@@ -102,9 +102,9 @@ static int textToClasses(const char *text, const char *charMap, int *classes) {
 
 static void learnLine(Worker *w, const LineSample *line) {
     int columns = 0, length = (int)strlen(line->text);
-    if (!line->pixels || length == 0 || line->width > MAX_TRAIN_WIDTH) return;
+    if (!line->pixels || line->width > MAX_TRAIN_WIDTH) return;
     arenaReset(w->scratch);
-    int *classes = arenaAlloc(w->scratch, (size_t)length * sizeof(int));
+    int *classes = arenaAlloc(w->scratch, ((size_t)length + 1) * sizeof(int));   // none for a picture without text
     if (!classes) { w->failed = 1; return; }
     if (textToClasses(line->text, w->model->base.charMap, classes) < 0) return;
     Tensor *scores = lineReaderForward(w->model, line->pixels, line->width, w->scratch, 1, &columns);
@@ -113,7 +113,7 @@ static void learnLine(Worker *w, const LineSample *line) {
     float loss = ctcLoss(scores->data, w->model->base.outputSize, columns, classes, length, grad->data, w->scratch);
     if (loss < 0.0f) return;   // more text than columns
     if (sequentialBackward(w->model, grad, w->scratch) != 0) { w->failed = 1; return; }
-    w->loss += loss / length;
+    w->loss += loss / (length ? length : 1);
     w->lines++;
 }
 
