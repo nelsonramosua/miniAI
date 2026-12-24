@@ -5,6 +5,10 @@ on:
     types: [opened, synchronize, reopened]
     branches: [ main, develop ]
 
+permissions:
+  contents: read
+  pull-requests: write
+
 jobs:
   # PR validation
   pr-validation:
@@ -18,9 +22,9 @@ jobs:
         fetch-depth: 0
     
     - name: Check PR title
+      env:   # never paste a title into the script: it can hold commands
+        PR_TITLE: ${{ github.event.pull_request.title }}
       run: |
-        PR_TITLE="${{ github.event.pull_request.title }}"
-        
         # Check for conventional commit format (optional)
         if echo "$PR_TITLE" | grep -qE "^(feat|fix|docs|style|refactor|test|chore|perf|ci|build|revert)(\(.+\))?:.+"; then
           echo "OK PR title follows conventional commit format"

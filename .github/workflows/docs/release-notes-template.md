@@ -16,7 +16,7 @@ See [CHANGELOG.md](https://github.com/nelsonramosua/miniAI/blob/main/CHANGELOG.m
 Choose the binary for your platform:
 
 - **Linux (x64)**: `miniAI-linux-x64.zip`
-- **macOS (x64)**: `miniAI-macos-x64.zip`
+- **macOS (Apple silicon)**: `miniAI-macos-arm64.zip`
 
 Verify downloads with the included `.sha256` checksum files.
 

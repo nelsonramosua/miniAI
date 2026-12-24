@@ -95,7 +95,6 @@ jobs:
         ./miniAI benchmark --dataset digits --static --reps 2
         ./miniAI benchmark --dataset alpha --static --reps 2
       timeout-minutes: 240
-      continue-on-error: true
     
     - name: Collect metrics
       run: |
@@ -135,24 +134,17 @@ jobs:
     - name: Run Valgrind
       run: |
         valgrind --leak-check=full \
-                 --show-leak-kinds=all \
+                 --errors-for-leak-kinds=definite \
+                 --error-exitcode=1 \
                  --track-origins=yes \
-                 --verbose \
                  --log-file=valgrind.log \
-                 ./miniAI train --dataset digits
-      continue-on-error: true
-    
-    - name: Check for leaks
-      run: |
-        if grep -q "definitely lost: 0 bytes" valgrind.log; then
-          echo "No memory leaks detected"
-        else
-          echo "Potential memory leaks detected"
-          cat valgrind.log
-        fi
-      continue-on-error: true
-    
+                 ./miniAI recognize --model .github/workflows/website/demo/models/ctc.bin --image .github/workflows/website/demo/examples/phrase.png \
+          || { cat valgrind.log; exit 1; }
+      env:
+        OMP_NUM_THREADS: 1
+
     - name: Upload Valgrind report
+      if: always()
       uses: actions/upload-artifact@v7
       with:
         name: valgrind-report
