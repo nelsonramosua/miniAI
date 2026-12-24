@@ -209,7 +209,7 @@ which fonts are installed, so each folder has a `manifest.json` listing the font
 ### Prerequisites
 - C Compiler (GCC recommended, but you can change that in Makefile).
 - Make.
-- POSIX system (Linux, macOS, WSL).
+- POSIX system (Linux, macOS, WSL). On macOS, `brew install libomp` first.
 - Standard math library (`libm`).
 - Python 3 (for PNG generation scripts).
 
