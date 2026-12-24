@@ -9,6 +9,11 @@
 #define PALE_INK 228         // ...up to this on faded prints
 #define RULE_PALER 30        // printed rules are often paler than writing
 #define MAX_COMPONENTS 20000
+#define SAME_SHEET 0.06f      // how much light and colour may change from one block of paper to the next
+#define FAINTEST 30           // ink at least this much darker than paper is made darker still...
+#define FULL_INK 130.0f       // ...until it is this much darker...
+#define MOST_GAIN 3.0f        // ...but not by more than this
+#define RULES_SURER 1.3f      // printed rules tell the slope of a sheet better than text does
 
 static int minI(int a, int b) { return a < b ? a : b; }
 static int maxI(int a, int b) { return a > b ? a : b; }
@@ -37,10 +42,41 @@ static uint8_t* measureLight(const uint8_t *v, int width, int height, int cols, 
     return light;
 }
 
+// Adds blocks beside the sheet whose light and colour are nearly those of the sheet there: coloured light
+// changes little by little across a sheet, while the edge to the table is sharp.
+static void growPaper(const uint8_t *light, const uint8_t *strongest, int cols, int rows, uint8_t *paper) {
+    for (int changed = 1, round = 0; changed && round < cols + rows; round++) {
+        changed = 0;
+        for (int y = 0; y < rows; y++)
+            for (int x = 0; x < cols; x++) {
+                int at = y * cols + x, like = 0;
+                if (paper[at]) continue;
+                const int next[4] = { x > 0 ? at - 1 : -1, x + 1 < cols ? at + 1 : -1, y > 0 ? at - cols : -1, y + 1 < rows ? at + cols : -1 };
+                for (int k = 0; k < 4; k++) {
+                    if (next[k] < 0 || !paper[next[k]]) continue;
+                    float bright = (float)strongest[at] / (float)maxI(1, strongest[next[k]]), pale = (float)light[at] / (float)maxI(1, light[next[k]]);
+                    like += fabsf(bright - 1.0f) < SAME_SHEET && fabsf(pale - 1.0f) < SAME_SHEET;
+                }
+                if (like) { paper[at] = 1; changed = 1; }
+            }
+    }
+    // What the sheet surrounds, such as a dark logo, is on it. 2 marks what the edge of the image reaches.
+    for (int i = 0; i < cols * rows; i++)
+        if (!paper[i] && (i % cols == 0 || i % cols == cols - 1 || i < cols || i >= cols * (rows - 1))) paper[i] = 2;
+    for (int changed = 1; changed; ) {
+        changed = 0;
+        for (int i = 0; i < cols * rows; i++) {
+            if (paper[i]) continue;   // not at the edge, so it has all four neighbours
+            if (paper[i - 1] == 2 || paper[i + 1] == 2 || paper[i - cols] == 2 || paper[i + cols] == 2) { paper[i] = 2; changed = 1; }
+        }
+    }
+    for (int i = 0; i < cols * rows; i++) paper[i] = paper[i] != 2;
+}
+
 // Marks the blocks of the sheet: the largest bright area, if the rest is clearly darker, and its
 // shadows. light and strongest are the weakest and strongest colour of each block.
 // Leaves every block marked when the paper fills the photograph.
-static int findPaper(const uint8_t *light, const uint8_t *strongest, int cols, int rows, uint8_t *paper) {
+static int findPaper(const uint8_t *light, const uint8_t *strongest, int cols, int rows, int faded, uint8_t *paper) {
     int n = cols * rows, best = 0, bestId = 0, id = 0, threshold = calculateOtsuThreshold(light, n);
     int *label = calloc((size_t)n, sizeof(int)), *stack = malloc((size_t)n * sizeof(int));
     if (!label || !stack) { free(label); free(stack); return -1; }
@@ -90,6 +126,7 @@ static int findPaper(const uint8_t *light, const uint8_t *strongest, int cols, i
                 }
         }
     }
+    if (best * 5 > n && faded) growPaper(light, strongest, cols, rows, paper);
     // Blocks at the edge are part table
     if (best * 5 > n) {
         for (int i = 0; i < n; i++) label[i] = paper[i];
@@ -105,8 +142,38 @@ static int findPaper(const uint8_t *light, const uint8_t *strongest, int cols, i
     return 0;
 }
 
+// Faded print becomes as dark as other print. Measured block by block, so that a dark edge or a logo
+// does not hide that the rest is pale.
+static int raiseContrast(uint8_t *gray, int width, int height, int block) {
+    int cols = (width + block - 1) / block, rows = (height + block - 1) / block;
+    float *gain = malloc((size_t)cols * rows * sizeof(float));
+    if (!gain) return -1;
+    for (int r = 0; r < rows; r++)
+        for (int c = 0; c < cols; c++) {
+            int histogram[256] = {0}, count = 0, seen = 0, level = 0;
+            for (int y = maxI(0, (r - 2) * block); y < minI(height, (r + 3) * block); y++)
+                for (int x = maxI(0, (c - 2) * block); x < minI(width, (c + 3) * block); x++, count++)
+                    histogram[gray[(size_t)y * width + x]]++;
+            while (level < 255 && (seen += histogram[level]) * 50 < count) level++;
+            int strength = 255 - level;
+            gain[r * cols + c] = strength < FAINTEST ? 1.0f : fminf(MOST_GAIN, fmaxf(1.0f, FULL_INK / (float)strength));
+        }
+    for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++) {
+            float fx = fmaxf(0.0f, ((float)x + 0.5f) / (float)block - 0.5f), fy = fmaxf(0.0f, ((float)y + 0.5f) / (float)block - 0.5f);
+            int c0 = minI(cols - 1, (int)fx), r0 = minI(rows - 1, (int)fy), c1 = minI(cols - 1, c0 + 1), r1 = minI(rows - 1, r0 + 1);
+            fx -= (float)c0;
+            fy -= (float)r0;
+            float g = (gain[r0 * cols + c0] * (1 - fx) + gain[r0 * cols + c1] * fx) * (1 - fy) + (gain[r1 * cols + c0] * (1 - fx) + gain[r1 * cols + c1] * fx) * fy;
+            uint8_t *v = &gray[(size_t)y * width + x];
+            *v = (uint8_t)fmaxf(0.0f, 255.0f - (255.0f - (float)*v) * g);
+        }
+    free(gain);
+    return 0;
+}
+
 // Divides by the light, blended between block centres, and paints everything off the sheet white
-static uint8_t* evenLight(const RawImage *img) {
+static uint8_t* evenLight(const RawImage *img, int faded) {
     int width = img->width, height = img->height, side = maxI(width, height);
     int block = maxI(16, side / 100);   // side of the squares in which light and paper are measured
     int cols = (width + block - 1) / block, rows = (height + block - 1) / block;
@@ -124,7 +191,7 @@ static uint8_t* evenLight(const RawImage *img) {
         light = measureLight(gray, width, height, cols, rows, block, 1);
         pale = measureLight(weakest, width, height, cols, rows, block, 0);
         hue = measureLight(strongest, width, height, cols, rows, block, 0);
-        ok = light && pale && hue && findPaper(pale, hue, cols, rows, paper) == 0;
+        ok = light && pale && hue && findPaper(pale, hue, cols, rows, faded, paper) == 0;
     }
     for (int y = 0; ok && y < height; y++)
         for (int x = 0; x < width; x++) {
@@ -139,6 +206,7 @@ static uint8_t* evenLight(const RawImage *img) {
             float v = inside && l > 1.0f ? (float)gray[at] * 255.0f / l : 255.0f;
             gray[at] = (uint8_t)(v > 255.0f ? 255.0f : v);
         }
+    if (ok && faded) ok = raiseContrast(gray, width, height, block) == 0;
     free(weakest);
     free(strongest);
     free(hue);
@@ -299,14 +367,43 @@ static void fitSlopes(const Strokes *strokes, int width, int height, float *base
     free(line);
 }
 
+// The slope at which the ink falls into the clearest rows, for sheets without rules. Returns `rules`, the
+// slope of the rules, unless another is clearly better.
+static float textSlope(const Page *page, float rules) {
+    int width = page->width, height = page->height, step = maxI(1, maxI(width, height) / 1000), n = 0;
+    int bins = height / step + 2 * width / step / 2 + 2, room = (width / step + 1) * (height / step + 1);
+    float *x = malloc((size_t)room * sizeof(float)), *y = malloc((size_t)room * sizeof(float)), best = rules, most = 0.0f;
+    int *rows = malloc((size_t)bins * sizeof(int));
+    for (int v = 0; x && y && rows && v < height; v += step)
+        for (int u = 0; u < width; u += step)
+            if (page->gray[(size_t)v * width + u] < page->ink) { x[n] = (float)(u - width / 2) / (float)step; y[n++] = (float)v / (float)step; }
+    for (int i = -1; n > 200 && i <= 120; i++) {
+        float slope = i < 0 ? rules : (float)(i - 60) * 0.005f, score = 0.0f;
+        memset(rows, 0, (size_t)bins * sizeof(int));
+        for (int k = 0; k < n; k++) {
+            int row = (int)(y[k] - slope * x[k] + (float)width / (float)step / 2);
+            if (row >= 0 && row < bins) rows[row]++;
+        }
+        for (int k = 1; k < bins; k++) score += (float)(rows[k] - rows[k - 1]) * (float)(rows[k] - rows[k - 1]);
+        if (i < 0) score *= RULES_SURER;
+        if (score > most) { most = score; best = slope; }
+    }
+    free(x);
+    free(y);
+    free(rows);
+    return best;
+}
+
 // Redraws the page so that its ruled lines run straight across and down
-static int straighten(Page *page) {
+static int straighten(Page *page, int byText) {
     int width = page->width, height = page->height, side = maxI(width, height);
     float across, acrossBend, down, downBend;
     Strokes strokes;
     if (findStrokes(page->gray, width, height, page->ink + RULE_PALER, maxI(16, side / 15), maxI(4, side / 200), &strokes) != 0) return -1;
     fitSlopes(&strokes, width, height, &across, &acrossBend);
     strokesFree(&strokes);
+    float text = byText ? textSlope(page, across) : across;
+    if (fabsf(text - across) > 0.01f) { across = text; acrossBend = 0.0f; }
     uint8_t *turned = transpose(page->gray, width, height);
     if (!turned || findStrokes(turned, height, width, page->ink + RULE_PALER, maxI(16, side / 15), maxI(4, side / 200), &strokes) != 0) { free(turned); return -1; }
     fitSlopes(&strokes, height, width, &down, &downBend);
@@ -444,7 +541,7 @@ static float heightAt(const Strokes *s, const Stroke *a, int x) {
 }
 
 // The tops or feet of a row of letters also line up. Unlike along a rule, stems rise or hang from
-// many of the columns and there is no ink in many others.
+// some of the columns and there is no ink in some others. Better to leave a rule than to cut letters.
 static int isRowOfLetters(const uint8_t *gray, int width, int height, const Strokes *s, int first, int span, int thickness, int ruleInk) {
     int stems = 0, empty = 0, top, bottom;
     for (int k = first; k >= 0; k = s->items[k].next) {
@@ -456,7 +553,7 @@ static int isRowOfLetters(const uint8_t *gray, int width, int height, const Stro
             empty += ink == 0;
         }
     }
-    return stems * 5 > span && empty * 7 > span;
+    return stems * 20 > span && empty * 30 > span;
 }
 
 // Joins strokes that continue each other and erases those too long to be part of a letter
@@ -524,11 +621,11 @@ static int inkLevel(const Page *page) {
     return maxI(INK, minI(PALE_INK, 255 - (255 - darkest) * 2 / 5));
 }
 
-int pageFromPhoto(const RawImage *img, Page *page) {
-    *page = (Page){ .gray = evenLight(img), .width = img->width, .height = img->height, .ink = INK,
+int pageFromPhoto(const RawImage *img, int faded, Page *page) {
+    *page = (Page){ .gray = evenLight(img, faded), .width = img->width, .height = img->height, .ink = INK,
                     .view = { .left = -(float)img->width / 2, .top = -(float)img->height / 2, .width = img->width, .height = img->height } };
     if (page->gray) page->ink = inkLevel(page);
-    int side = maxI(img->width, img->height), ok = page->gray && straighten(page) == 0 && flatten(page) == 0;
+    int side = maxI(img->width, img->height), ok = page->gray && straighten(page, faded) == 0 && flatten(page) == 0;
     uint8_t *turned = ok ? transpose(page->gray, page->width, page->height) : NULL;
     ok = turned && eraseRules(page->gray, page->width, page->height, side, page->ink + RULE_PALER) == 0 &&
          eraseRules(turned, page->height, page->width, side, page->ink + RULE_PALER) == 0;

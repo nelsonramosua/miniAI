@@ -21,7 +21,9 @@
 #define PHOTO_FLAT_CONFIDENCE 0.9f   // and for pieces found as on a screen
 #define SURE_OF_SCREEN 0.993f        // mean confidence above which an image is not tried as a photograph
 #define ENOUGH_TEXT 20.0f            // characters, to be sure that it is a screen
-#define PHOTO_ADVANTAGE 1.1f         // how much more a photograph must give; screens gave at most 1.06
+#define PHOTO_ADVANTAGE 1.05f        // how much more a photograph must give; tuned on receipts, books and web pages
+#define SURE_OF_PHOTO 0.9f            // mean confidence below which a photograph is tried again as a faded one
+#define SECOND_ADVANTAGE 1.2f         // how much more the second reading must give
 #define LONE_INK 60                   // of 255; fainter columns separate shapes
 #define LONE_WIDTH 4                  // narrower ones may be specks
 #define LONE_DOUBT 5.0f               // how far behind "nothing new" its character may score
@@ -415,10 +417,26 @@ static int placeOnPhoto(TextLine *line, const Page *page, const PageText *texts,
     return 0;
 }
 
-TextLine* lineReaderReadPhoto(BaseModel *model, const RawImage *img, Arena *scratch, int *count) {
+// How much was read, counting doubtful lines for less. Also gives the mean confidence.
+static float surelyRead(const TextLine *lines, int count, float *mean) {
+    float total = 0.0f, sure = 0.0f;
+    int letters = 0;
+    for (int i = 0; i < count; i++) {
+        float sum = 0.0f;
+        int length = 0;
+        for (; lines[i].text[length]; length++) sum += lines[i].confidence[length];
+        total += sum;
+        letters += length;
+        if (length) sure += (float)length * powf(sum / (float)length, 8.0f);
+    }
+    *mean = letters ? total / (float)letters : 0.0f;
+    return sure;
+}
+
+static TextLine* readSheet(BaseModel *model, const RawImage *img, int faded, Arena *scratch, int *count) {
     Page page;
     *count = 0;
-    if (pageFromPhoto(img, &page) != 0) return NULL;
+    if (pageFromPhoto(img, faded, &page) != 0) return NULL;
     int found = 0, pieces = 0, width = page.width, height = page.height;
     Candidates all = {0};
     // Lines followed as they bend, and pieces of text as on a screen: each finds what the other misses
@@ -442,20 +460,19 @@ TextLine* lineReaderReadPhoto(BaseModel *model, const RawImage *img, Arena *scra
     return lines;
 }
 
-// How much was read, counting doubtful lines for less. Also gives the mean confidence.
-static float surelyRead(const TextLine *lines, int count, float *mean) {
-    float total = 0.0f, sure = 0.0f;
-    int letters = 0;
-    for (int i = 0; i < count; i++) {
-        float sum = 0.0f;
-        int length = 0;
-        for (; lines[i].text[length]; length++) sum += lines[i].confidence[length];
-        total += sum;
-        letters += length;
-        if (length) sure += (float)length * powf(sum / (float)length, 8.0f);
-    }
-    *mean = letters ? total / (float)letters : 0.0f;
-    return sure;
+TextLine* lineReaderReadPhoto(BaseModel *model, const RawImage *img, Arena *scratch, int *count) {
+    float mean, ignored;
+    TextLine *lines = readSheet(model, img, 0, scratch, count);
+    if (!lines) return NULL;
+    float read = surelyRead(lines, *count, &mean);
+    if (mean >= SURE_OF_PHOTO && read >= ENOUGH_TEXT) return lines;
+    int found = 0;
+    TextLine *second = readSheet(model, img, 1, scratch, &found);
+    if (!second) return lines;
+    int better = surelyRead(second, found, &ignored) > fmaxf(read, 0.5f) * SECOND_ADVANTAGE;
+    textLinesFree(better ? lines : second, better ? *count : found);
+    if (better) *count = found;
+    return better ? second : lines;
 }
 
 TextLine* lineReaderReadAny(BaseModel *model, RawImage *img, Arena *scratch, int *count) {

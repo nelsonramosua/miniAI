@@ -1788,6 +1788,35 @@ int testReadLines(void) {
     return g_failed;
 }
 
+// A till receipt in faint ink, held at an angle: nothing but rows of letters tells its slope
+int testFadedSheets(void) {
+    suiteBegin("Faded sheets");
+    enum { W = 800, H = 600 };
+    unsigned char *gray = malloc(W * H), *rgb = malloc(3 * W * H);
+    if (!gray || !rgb) { free(gray); free(rgb); return g_failed; }
+    memset(gray, 240, W * H);
+    for (int row = 0; row < 12; row++)
+        for (int l = 0; l < 50; l++)
+            if (l % 7 != 6) drawWord(gray, W, 100 + l * 12, 60 + row * 40 + l * 12 / 20, 1, 200);   // 1 down in 20 across
+    for (int i = 0; i < W * H; i++) rgb[3 * i] = rgb[3 * i + 1] = rgb[3 * i + 2] = gray[i];
+    RawImage img = { .width = W, .height = H, .channels = 3, .data = rgb };
+    Page plain, faded;
+    int first = pageFromPhoto(&img, 0, &plain) == 0, second = pageFromPhoto(&img, 1, &faded) == 0;
+    EXPECT(first && second, "a faint sheet can be prepared both ways");
+    if (first && second) {
+        int darkest[2] = { 255, 255 };
+        for (int i = 0; i < plain.width * plain.height; i++) if (plain.gray[i] < darkest[0]) darkest[0] = plain.gray[i];
+        for (int i = 0; i < faded.width * faded.height; i++) if (faded.gray[i] < darkest[1]) darkest[1] = faded.gray[i];
+        EXPECT(darkest[0] > 190 && darkest[1] < 160, "as a faded sheet its print becomes darker");
+        EXPECT(fabsf(faded.view.across - 0.05f) < 0.011f, "and rows of text tell its slope");
+    }
+    if (first) pageFree(&plain);
+    if (second) pageFree(&faded);
+    free(gray);
+    free(rgb);
+    return g_failed;
+}
+
 static int writeTrainingLines(const char *path, int count) {
     enum { W = 40, H = 24 };
     unsigned char pixels[W * H];
@@ -1966,7 +1995,7 @@ int testPhotographedPage(void) {
     for (int turned = 0; turned < 2; turned++) {
         RawImage img = photographSheet(turned ? 0.06f : 0.0f, 1);
         Page page;
-        int ok = pageFromPhoto(&img, &page) == 0, count = 0;
+        int ok = pageFromPhoto(&img, 0, &page) == 0, count = 0;
         EXPECT(ok, turned ? "a turned sheet is read" : "a sheet is read");
         if (!ok) continue;
         PageText *texts = pageFindText(&page, &count);
@@ -1990,7 +2019,7 @@ int testPhotographedPage(void) {
     RawImage img = photographSheet(0.06f, 0);
     Page page;
     int count = 0;
-    if (pageFromPhoto(&img, &page) == 0) {
+    if (pageFromPhoto(&img, 0, &page) == 0) {
         PageText *texts = pageFindText(&page, &count);
         EXPECT(texts && count == 2, "without rules: two lines of text");
         if (texts && count == 2) {
@@ -2011,7 +2040,7 @@ int testPhotographedPage(void) {
                 img.data[3 * ((174 + y) * img.width + 480 + x) + c] = (unsigned char)(img.data[3 * ((174 + y) * img.width + 480 + x) + c] * 0.88f);
                 img.data[3 * ((143 + y) * img.width + 163 + x) + c] = 40;
             }
-    if (pageFromPhoto(&img, &page) == 0) {
+    if (pageFromPhoto(&img, 0, &page) == 0) {
         PageText *texts = pageFindText(&page, &count);
         int first = 1000, last = 0;
         for (int i = 0; texts && count == 2 && i < texts[0].width * texts[0].height; i++)
@@ -2028,7 +2057,7 @@ int testPhotographedPage(void) {
             for (int x = 0; x < 14; x++)
                 if (y < 2 || (letter % 4 && (x < 3 || x > 10)) || (letter % 4 == 0 && y > 11))
                     for (int c = 0; c < 3; c++) img.data[3 * ((200 + y) * img.width + 165 + letter * 18 + x) + c] = 40;
-    if (pageFromPhoto(&img, &page) == 0) {
+    if (pageFromPhoto(&img, 0, &page) == 0) {
         int tops = 0;
         for (int x = 0; x < 16 * 18 && x + 165 < page.width; x++) {
             float px, py;
@@ -2053,7 +2082,7 @@ int testPhotographedPage(void) {
             int letter = y >= 178 && beside >= 3 && beside < (y < 196 ? 7 : 12);
             for (int c = 0; c < 3 && (tail || letter); c++) img.data[3 * (y * img.width + x) + c] = 40;
         }
-    if (pageFromPhoto(&img, &page) == 0) {
+    if (pageFromPhoto(&img, 0, &page) == 0) {
         PageText *texts = pageFindText(&page, &count);
         EXPECT(texts && count == 3 && texts[0].box.y1 < texts[1].box.y0 + 8 && texts[1].box.x1 - texts[1].box.x0 > 290,
                "lines that touch are parted");
@@ -2066,7 +2095,7 @@ int testPhotographedPage(void) {
     for (int y = 0; y < img.height; y++)
         for (int x = 0; x < 300; x++)
             for (int c = 0; c < 3; c++) img.data[3 * (y * img.width + x) + c] = img.data[3 * (y * img.width + x) + c] * 2 / 5;
-    if (pageFromPhoto(&img, &page) == 0) {
+    if (pageFromPhoto(&img, 0, &page) == 0) {
         PageText *texts = pageFindText(&page, &count);
         int left = page.width, right = 0;
         for (int i = 0; i < count; i++) { if (texts[i].box.x0 < left) left = texts[i].box.x0; if (texts[i].box.x1 > right) right = texts[i].box.x1; }
@@ -2091,7 +2120,7 @@ int testPhotographedPage(void) {
     unsigned char blank[3 * 20 * 20];
     memset(blank, 240, sizeof(blank));
     RawImage empty = { .width = 20, .height = 20, .channels = 3, .data = blank };
-    int ok = pageFromPhoto(&empty, &page) == 0;
+    int ok = pageFromPhoto(&empty, 0, &page) == 0;
     PageText *none = ok ? pageFindText(&page, &count) : NULL;
     EXPECT(ok && none && count == 0, "an empty sheet has no text");
     pageTextFree(none, count);
@@ -2135,6 +2164,7 @@ int runAllTests(void) {
     testLoneShapes();
     testLineImages();
     testTrainLines();
+    testFadedSheets();
     testScreenPieces();
     testPhotographedPage();
     testReadLines();

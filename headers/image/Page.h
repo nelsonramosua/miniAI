@@ -35,8 +35,9 @@ typedef struct {
     int row;
 } PageText;
 
-// Returns 0 on success. Free with pageFree().
-int pageFromPhoto(const RawImage *img, Page *page);
+// Returns 0 on success. Free with pageFree(). With `faded`, for sheets that are hard to read, faint print is
+// made darker, the sheet may be lit in several colours, and rows of text can tell its slope.
+int pageFromPhoto(const RawImage *img, int faded, Page *page);
 void pageFree(Page *page);
 
 // Where a point of the page was on the photograph, in pixels
