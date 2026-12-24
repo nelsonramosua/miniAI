@@ -42,7 +42,10 @@ typedef struct {
     
     const char *dataPath;      ///< Path to data (directory for PNG, file for phrase)
     const char *modelFile;     ///< Path to model file
-    const char *imageFile;     ///< Path to image file (for test/recognize)
+    const char *imageFile;     ///< Path to image file (for test/recognize); the first if there are several
+    char *const *images;       ///< recognize: all that --image names, files and folders
+    int imageCount;            ///< How many
+    const char *outputFolder;  ///< recognize: write the text of each image into this folder
     const char *configFile;    ///< Path to config file
     
     DatasetSplit split;        ///< Which fonts test/eval measure (default: validation)
@@ -63,7 +66,7 @@ typedef struct {
 
 /**
  * Parses the command line and fills in defaults: PNG data for commands that read images, a CNN for alpha with
- * PNG data, and the usual paths. Unknown options are skipped.
+ * PNG data, and the usual paths.
  * @return The arguments; `command` is CMD_INVALID on an error (most are explained on stderr) and CMD_HELP
  *     without arguments.
  */

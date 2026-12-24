@@ -4,6 +4,7 @@
  */
 #include "../../../headers/cli/Commands.h"
 #include "../../../headers/cli/Common.h"
+#include "../../../headers/cli/Inputs.h"
 #include "../../../headers/dataset/Metrics.h"
 #include "../../../headers/dataset/TestUtils.h"
 #include "../../../headers/core/ModelInterface.h"
@@ -12,62 +13,135 @@
 #include "../../../headers/image/ImageLoader.h"
 #include "../../../headers/image/Segmenter.h"
 #include "../../../AIHeader.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
-/**
- * Prints the lines of an image as JSON. Only JSON goes to the standard output, so other programs can read it.
- * @param model  Line reader.
- * @param img  Image; stays with the caller.
- * @param photo  1 to read it as a photographed page, 0 to decide from the image.
- * @param scratch  Working memory.
- * @return 0 on success, 1 on failure.
- */
-static int recognizeJson(BaseModel *model, RawImage *img, int photo, Arena *scratch) {
-    int count = 0;
-    TextLine *lines = photo ? lineReaderReadPhoto(model, img, scratch, &count) : lineReaderReadAny(model, img, scratch, &count);
-    char *json = lines ? textLinesToJson(lines, count, img->width, img->height) : NULL;
-    if (json) printf("%s\n", json);
-    else fprintf(stderr, "Error: Could not read the image\n");
-    int failed = json == NULL;
-    free(json);
-    textLinesFree(lines, count);
-    return failed;
+/** What reading the images needs. */
+typedef struct {
+    const CommandArgs *args;  ///< Options
+    BaseModel *model;         ///< Line reader
+    Arena *scratch;           ///< Working memory
+    int many;                 ///< Whether results say which image they are of
+    char **written;           ///< Files written so far, so that none is overwritten by another image
+    int writtenCount;         ///< How many
+} Job;
+
+/** Writes a file name as a JSON string. */
+static void printName(FILE *out, const char *name) {
+    fputc('"', out);
+    for (const unsigned char *c = (const unsigned char*)name; *c; c++) {
+        if (*c < 0x20) fprintf(out, "\\u%04x", *c);
+        else {
+            if (*c == '"' || *c == '\\') fputc('\\', out);
+            fputc(*c, out);
+        }
+    }
+    fputc('"', out);
 }
 
 /**
- * Reads an image with a line reader and prints its text, as JSON with --json. With --verbose it adds the
- * confidence of each character.
- * @return 0 on success, 1 on failure.
+ * Opens the file for the text of an image: its name and page, then .txt or .json.
+ * @return The file, or NULL with a message.
  */
-static int recognizeLines(const CommandArgs *args, BaseModel *model, Arena *scratch) {
-    RawImage *img = imageLoad(args->imageFile);
-    if (!img) { fprintf(stderr, "Error: Could not load %s\n", args->imageFile); return 1; }
-    if (args->json) {
-        int failed = recognizeJson(model, img, args->photo, scratch);
-        imageFree(img);
-        return failed;
-    }
-    float *confidences = NULL;
-    int count = 0;
-    TextLine *lines = args->photo ? lineReaderReadPhoto(model, img, scratch, &count) : lineReaderReadAny(model, img, scratch, &count);
-    char *text = lines ? textLinesToText(lines, count, &confidences) : NULL;
-    textLinesFree(lines, count);
-    imageFree(img);
-    if (!text) { fprintf(stderr, "Error: Could not read the image\n"); return 1; }
-    char *shown = textToUtf8(text);
-    if (shown) printf("\n%s\n", shown);
-    free(shown);
-    for (int i = 0; args->verbose && confidences && text[i]; i++)
-        if (text[i] != ' ' && text[i] != '\n') {
-            char *one = textToUtf8((char[]){ text[i], '\0' });
-            if (one) printf("%3d |  %s   |   %.2f%%\n", i, one, confidences[i] * 100);
-            free(one);
+static FILE* openOutput(Job *job, const Input *input) {
+    const char *name = strrchr(input->source, '/');
+    char page[16] = "", path[4096];
+    name = name ? name + 1 : input->source;
+    if (input->page) snprintf(page, sizeof(page), "-%03d", input->page);
+    int length = snprintf(path, sizeof(path), "%s/%s%s.%s", job->args->outputFolder, name, page, job->args->json ? "json" : "txt");
+    if (length < 0 || (size_t)length >= sizeof(path)) { fprintf(stderr, "Error: Name too long: %s\n", input->source); return NULL; }
+    for (int i = 0; i < job->writtenCount; i++)
+        if (strcmp(job->written[i], path) == 0) {
+            fprintf(stderr, "Error: %s already holds the text of another image, so %s was left out\n", path, input->source);
+            return NULL;
         }
+    char **grown = realloc(job->written, ((size_t)job->writtenCount + 1) * sizeof(char*));
+    if (grown) job->written = grown;
+    char *kept = grown ? malloc((size_t)length + 1) : NULL;
+    FILE *out = kept ? fopen(path, "w") : NULL;
+    if (!out) { fprintf(stderr, "Error: Could not write %s\n", path); free(kept); return NULL; }
+    memcpy(kept, path, (size_t)length + 1);
+    job->written[job->writtenCount++] = kept;
+    return out;
+}
+
+/** Prints the lines of an image as JSON; those of several images take one row each. */
+static int printJson(const Job *job, const Input *input, FILE *out, const TextLine *lines, int count, const RawImage *img) {
+    char *json = textLinesToJson(lines, count, img->width, img->height);
+    if (!json) return -1;
+    if (!job->many) fprintf(out, "%s\n", json);
+    else {
+        fputs("{\"file\": ", out);
+        printName(out, input->source);
+        if (input->page) fprintf(out, ", \"page\": %d", input->page);
+        fputs(", ", out);
+        for (const char *c = json + 1; *c; c++) if (*c != '\n') fputc(*c, out);
+        fputc('\n', out);
+    }
+    free(json);
+    return 0;
+}
+
+/** Prints the text of an image. With --verbose it adds the confidence of each character. */
+static int printText(const Job *job, const Input *input, FILE *out, const TextLine *lines, int count) {
+    float *confidences = NULL;
+    char *text = textLinesToText(lines, count, &confidences), *shown = text ? textToUtf8(text) : NULL;
+    if (shown && job->args->outputFolder) fprintf(out, "%s\n", shown);
+    else if (shown) {
+        if (job->many && input->page) printf("\n== %s, page %d ==\n", input->source, input->page);
+        else if (job->many) printf("\n== %s ==\n", input->source);
+        printf("\n%s\n", shown);
+        for (int i = 0; job->args->verbose && confidences && text[i]; i++)
+            if (text[i] != ' ' && text[i] != '\n') {
+                char *one = textToUtf8((char[]){ text[i], '\0' });
+                if (one) printf("%3d |  %s   |   %.2f%%\n", i, one, confidences[i] * 100);
+                free(one);
+            }
+    }
+    int failed = shown == NULL;
+    free(shown);
     free(text);
     free(confidences);
-    return 0;
+    return failed ? -1 : 0;
+}
+
+/** Reads one image with a line reader and prints or writes its text. An InputReader; `context` is the Job. */
+static int recognizeLines(const Input *input, void *context) {
+    Job *job = context;
+    RawImage *img = imageLoad(input->file);
+    if (!img) { fprintf(stderr, "Error: Could not load %s\n", input->source); return -1; }
+    int count = 0;
+    TextLine *lines = job->args->photo ? lineReaderReadPhoto(job->model, img, job->scratch, &count)
+                                       : lineReaderReadAny(job->model, img, job->scratch, &count);
+    if (!lines) { fprintf(stderr, "Error: Could not read %s\n", input->source); imageFree(img); return -1; }
+    FILE *out = job->args->outputFolder ? openOutput(job, input) : stdout;
+    int failed = !out;
+    if (out) {
+        failed = (job->args->json ? printJson(job, input, out, lines, count, img) : printText(job, input, out, lines, count)) != 0;
+        int lost = out == stdout ? fflush(out) != 0 : (ferror(out) != 0) | (fclose(out) != 0);
+        if (failed || lost) { fprintf(stderr, "Error: Could not write the text of %s\n", input->source); failed = 1; }
+        else if (out != stdout && !job->args->json) printf("%s\n", job->written[job->writtenCount - 1]);
+    }
+    textLinesFree(lines, count);
+    imageFree(img);
+    return failed ? -1 : 0;
+}
+
+/** Reads all images with a line reader. @return 0, or 1 if any could not be read. */
+static int recognizeAll(const CommandArgs *args, BaseModel *model, Arena *scratch) {
+    if (args->outputFolder && mkdir(args->outputFolder, 0777) != 0 && errno != EEXIST) {
+        fprintf(stderr, "Error: Could not make the folder %s\n", args->outputFolder);
+        return 1;
+    }
+    Job job = { .args = args, .model = model, .scratch = scratch, .many = inputsAreMany(args->images, args->imageCount) };
+    int failed = inputsRead(args->images, args->imageCount, recognizeLines, &job);
+    if (failed && job.many) fprintf(stderr, "Error: %d could not be read\n", failed);
+    for (int i = 0; i < job.writtenCount; i++) free(job.written[i]);
+    free(job.written);
+    return failed != 0;
 }
 
 int cmdRecognize(const CommandArgs *args) {
@@ -99,13 +173,15 @@ int cmdRecognize(const CommandArgs *args) {
         return 1;
     }
     if (model->type == MODEL_LINE) {
-        int failed = recognizeLines(args, model, scratch);
+        int failed = recognizeAll(args, model, scratch);
         arenaFree(perm);
         arenaFree(scratch);
         return failed;
     }
-    if (args->json || args->photo) {
-        fprintf(stderr, "Error: %s needs a line reader model (train --lines)\n", args->json ? "--json" : "--photo");
+    int many = inputsAreMany(args->images, args->imageCount);
+    if (args->json || args->photo || args->outputFolder || many) {
+        fprintf(stderr, "Error: %s needs a line reader model (train --lines)\n",
+                args->json ? "--json" : args->photo ? "--photo" : args->outputFolder ? "--output" : "reading several images or a PDF");
         arenaFree(perm);
         arenaFree(scratch);
         return 1;

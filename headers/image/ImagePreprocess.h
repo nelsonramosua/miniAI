@@ -28,7 +28,7 @@ uint8_t rgbToGray(uint8_t r, uint8_t g, uint8_t b);
  * Converts an image to grayscale, if needed. Transparency is ignored; imageLoad() has already dealt with it.
  * @return One byte per pixel (caller must free result), or NULL with a message if out of memory.
  */
-uint8_t* convertToGrayscale(RawImage *img);
+uint8_t* convertToGrayscale(const RawImage *img);
 
 /**
  * Whether the text is dark on a light background: compares the border of the image, which is background, with

@@ -593,6 +593,20 @@ language, add its words to that file, one per line; the network itself knows onl
 Portuguese. The Portuguese words come from a dictionary with its own licence, which also covers the copy in the demo:
 see `.github/workflows/website/demo/words/LICENSES.txt`.
 
+**Many images:** `--image` takes several images, folders and PDF documents. With `--output`, the text of each image or
+page goes into a file of its own, such as `texts/paper.pdf-002.txt`:
+
+```bash
+./miniAI recognize --model IO/models/line_reader.bin --image scans/ paper.pdf --output texts
+```
+
+Pages of PDF documents are drawn with `pdftoppm`, from Poppler (`apt install poppler-utils`, `brew install poppler`).
+With `--json`, each image takes one row that starts with its `file` and `page`. If an image cannot be read, the others
+still are, and the exit code is 1.
+
+**Pages on their side or upside down** are noticed and turned. This takes several times as long, but only for them and
+for images that are hard to read.
+
 **For other programs:** `--json` prints only JSON, with places in pixels:
 
 ```bash
@@ -744,7 +758,8 @@ docker run --rm nelsonramosua/miniai help
 --static            Built-in dataset
 --model <path>      Model file (optional for single letters, inferred from the dataset)
 --model-type <type> feedforward or cnn (default: cnn for alpha PNG, feedforward otherwise)
---image <path>      Image file
+--image <path>...   Image file; recognize with a line reader takes several, folders and PDF documents
+--output <folder>   recognize, line reader: write the text of each image into a file there
 --photo             recognize: treat the image as a photograph of a page (default: decided from the image)
 --json              recognize, line reader: text, places and confidence as JSON
 --split <fonts>     Fonts for test and eval: train, val, test, all (default: val)
@@ -827,7 +842,7 @@ miniAI includes a standalone unit test binary that verifies the correctness of a
 make unit-tests
 ```
 
-The suite has 386 checks:
+The suite has 396 checks:
 
 | Part | What is tested |
 |---|---|
@@ -839,7 +854,7 @@ The suite has 386 checks:
 | **CTC, Line layers** | Loss against adding up every path; gradients; reading |
 | **Image loading, Image preprocessing, Contrast, Line layout** | Transparent images; threshold, polarity, normalization; upper and lower case |
 | **Word context, Lookalikes, Language, Known words, Lone shapes, Text encoding** | l/I/1 and O/0; doubtful words and digits inside them; UTF-8 |
-| **Text on screens, Line images, Lines and their places** | Panels, buttons, columns, reading order, JSON |
+| **Text on screens, Line images, Lines and their places, Pages on their side** | Panels, buttons, columns, reading order, JSON; turned pages |
 | **Photographed pages** | Uneven light, slopes, ruled lines, text cut out without losing thin strokes or commas |
 
 `make unit-tests CFLAGS="-g -O1 -fopenmp -fsanitize=address,undefined"` also looks for memory errors.

@@ -847,6 +847,7 @@ CharSequence* segmentPhrase(RawImage *img, SegmenterConfig cfg) {
     int total = width * height;
     stretchPaper(gray, total, calculateOtsuThreshold(gray, total));
     uint8_t threshold = calculateOtsuThreshold(gray, total);
+    // Ink, without specks and underlines
     uint8_t *bin = buildBinaryMask(gray, width, height, threshold);
     if (!bin) {
         free(gray);
@@ -886,6 +887,7 @@ CharSequence* segmentPhrase(RawImage *img, SegmenterConfig cfg) {
         return NULL;
     }
 
+    // One shape per letter, then letters to lines
     mergeDiacritics(comps, &compCount);
     comps = splitWideComponents(comps, &compCount, bin, width, height);
 
@@ -926,6 +928,7 @@ CharSequence* segmentPhrase(RawImage *img, SegmenterConfig cfg) {
         return NULL;
     }
 
+    // Every letter as the network takes it, with the spaces and line breaks between them
     seq->count = 0;
     seq->capacity = INITIAL_CAPACITY;
     seq->charSize = cfg.targetSize * cfg.targetSize;

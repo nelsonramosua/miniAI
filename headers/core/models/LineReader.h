@@ -92,7 +92,7 @@ typedef struct {
  * @param[out] count  Number of lines.
  * @return A malloc'd array, to free with textLinesFree(), or NULL on failure.
  */
-TextLine* lineReaderReadLines(BaseModel *model, RawImage *img, Arena *scratch, int *count);
+TextLine* lineReaderReadLines(BaseModel *model, const RawImage *img, Arena *scratch, int *count);
 /** Frees lines and everything in them. NULL is allowed. */
 void textLinesFree(TextLine *lines, int count);
 
@@ -137,8 +137,8 @@ void nameLoneShapes(float *scores, const BaseModel *model, const uint8_t *line, 
 
 /**
  * Reads a photographed sheet of paper (Page.h), which is straightened and cleaned first. If that leaves
- * doubts, tries it again as a faded one and keeps the better reading. Places are on the photograph as it
- * came.
+ * doubts, tries it again as a faded one and keeps the better reading. A page on its side or upside down is
+ * turned. Places are on the photograph as it came.
  * @param model  Line reader.
  * @param img  Photograph; stays with the caller.
  * @param scratch  Working memory.
@@ -148,13 +148,14 @@ void nameLoneShapes(float *scores, const BaseModel *model, const uint8_t *line, 
 TextLine* lineReaderReadPhoto(BaseModel *model, const RawImage *img, Arena *scratch, int *count);
 
 /**
- * Reads an image of either kind: as a screen and, if that leaves doubts, as a photograph too.
+ * Reads an image of either kind: as a screen and, if that leaves doubts, as a photograph too. If the page seems to
+ * lie on its side or upside down, it is turned; places are on the image as it came.
  * @param model  Line reader.
  * @param img  Image; stays with the caller.
  * @param scratch  Working memory.
  * @param[out] count  Number of lines.
  * @return The reading that is surer of more text, to free with textLinesFree(), or NULL on failure.
  */
-TextLine* lineReaderReadAny(BaseModel *model, RawImage *img, Arena *scratch, int *count);
+TextLine* lineReaderReadAny(BaseModel *model, const RawImage *img, Arena *scratch, int *count);
 
 #endif // LINEREADER_H

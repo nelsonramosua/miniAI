@@ -109,6 +109,8 @@ jobs:
         ./miniAI recognize --json --model $demo/models/ctc.bin --image $demo/examples/phrase.png | tee read.json
         grep -q "The quick brown fox" read.json
         grep -q "jumps over 13 lazy dogs" read.json
+        ./miniAI recognize --model $demo/models/ctc.bin --image $demo/examples --output read
+        grep -q "The quick brown fox" read/phrase.png.txt
         ./miniAI recognize --photo --model $demo/models/ctc.bin --image $demo/examples/phrase.png | grep "quick brown"
     
     - name: Check model was created

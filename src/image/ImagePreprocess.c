@@ -13,7 +13,7 @@ uint8_t rgbToGray(uint8_t r, uint8_t g, uint8_t b) {
     return (uint8_t)(0.299f * r + 0.587f * g + 0.114f * b);
 }
 
-uint8_t* convertToGrayscale(RawImage *img) {
+uint8_t* convertToGrayscale(const RawImage *img) {
     int totalPixels = img->width * img->height;
     uint8_t *gray = (uint8_t*)malloc(totalPixels);
     if (!gray) { fprintf(stderr, "Error: failed to allocate grayscale buffer\n"); return NULL; }

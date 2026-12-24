@@ -33,6 +33,9 @@
 #define PHOTO_ADVANTAGE 1.05f        ///< how much more a photograph must give; tuned on receipts, books and web pages
 #define SURE_OF_PHOTO 0.9f            ///< mean confidence below which a photograph is tried again as a faded one
 #define SECOND_ADVANTAGE 1.2f         ///< how much more the second reading must give
+#define WORDS_ON_SIDE 2.0f           ///< Fewer letters per word than this: the page may lie on its side
+#define UPSIDE_DOWN 0.92f            ///< Letters less sure than this on average: the page may be upside down
+#define TURN_ADVANTAGE 1.5f          ///< How much surer a page must be read turned than as it came
 #define LONE_INK 60                   ///< of 255; fainter columns separate shapes
 #define LONE_WIDTH 4                  ///< narrower ones may be specks
 #define LONE_DOUBT 5.0f               ///< how far behind "nothing new" its character may score
@@ -414,7 +417,7 @@ static TextLine* composeLines(Candidates *all, int width, int height, int *count
     return lines;
 }
 
-TextLine* lineReaderReadLines(BaseModel *model, RawImage *img, Arena *scratch, int *count) {
+TextLine* lineReaderReadLines(BaseModel *model, const RawImage *img, Arena *scratch, int *count) {
     int width = img->width, height = img->height, plain = 0;
     size_t total = (size_t)width * (size_t)height;
     Candidates all = {0};
@@ -618,7 +621,8 @@ static TextLine* readSheet(BaseModel *model, const RawImage *img, int faded, Are
     return lines;
 }
 
-TextLine* lineReaderReadPhoto(BaseModel *model, const RawImage *img, Arena *scratch, int *count) {
+/** As lineReaderReadPhoto(), but only in the direction the image has. */
+static TextLine* readPhoto(BaseModel *model, const RawImage *img, Arena *scratch, int *count) {
     float mean, ignored;
     TextLine *lines = readSheet(model, img, 0, scratch, count);
     if (!lines) return NULL;
@@ -646,17 +650,98 @@ static float meanOfLetters(const TextLine *lines, int count) {
     return letters ? sum / (float)letters : 0.0f;
 }
 
-TextLine* lineReaderReadAny(BaseModel *model, RawImage *img, Arena *scratch, int *count) {
+/** As lineReaderReadAny(), but only in the direction the image has. */
+static TextLine* readAny(BaseModel *model, const RawImage *img, Arena *scratch, int *count) {
     float ignored;
     TextLine *lines = lineReaderReadLines(model, img, scratch, count);
     if (!lines) return NULL;
     float screen = surelyRead(lines, *count, &ignored);
     if (meanOfLetters(lines, *count) >= SURE_OF_SCREEN && screen >= ENOUGH_TEXT) return lines;
     int found = 0;
-    TextLine *photo = lineReaderReadPhoto(model, img, scratch, &found);
+    TextLine *photo = readPhoto(model, img, scratch, &found);
     if (!photo) return lines;   // still a reading
     int better = surelyRead(photo, found, &ignored) > screen * PHOTO_ADVANTAGE;
     textLinesFree(better ? lines : photo, better ? *count : found);
     if (better) *count = found;
     return better ? photo : lines;
+}
+
+/** Letters per word. Pages that lie on their side fall apart into single letters. */
+static float lettersPerWord(const TextLine *lines, int count) {
+    int letters = 0, words = 0;
+    for (int i = 0; i < count; i++)
+        for (const char *c = lines[i].text; *c; c++)
+            if (*c != ' ') { letters++; words += c == lines[i].text || c[-1] == ' '; }
+    return words ? (float)letters / (float)words : 0.0f;
+}
+
+/** Where a point of a turned image is on the image as it came, of width x height. See imageOriented(). */
+static void turnBack(float *x, float *y, int orientation, int width, int height) {
+    float u = *x, v = *y;
+    if (orientation == 3) { *x = (float)(width - 1) - u; *y = (float)(height - 1) - v; }
+    else if (orientation == 6) { *x = v; *y = (float)(height - 1) - u; }
+    else { *x = (float)(width - 1) - v; *y = u; }
+}
+
+/** As turnBack(), for a box. */
+static GlyphBox boxBack(GlyphBox b, int orientation, int width, int height) {
+    float x0 = (float)b.x0, y0 = (float)b.y0, x1 = (float)b.x1, y1 = (float)b.y1;
+    turnBack(&x0, &y0, orientation, width, height);
+    turnBack(&x1, &y1, orientation, width, height);
+    return (GlyphBox){ .x0 = (int)fminf(x0, x1), .y0 = (int)fminf(y0, y1), .x1 = (int)fmaxf(x0, x1), .y1 = (int)fmaxf(y0, y1) };
+}
+
+/** Reads an image one way, such as readAny(). */
+typedef TextLine* (*Reading)(BaseModel *model, const RawImage *img, Arena *scratch, int *count);
+
+/**
+ * Reads an image and, if the result looks like that of a page upside down or on its side, turns it and keeps the
+ * surest reading.
+ * @param read  How to read it.
+ * @param model  Line reader.
+ * @param img  Image; stays with the caller.
+ * @param scratch  Working memory.
+ * @param[out] count  Number of lines.
+ * @return Lines with places on the image as it came, to free with textLinesFree(), or NULL on failure.
+ */
+static TextLine* readUpright(Reading read, BaseModel *model, const RawImage *img, Arena *scratch, int *count) {
+    float ignored;
+    TextLine *lines = read(model, img, scratch, count);
+    if (!lines) return NULL;
+    int side = lettersPerWord(lines, *count) < WORDS_ON_SIDE, over = meanOfLetters(lines, *count) < UPSIDE_DOWN;
+    float least = fmaxf(surelyRead(lines, *count, &ignored) * TURN_ADVANTAGE, ENOUGH_TEXT);
+    for (int k = 0; k < 3; k++) {
+        int orientation = (int[]){ 6, 8, 3 }[k], found = 0;
+        if (!(orientation == 3 ? over : side)) continue;
+        RawImage *turned = imageOriented(img, orientation);
+        TextLine *other = turned ? read(model, turned, scratch, &found) : NULL;
+        imageFree(turned);
+        if (!other) continue;   // the first reading remains
+        float sure = surelyRead(other, found, &ignored);
+        if (sure < least) { textLinesFree(other, found); continue; }
+        for (int i = 0; i < found; i++) {
+            other[i].box = boxBack(other[i].box, orientation, img->width, img->height);
+            for (int p = 0; p < other[i].partCount; p++) {
+                other[i].parts[p] = boxBack(other[i].parts[p], orientation, img->width, img->height);
+                for (int e = 0; other[i].edges && e < EDGE_POINTS; e++) {
+                    turnBack(&other[i].edges[p].x[e], &other[i].edges[p].top[e], orientation, img->width, img->height);
+                    turnBack(&other[i].edges[p].lowerX[e], &other[i].edges[p].bottom[e], orientation, img->width, img->height);
+                }
+            }
+        }
+        textLinesFree(lines, *count);
+        lines = other;
+        *count = found;
+        least = sure;
+        if (meanOfLetters(lines, *count) >= UPSIDE_DOWN) break;   // no need to try the other ways
+    }
+    return lines;
+}
+
+TextLine* lineReaderReadPhoto(BaseModel *model, const RawImage *img, Arena *scratch, int *count) {
+    return readUpright(readPhoto, model, img, scratch, count);
+}
+
+TextLine* lineReaderReadAny(BaseModel *model, const RawImage *img, Arena *scratch, int *count) {
+    return readUpright(readAny, model, img, scratch, count);
 }

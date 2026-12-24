@@ -9,6 +9,8 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- `recognize` reads several images, folders and PDF documents, and `--output` writes the text of each into a file.
+- Pages on their side or upside down are turned by themselves.
 - `make docs` builds a reference of all functions with Doxygen.
 - `tools/realLines.py` cuts training lines out of the CORD receipts and TextOCR photographs, and `tools/growModel.py` makes a trained line reader larger.
 - Releases and the Docker image contain the line reader with its language and word lists.
