@@ -4,7 +4,7 @@
 # ============================================================================
 # This script tests all functionality in the miniAI project including:
 #   - Build verification
-#   - Unit tests (160 assertions across 9 suites)
+#   - Unit tests
 #   - Training workflows (static and PNG datasets)
 #   - Model testing workflows
 #   - Benchmark command
@@ -16,8 +16,9 @@
 #   --help      Show this help
 # ============================================================================
 
-# Don't exit on individual test failures - we track them ourselves
-# pipefail can cause issues with our grep tests
+# Don't exit on individual test failures - we track them ourselves. A command that fails before
+# `| tee` still counts as failed.
+set -o pipefail
 
 # Colors for output
 RED='\033[0;31m'
@@ -123,7 +124,7 @@ run_cmd_expect_output() {
     shift 2
     local output
     output=$("$@" 2>&1)
-    if echo "$output" | grep -q "$expected"; then
+    if grep -q "$expected" <<< "$output"; then
         pass "$desc"
         return 0
     else
@@ -173,14 +174,11 @@ run_cmd_expect_output "Help command" "train" ./miniAI help
 # ============================================================================
 print_header "2. Unit Tests"
 
-print_section "Running 160 unit tests across 9 suites"
-echo "Test suites: Arena, Tensor, ModelInterface, FeedForwardModel, CNNModel, CNNInterface,"
-echo "             Preprocessing, Dataset, ImageLoader"
-echo ""
+print_section "Running the unit tests"
 
 if make unit-tests 2>&1 | tee /tmp/miniAI_unit_tests.log; then
     # Extract results from output
-    if grep -qE "0 failed|passed.*0 failed|All tests passed" /tmp/miniAI_unit_tests.log; then
+    if grep -qE " passed, 0 failed" /tmp/miniAI_unit_tests.log; then
         pass "All unit tests passed"
     else
         fail "Unit tests had failures"
@@ -318,9 +316,9 @@ if [ -f "$MODELS_DIR/digit_brain_png.bin" ]; then
     output=$(./miniAI test --data --dataset digits 2>&1 || true)
     echo "$output" | tail -5
     # Check for success or proper error handling
-    if echo "$output" | grep -qE "(Testing complete|Confusion|Accuracy|Perfect|Robust)"; then
+    if grep -qE "(Testing complete|Confusion|Accuracy|Perfect|Robust)" <<< "$output"; then
         pass "PNG digits model test completed"
-    elif echo "$output" | grep -qE "(Error: Could not load|dimension mismatch)"; then
+    elif grep -qE "(Error: Could not load|dimension mismatch)" <<< "$output"; then
         # Model has issues but error was handled correctly
         pass "PNG digits model test (model needs retraining)"
     else
@@ -413,6 +411,13 @@ else
 fi
 
 # ============================================================================
+# Line reader: the model of the demo reads its own example
+# ============================================================================
+print_header "Line Reader"
+DEMO="$PROJECT_ROOT/.github/workflows/website/demo"
+run_cmd_expect_output "Reads the lines of an image" "The quick brown fox" ./miniAI recognize --json --model "$DEMO/models/ctc.bin" --image "$DEMO/examples/phrase.png"
+
+# ============================================================================
 # 9. Error Handling Tests
 # ============================================================================
 print_header "9. Error Handling Tests"
@@ -421,7 +426,7 @@ print_section "Invalid arguments"
 
 # Test missing required arguments
 output=$(./miniAI recognize 2>&1 || true)
-if echo "$output" | grep -qiE "error|usage|required|missing"; then
+if grep -qiE "error|usage|required|missing" <<< "$output"; then
     pass "Missing argument error handling"
 else
     fail "Missing argument error not properly handled"
@@ -429,7 +434,7 @@ fi
 
 # Test non-existent file
 output=$(./miniAI test --image "nonexistent_file.png" 2>&1 || true)
-if echo "$output" | grep -qiE "error|failed|not found|cannot|load"; then
+if grep -qiE "error|failed|not found|cannot|load" <<< "$output"; then
     pass "Non-existent file error handling"
 else
     fail "Non-existent file error not properly handled"
@@ -437,7 +442,7 @@ fi
 
 # Test invalid command
 output=$(./miniAI invalidcommand 2>&1 || true)
-if echo "$output" | grep -qiE "unknown|invalid|error|usage"; then
+if grep -qiE "unknown|invalid|error|usage" <<< "$output"; then
     pass "Invalid command error handling"
 else
     fail "Invalid command error not properly handled"
