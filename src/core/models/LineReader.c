@@ -563,7 +563,7 @@ static int placeOnPhoto(TextLine *line, const Page *page, const PageText *texts,
 /**
  * How much was read, counting doubtful lines for less. Also gives the mean confidence.
  * @param lines,count  Lines.
- * @param[out] mean  Mean confidence of all characters, 0 if there are none.
+ * @param[out] mean  Mean confidence of all characters, gaps between pieces as 0; 0 if there are none.
  * @return Characters, each line weighted by the 8th power of its mean confidence.
  */
 static float surelyRead(const TextLine *lines, int count, float *mean) {
@@ -572,8 +572,7 @@ static float surelyRead(const TextLine *lines, int count, float *mean) {
     for (int i = 0; i < count; i++) {
         float sum = 0.0f;
         int length = 0;
-        for (int k = 0; lines[i].text[k]; k++)   // gaps between pieces have no confidence of their own
-            if (lines[i].text[k] != ' ') { sum += lines[i].confidence[k]; length++; }
+        for (; lines[i].text[length]; length++) sum += lines[i].confidence[length];
         total += sum;
         letters += length;
         if (length) sure += (float)length * powf(sum / (float)length, 8.0f);
@@ -634,12 +633,25 @@ TextLine* lineReaderReadPhoto(BaseModel *model, const RawImage *img, Arena *scra
     return better ? second : lines;
 }
 
+/**
+ * Mean confidence of the letters. Unlike in surelyRead(), the gaps between pieces do not count: a table has many
+ * of them, but that makes it no photograph.
+ */
+static float meanOfLetters(const TextLine *lines, int count) {
+    float sum = 0.0f;
+    int letters = 0;
+    for (int i = 0; i < count; i++)
+        for (int k = 0; lines[i].text[k]; k++)
+            if (lines[i].text[k] != ' ') { sum += lines[i].confidence[k]; letters++; }
+    return letters ? sum / (float)letters : 0.0f;
+}
+
 TextLine* lineReaderReadAny(BaseModel *model, RawImage *img, Arena *scratch, int *count) {
-    float mean, ignored;
+    float ignored;
     TextLine *lines = lineReaderReadLines(model, img, scratch, count);
     if (!lines) return NULL;
-    float screen = surelyRead(lines, *count, &mean);
-    if (mean >= SURE_OF_SCREEN && screen >= ENOUGH_TEXT) return lines;
+    float screen = surelyRead(lines, *count, &ignored);
+    if (meanOfLetters(lines, *count) >= SURE_OF_SCREEN && screen >= ENOUGH_TEXT) return lines;
     int found = 0;
     TextLine *photo = lineReaderReadPhoto(model, img, scratch, &found);
     if (!photo) return lines;   // still a reading
