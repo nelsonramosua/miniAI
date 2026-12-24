@@ -16,6 +16,7 @@
 
 #define LANGUAGE_WEIGHT 0.25f    ///< Weight of the language against the image
 #define CHARACTER_BONUS 0.5f     ///< Added for each character, or the language would favour short texts
+#define CLOSING (-1.0f)          ///< least log probability of closing a bracket: the language forgets that one is open
 #define BEAMS 12                 ///< texts followed at a time
 #define CANDIDATE (-7.0f)        ///< log probability a character needs to be tried
 #define NEVER (-1e9f)            ///< Stands for the logarithm of 0
@@ -136,12 +137,14 @@ static float addLogs(float a, float b) {
  * Its class
  * @var Node::length
  * Characters up to here
+ * @var Node::open
+ * Brackets open after it
  */
 /**
  * A character of a text followed by the search. Texts share their beginnings: each node is one more
  * character.
  */
-typedef struct { int parent, class, length; } Node;
+typedef struct { int parent, class, length, open; } Node;
 
 /**
  * @var Beam::node
@@ -247,9 +250,12 @@ int languageRead(const float *scores, const BaseModel *model, int columns, int *
                     if (!more) { free(nodes); free(logs); free(next); return -1; }
                     nodes = more;
                 }
-                nodes[used] = (Node){ node, k, node >= 0 ? nodes[node].length + 1 : 1 };
+                char c = model->charMap[k];
+                int open = node >= 0 ? nodes[node].open : 0, closes = open > 0 && (c == ')' || c == ']');
+                float language = languageScore(before + MOST_BEFORE - length, length, c);
+                nodes[used] = (Node){ node, k, node >= 0 ? nodes[node].length + 1 : 1, open + (c == '(' || c == '[') - closes };
                 next[found++] = (Beam){ used++, NEVER, score, now[b].extra + CHARACTER_BONUS +
-                                        LANGUAGE_WEIGHT * languageScore(before + MOST_BEFORE - length, length, model->charMap[k]) };
+                                        LANGUAGE_WEIGHT * (closes ? fmaxf(language, CLOSING) : language) };
             }
         }
         count = 0;

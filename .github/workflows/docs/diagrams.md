@@ -265,7 +265,8 @@ flowchart TB
 
 ## 7. Line Reader Network
 
-The layers of `createLineReader()`, 691,686 weights. Sizes are channels x rows x columns, for a line W pixels wide.
+The layers of `createLineReader()`, 691,686 weights. The model of the demo was made larger with `tools/growModel.py`: twice
+as many filters in the first three convolutions, and a fourth residual block; 1,064,326 weights. Sizes are channels x rows x columns, for a line W pixels wide.
 
 <!-- image: lineReaderNetwork -->
 ```mermaid

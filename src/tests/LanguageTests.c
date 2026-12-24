@@ -163,6 +163,17 @@ int testLanguage(void) {
         EXPECT(length == 1 && text[0] == 0 && start[0] == 4 && sureLate[0] > 0.99f, "a letter stands where it is clear, not where it was first possible");
     }
 
+    // A bracket the language does not expect, and the image is not quite sure of
+    BaseModel brackets = { .charMap = "(a)", .outputSize = CLASSES };
+    for (int opened = 0; opened < 2; opened++) {
+        float s[CLASSES * COLUMNS] = {0}, sureEach[COLUMNS];
+        int text[COLUMNS], start[COLUMNS];
+        for (int c = 0; c < COLUMNS; c++) s[(c == 1 ? !opened : c == 3 ? 1 : c == 5 ? 2 : 3) * COLUMNS + c] = 9.0f;
+        s[3 * COLUMNS + 5] = 8.3f;
+        int length = languageRead(s, &brackets, COLUMNS, text, sureEach, start);
+        EXPECT(length == 2 + opened, opened ? "a bracket that closes another stays" : "one that closes none needs a clear image");
+    }
+
     float same[CLASSES * COLUMNS] = {0}, sure[COLUMNS];
     int text[COLUMNS], start[COLUMNS];
     for (int c = 0; c < COLUMNS; c++) same[(c == 2 ? 3 : 0) * COLUMNS + c] = 9.0f;

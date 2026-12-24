@@ -25,12 +25,12 @@
 #define PIECE_MIN_CONFIDENCE 0.88f   ///< Least mean confidence for a piece of a page to be text
 #define MARK_MIN_CONFIDENCE 0.95f    ///< The same for light or dark marks on photographs, which are full of them
 #define TRUSTED_LENGTH 40            ///< Characters beyond which longer pieces are not trusted more
-#define PHOTO_MIN_CONFIDENCE 0.75f   ///< Least mean confidence on paper, for text followed along its line
+#define PHOTO_MIN_CONFIDENCE 0.80f   ///< Least mean confidence on paper, for text followed along its line
 #define PHOTO_FLAT_CONFIDENCE 0.9f   ///< The same for pieces found as on a screen
 #define MOST_READERS 16               ///< threads that read lines at the same time
 #define SURE_OF_SCREEN 0.993f        ///< mean confidence above which an image is not tried as a photograph
 #define ENOUGH_TEXT 20.0f            ///< characters, to be sure that it is a screen
-#define PHOTO_ADVANTAGE 1.05f        ///< how much more a photograph must give; tuned on receipts, books and web pages
+#define PHOTO_ADVANTAGE 1.0f         ///< how much more a photograph must give; tuned on receipts, books and web pages
 #define SURE_OF_PHOTO 0.9f            ///< mean confidence below which a photograph is tried again as a faded one
 #define SECOND_ADVANTAGE 1.2f         ///< how much more the second reading must give
 #define WORDS_ON_SIDE 2.0f           ///< Fewer letters per word than this: the page may lie on its side
