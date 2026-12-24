@@ -102,6 +102,10 @@ BaseModel* openTrainedModel(const CommandArgs *args, Arena *perm) {
                 args->gridSize * args->gridSize, (int)strlen(charMapFor(args)));
         return NULL;
     }
+    if (args->hog && model->type != MODEL_HOG) {
+        fprintf(stderr, "Error: %s was trained without --features hog\n", args->modelFile);
+        return NULL;
+    }
     if (model->preprocess != preprocessFor(args)) {
         fprintf(stderr, "Error: %s was trained on differently prepared images; train it again\n", args->modelFile);
         return NULL;

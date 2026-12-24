@@ -24,6 +24,7 @@ Train a new model, or continue training one.
 | `--static` | Use in-memory static dataset — **default when no mode given** |
 | `--data [path]` | Use PNG dataset (create it with `make dataset`). Optional custom path; defaults to `IO/images/` |
 | `--model-type <type>` | `feedforward` or `cnn`. Default: `cnn` for alpha PNG, `feedforward` otherwise |
+| `--features <mode>` | `raw` (default) or `hog`: show a feedforward network which way edges run instead of the pixels |
 | `--resume` | Load an existing model and continue training |
 | `--load` | Load an existing model and only measure it |
 | `--optimizer <name>` | `adamw` or `sgd`. Default: `adamw`, or the benchmark's choice |
@@ -224,6 +225,7 @@ Show usage information.
 | `IO/models/alpha_brain.bin` | Alpha static | 8×8 = 64 | 62 |
 | `IO/models/alpha_cnn_png.bin` | Alpha PNG | 16×16 = 256 | 62 |
 | `IO/models/alpha_brain_png.bin` | Alpha PNG, `--model-type feedforward` | 16×16 = 256 | 62 |
+| `IO/models/alpha_hog_png.bin` | Alpha PNG, `--features hog` | 16×16 = 256 | 62 |
 | `IO/models/line_reader.bin` | Lines of text | 24 rows, any width | 133 |
 
 A model file holds its layers and characters, so opening it needs nothing else. Files from older versions are refused.
@@ -241,7 +243,7 @@ IO/configs/best_config_alpha_static.txt
 IO/configs/best_config_alpha_png.txt
 ```
 
-Those of a CNN end in `_cnn.txt`. Format (3 lines):
+Those of a CNN end in `_cnn.txt`, those of `--features hog` in `_hog.txt`. Format (3 lines):
 ```
 256       ← hidden size
 0.010000  ← learning rate

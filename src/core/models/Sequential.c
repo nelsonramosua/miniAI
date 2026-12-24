@@ -339,6 +339,10 @@ BaseModel* sequentialCreate(Arena *arena, ModelType type, const LayerSpec *specs
                     i + 1, layer->inputSize, i, m->layers[i - 1].outputSize);
             return NULL;
         }
+        if (i > 0 && layer->spec.kind == LAYER_HOG) {
+            fprintf(stderr, "Error: HOG can only be the first layer\n");
+            return NULL;
+        }
         for (int p = 0; p < layer->numParams; p++) m->params[m->numParams++] = layer->params[p];
     }
     m->numLayers = count;

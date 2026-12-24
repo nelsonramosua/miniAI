@@ -4,6 +4,7 @@
 #include "../../headers/tests/TestFramework.h"
 #include "../../headers/core/models/LineReader.h"
 #include "../../headers/core/Arena.h"
+#include "../../headers/image/HOG.h"
 #include "../../headers/core/Tensor.h"
 #include "../../headers/core/ModelInterface.h"
 #include "../../headers/core/models/Sequential.h"
@@ -412,6 +413,47 @@ static void checkModelGradients(BaseModel *m, const char *name, Arena *scratch) 
         }
 }
 
+int testHogModel(void) {
+    suiteBegin("Gradient histograms");
+    const char *file = "/tmp/miniAI_test_hog.bin";
+    Arena *perm = arenaInit(16 * MB), *scratch = arenaInit(8 * MB);
+
+    // Edges of an upright bar run across, so only the bin of 0 degrees gets anything; on its side, only that of 90
+    float upright[256] = {0}, level[256] = {0};
+    for (int y = 0; y < 16; y++) for (int x = 6; x < 10; x++) upright[y * 16 + x] = level[x * 16 + y] = 1.0f;
+    HOGConfig cfg = defaultHOGConfig();
+    HOGDescriptor a = hogCompute(upright, 16, 16, cfg), b = hogCompute(level, 16, 16, cfg);
+    EXPECT(a.features && b.features && a.numFeatures == 1764 && hogFeatureSize(16, 16, cfg) == 1764, "HOG: 49 blocks of 4 cells with 9 bins");
+    float wrongA = 0.0f, wrongB = 0.0f, sumA = 0.0f, sumB = 0.0f;
+    for (int i = 0; i < a.numFeatures; i++) {
+        sumA += a.features[i];
+        sumB += b.features[i];
+        if (i % 9 != 0) wrongA += a.features[i];
+        if (i % 9 != 4 && i % 9 != 5) wrongB += b.features[i];
+    }
+    EXPECT(sumA > 1.0f && wrongA < 1e-4f, "HOG: an upright bar has edges in one direction");
+    EXPECT(sumB > 1.0f && wrongB < 1e-4f, "HOG: a level bar has them in the other");
+    hogFree(&a);
+    hogFree(&b);
+
+    BaseModel *m = createModel(perm, MODEL_HOG, 256, 16, 5);
+    EXPECT(m && m->type == MODEL_HOG && m->inputSize == 256 && m->outputSize == 5, "HOG model: takes pixels, gives classes");
+    if (m) {
+        strcpy(m->charMap, "abcde");
+        BaseModel *opened = modelSaveBase(m, file) == 0 ? modelOpen(perm, file) : NULL;
+        EXPECT(opened && opened->type == MODEL_HOG && lossFor(m, upright, 2, scratch) == lossFor(opened, upright, 2, scratch), "HOG model: the same after saving and opening");
+        remove(file);
+    }
+    EXPECT(createHogModel(perm, 200, 16, 5) == NULL, "HOG model: refuses an image that is not square");
+    LayerSpec late[] = { { LAYER_DENSE, { 9, 256 } }, { LAYER_HOG, { 16, 2, 2, 9 } } };
+    EXPECT(sequentialCreate(perm, MODEL_HOG, late, 2) == NULL, "HOG layer: refused after another layer");
+    LayerSpec wide[] = { { LAYER_HOG, { 16, 8, 3, 9 } } };
+    EXPECT(sequentialCreate(perm, MODEL_HOG, wide, 1) == NULL, "HOG layer: refuses blocks larger than the image");
+    arenaFree(scratch);
+    arenaFree(perm);
+    return g_failed;
+}
+
 int testGradientCheck(void) {
     suiteBegin("Gradient check");
     srand(7);
@@ -419,6 +461,7 @@ int testGradientCheck(void) {
     checkModelGradients(createFeedForwardModel(perm, 64, 16, 5), "FeedForward", scratch);
     checkModelGradients(createCNNModel(perm, 256, 5), "CNN 16x16", scratch);
     checkModelGradients(createCNNModel(perm, 64, 5), "CNN 8x8", scratch);
+    checkModelGradients(createHogModel(perm, 256, 16, 5), "FeedForward + HOG", scratch);
     arenaFree(scratch);
     arenaFree(perm);
     return g_failed;

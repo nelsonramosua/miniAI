@@ -15,6 +15,7 @@ int testModel(void);
 int testModelInterface(void);
 int testCNNModel(void);
 int testCNNInterface(void);
+int testHogModel(void);
 int testGradientCheck(void);
 int testLayers(void);
 int testOptimizers(void);

@@ -19,6 +19,7 @@ int runAllTests(void) {
     testImageLoading();
     testDatasetSplit();
     testTrainingCheckpoint();
+    testHogModel();
     testGradientCheck();
     testLayers();
     testOptimizers();

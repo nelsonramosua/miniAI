@@ -38,6 +38,11 @@ int linePoolInit(Layer *layer, Arena *arena);
  * @return 0 on success, -1 if the kernel is even or the arena is full.
  */
 int residualInit(Layer *layer, Arena *arena);
+/**
+ * Gradient histograms (HOG) of square images. Has no gradient, so it can only be the first layer.
+ * @return 0 on success, -1 if the cells and blocks do not fit the image.
+ */
+int hogInit(Layer *layer, Arena *arena);
 
 /**
  * Adds a trainable tensor to the layer, set to zero.

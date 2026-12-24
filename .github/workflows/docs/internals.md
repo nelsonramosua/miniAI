@@ -41,6 +41,7 @@ return sequentialCreate(arena, MODEL_FEEDFORWARD, specs, 3);
 | `LAYER_LINE_CONV` | channels, height, filters, kernel height, kernel width (any image width) |
 | `LAYER_LINE_POOL` | channels, height, window height, window width (any image width) |
 | `LAYER_RESIDUAL` | channels, kernel, dilation (any image width) |
+| `LAYER_HOG` | side, cell, block, bins (first layer only: it has no gradient) |
 
 To add a layer kind, write its constructor in `src/core/layers/`, add it to `LayerKind` and `layerInit()`, and
 include it in `testGradientCheck()`, which compares backpropagation with finite differences.
@@ -50,6 +51,9 @@ include it in `testGradientCheck()`, which compares backpropagation with finite 
 ```c
 // Create a FeedForward model (input -> hidden -> output)
 BaseModel *ff = createFeedForwardModel(arena, inputSize, hiddenSize, outputSize);
+
+// The same, on gradient histograms of the image
+BaseModel *hog = createHogModel(arena, inputSize, hiddenSize, outputSize);
 
 // Create a CNN model (for image inputs)
 BaseModel *cnn = createCNNModel(arena, inputSize, outputSize);

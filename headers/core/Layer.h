@@ -25,7 +25,8 @@ typedef enum {
     // For text lines of any width, one line per batch. Sizes count values per column.
     LAYER_LINE_CONV = 6, ///< args: channels, height, filters, kernel height, kernel width
     LAYER_LINE_POOL = 7, ///< args: channels, height, window height, window width
-    LAYER_RESIDUAL  = 8  ///< args: channels, kernel, dilation               (along the line)
+    LAYER_RESIDUAL  = 8, ///< args: channels, kernel, dilation               (along the line)
+    LAYER_HOG       = 9  ///< args: side, cell, block, bins                  (gradient histograms of a square image; first layer only)
 } LayerKind;
 
 /** Most arguments a layer takes. */

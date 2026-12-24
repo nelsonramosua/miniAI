@@ -28,7 +28,7 @@ void printUsage(const char *progName) {
     printf("Model Architecture Options:\n");
     printf("  --model-type <type>  Model architecture: feedforward, cnn\n");
     printf("                       (default: cnn for alpha+PNG, feedforward otherwise)\n");
-    printf("  --features <mode>    Feature extraction: raw, hog (default: raw; hog has no effect yet)\n\n");
+    printf("  --features <mode>    Feature extraction: raw, hog (default: raw). hog: feedforward only\n\n");
     
     printf("Dataset Options:\n");
     printf("  --dataset <type>    Dataset type: digits, alpha (default: alpha)\n");
@@ -103,8 +103,8 @@ void printUsage(const char *progName) {
     
     printf("Feature Modes:\n");
     printf("  raw           Use raw pixel values (default)\n");
-    printf("  hog           Use HOG (Histogram of Oriented Gradients) features\n");
-    printf("                (no effect yet)\n\n");
+    printf("  hog           Show the network which way edges run (Histogram of Oriented Gradients):\n");
+    printf("                better than raw pixels on fonts never seen, about as good as a CNN\n\n");
     
     printf("CNN Examples:\n");
     printf("  %s train --model-type cnn --data\n", progName);
@@ -118,12 +118,13 @@ void getDefaultPaths(DatasetSpec spec, int useStatic, ModelType modelType, const
             if (useStatic) {
                 // Static in-memory dataset (5x5)
                 if (dataPath) *dataPath = NULL;  // Use in-memory
-                if (modelFile) *modelFile = "IO/models/digit_brain.bin";
+                if (modelFile) *modelFile = modelType == MODEL_HOG ? "IO/models/digit_hog.bin" : "IO/models/digit_brain.bin";
                 if (gridSize) *gridSize = 5;
             } else {
                 // PNG dataset (8x8)
                 if (dataPath) *dataPath = "IO/images/digitsPNG";
-                if (modelFile) *modelFile = (modelType == MODEL_CNN) ? "IO/models/digit_cnn_png.bin" : "IO/models/digit_brain_png.bin";
+                if (modelFile) *modelFile = modelType == MODEL_CNN ? "IO/models/digit_cnn_png.bin" :
+                                           modelType == MODEL_HOG ? "IO/models/digit_hog_png.bin" : "IO/models/digit_brain_png.bin";
                 if (gridSize) *gridSize = 8;
             }
             break;
@@ -132,12 +133,13 @@ void getDefaultPaths(DatasetSpec spec, int useStatic, ModelType modelType, const
             if (useStatic) {
                 // Static in-memory dataset (8x8)
                 if (dataPath) *dataPath = NULL;  // Use in-memory
-                if (modelFile) *modelFile = "IO/models/alpha_brain.bin";
+                if (modelFile) *modelFile = modelType == MODEL_HOG ? "IO/models/alpha_hog.bin" : "IO/models/alpha_brain.bin";
                 if (gridSize) *gridSize = 8;
             } else {
                 // PNG dataset (16x16)
                 if (dataPath) *dataPath = "IO/images/alphanumericPNG";
-                if (modelFile) *modelFile = (modelType == MODEL_CNN) ? "IO/models/alpha_cnn_png.bin" : "IO/models/alpha_brain_png.bin";
+                if (modelFile) *modelFile = modelType == MODEL_CNN ? "IO/models/alpha_cnn_png.bin" :
+                                           modelType == MODEL_HOG ? "IO/models/alpha_hog_png.bin" : "IO/models/alpha_brain_png.bin";
                 if (gridSize) *gridSize = 16;
             }
             break;
@@ -258,6 +260,10 @@ static int readChoice(const char *option, const char *value, CommandArgs *args, 
         *modelTypeGiven = 1;
         if (strcmp(value, "cnn") == 0) { args->modelType = MODEL_CNN; return 2; }
         if (strcmp(value, "feedforward") == 0 || strcmp(value, "ff") == 0) { args->modelType = MODEL_FEEDFORWARD; return 2; }
+    } else if (strcmp(option, "--features") == 0) {
+        choices = "raw or hog";
+        if (strcmp(value, "raw") == 0) { args->hog = 0; return 2; }
+        if (strcmp(value, "hog") == 0) { args->hog = 1; return 2; }
     } else if (strcmp(option, "--optimizer") == 0) {
         OptimizerType type;
         choices = "adamw or sgd";
@@ -297,7 +303,8 @@ static void fillDefaults(CommandArgs *args, int modelTypeGiven) {
 
     // A plain FeedForward has no spatial weight sharing, so it generalizes poorly across fonts, sizes and
     // positions compared to a CNN
-    if (!modelTypeGiven && args->dataset == DATASET_SPEC_ALPHA && !args->useStatic) args->modelType = MODEL_CNN;
+    if (args->hog && !(modelTypeGiven && args->modelType == MODEL_CNN)) args->modelType = MODEL_HOG;   // checkOptions() refuses a CNN
+    else if (!modelTypeGiven && args->dataset == DATASET_SPEC_ALPHA && !args->useStatic) args->modelType = MODEL_CNN;
     if (args->linesFolder && !args->modelFile) args->modelFile = "IO/models/line_reader.bin";
 
     const char *data, *model;
@@ -313,6 +320,8 @@ static int checkOptions(const CommandArgs *args) {
     int wrong = 0;
     if (args->linesFolder && args->command == CMD_TRAIN && args->loadModel)
         wrong = fprintf(stderr, "Error: --load does not apply to --lines; use --resume to train a model further\n");
+    if (args->hog && args->modelType == MODEL_CNN) wrong = fprintf(stderr, "Error: --features hog only applies to --model-type feedforward\n");
+    if (args->hog && args->linesFolder) wrong = fprintf(stderr, "Error: --features does not apply to --lines\n");
     if (args->photo && args->command != CMD_RECOGNIZE) wrong = fprintf(stderr, "Error: --photo only applies to recognize\n");
     if (args->outputFolder && args->command != CMD_RECOGNIZE) wrong = fprintf(stderr, "Error: --output only applies to recognize\n");
     if (args->pdfFile && args->command != CMD_RECOGNIZE) wrong = fprintf(stderr, "Error: --pdf only applies to recognize\n");

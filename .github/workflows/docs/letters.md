@@ -97,6 +97,32 @@ AI Prediction: 'I' (Confidence: 55.64%)
 Training complete!
 ```
 
+## Gradient Histograms
+
+A feedforward network sees each pixel on its own, so a letter one pixel further to the right is new to it. With
+`--features hog` it sees instead how strong the edges are in each of 9 directions, in cells of 2×2 pixels (Histogram of
+Oriented Gradients, normalized over blocks of 2×2 cells):
+
+```bash
+./miniAI train --data --features hog
+./miniAI eval --data --features hog
+```
+
+Right letters on the test fonts, average of two trainings:
+
+| | All training letters (6,876) | One in eight |
+|---|---|---|
+| Feedforward, pixels | 83.7% | 78.4% |
+| Feedforward, HOG | 87.2% | 83.1% |
+| CNN, pixels | 86.9% | 80.5% |
+
+So HOG gives a plain network about what a CNN learns by itself, and more when there is little to learn from. The CNN needs
+far fewer weights: 49,790 instead of 935,486. On the built-in digits of 5×5 pixels HOG does not help: there are hardly any
+edges, and noise spoils it.
+
+The histograms are the first layer of the network, so the model file says that it uses them, and commands given `--model`
+need no `--features`.
+
 ## Accuracy on Unseen Fonts
 
 ```bash

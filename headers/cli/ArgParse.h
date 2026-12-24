@@ -27,18 +27,12 @@ typedef enum {
     DATASET_SPEC_CUSTOM   ///< Any other name given to --dataset
 } DatasetSpec;
 
-/** Feature extraction mode. Parsed from --features, but nothing uses it yet. */
-typedef enum {
-    FEATURE_RAW,       ///< Raw pixel values (default)
-    FEATURE_HOG        ///< HOG features
-} FeatureMode;
-
 /** Parsed command-line arguments. Strings point into argv or to constants, so nothing is freed. */
 typedef struct {
     CommandType command;       ///< What to do
     DatasetSpec dataset;       ///< Characters to work with
-    ModelType modelType;       ///< Model type: feedforward, cnn
-    FeatureMode featureMode;   ///< Feature extraction: raw, hog. Not used by any command yet
+    ModelType modelType;       ///< Model type: feedforward (with or without HOG), cnn
+    int hog;                   ///< --features hog: show the network gradient histograms, sets modelType to MODEL_HOG
     
     const char *dataPath;      ///< Path to data (directory for PNG, file for phrase)
     const char *modelFile;     ///< Path to model file

@@ -17,7 +17,8 @@
 typedef enum {
     MODEL_FEEDFORWARD = 0,  ///< Classic MLP (fully-connected)
     MODEL_CNN = 1,          ///< Convolutional Neural Network
-    MODEL_LINE = 2          ///< Reads whole lines of text (LineReader.h)
+    MODEL_LINE = 2,         ///< Reads whole lines of text (LineReader.h)
+    MODEL_HOG = 3           ///< Fully-connected, on gradient histograms of the image
 } ModelType;
 
 /** First bytes of a model file. */
@@ -205,6 +206,17 @@ static inline ModelType modelGetType(BaseModel *m) {
 BaseModel* createFeedForwardModel(Arena *arena, int inputSize, int hiddenSize, int outputSize);
 
 /**
+ * Creates a FeedForward model that sees gradient histograms (HOG) of the image instead of its pixels: input ->
+ * histograms -> hidden -> output. It still takes pixels.
+ * @param arena  Keeps the model.
+ * @param inputSize  Pixels of a square image of at least 4x4.
+ * @param hiddenSize  Hidden neurons.
+ * @param outputSize  Number of classes.
+ * @return The model, or NULL with a message on failure.
+ */
+BaseModel* createHogModel(Arena *arena, int inputSize, int hiddenSize, int outputSize);
+
+/**
  * Creates a CNN model, sized for its input:
  * - up to 8x8: conv(8) -> dense(64) -> classes
  * - larger: conv(16) -> conv(32) -> dense(128) -> classes
@@ -217,7 +229,7 @@ BaseModel* createFeedForwardModel(Arena *arena, int inputSize, int hiddenSize, i
 BaseModel* createCNNModel(Arena *arena, int inputSize, int outputSize);
 
 /**
- * Generic factory: creates a FeedForward or CNN model, by its ModelType. Line readers come from
+ * Generic factory: creates a FeedForward, HOG or CNN model, by its ModelType. Line readers come from
  * createLineReader().
  * @param arena  Keeps the model.
  * @param type  Kind of model.
