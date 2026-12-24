@@ -55,6 +55,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Marks the dataset generator drew over `0`, `1`, `I`, `i` and `l`. Real text does not have them.
 
 ### Changed
+- The line reader is larger and was trained on real photographs too: on 112 receipts not used before it finds 87% of the words, before 71%.
 - Unknown options and wrong values are errors, and errors no longer print the whole help.
 - The lines of a page are read on several threads.
 - The unit tests are in one file per area.

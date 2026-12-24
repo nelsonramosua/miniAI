@@ -1,5 +1,13 @@
 Word lists in this folder, and models/language.bin. They are not covered by the MIT licence of miniAI.
 
+models/ctc.bin: the line reader (line_reader.bin in releases)
+  Trained by miniAI on text it drew itself and on lines cut out of the photographs of two collections, both under
+  CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). It holds no pictures, only the weights of the network.
+  CORD v2: Seunghyun Park and others, "CORD: A Consolidated Receipt Dataset for Post-OCR Parsing", 2019.
+  https://github.com/clovaai/cord
+  TextOCR: Amanpreet Singh and others, "TextOCR: Towards large-scale end-to-end reasoning for arbitrary-shaped
+  scene text", 2021. https://textvqa.org/textocr/
+
 models/language.bin: how often letters follow each other in English, Portuguese and Python code
   Counted by tools/makeLanguage.py in part of the articles of Wikipedia (https://en.wikipedia.org and
   https://pt.wikipedia.org, by their contributors, CC BY-SA 4.0), in sentences from Tatoeba
