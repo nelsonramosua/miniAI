@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Cuts lines of text out of real photographs, to train the line reader on beside the drawn ones.
 
-    python3 tools/realLines.py --cord IO/real/cord --textocr IO/real/textocr
+    python3 tools/realLines.py --cord IO/real/cord --textocr IO/real/textocr --wildreceipt IO/real/wildreceipt --bressay IO/real/bressay.zip
     python3 tools/generateLines.py --real IO/lines/real
 
-Both collections are CC BY 4.0 and have to be downloaded first:
+The collections have to be downloaded first; any of them can be left out. The first two are CC BY 4.0:
 - CORD v2 (Park et al., 2019), photographed receipts: the train-*.parquet files from
   https://huggingface.co/datasets/naver-clova-ix/cord-v2. Needs the Python package pyarrow.
 - TextOCR (Singh et al., 2021), words in photographs: TextOCR_0.1_train.json, TextOCR_0.1_val.json and
   train_val_images.zip from https://textvqa.org/textocr/dataset
-Only the training part of CORD is used, so that the others can serve as tests.
+- WildReceipt (Sun et al., 2021), photographed receipts: https://download.openmmlab.com/mmocr/data/wildreceipt.tar
+- BRESSAY (Neto et al., 2024), handwritten Brazilian essays, for research and teaching that is not commercial:
+  bressay.zip from https://zenodo.org/records/11637681
+Only the training parts are used, so that the others can serve as tests.
 """
 
 import argparse
@@ -20,6 +23,7 @@ import math
 import multiprocessing
 import os
 import random
+import re
 import struct
 import zipfile
 
@@ -29,6 +33,7 @@ from generateLines import CHARACTERS
 
 KNOWN = set(CHARACTERS)
 SAME = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "–": "-", "…": "...", "·": "•"})
+GLUED = re.compile(r"[a-z][A-Z]|[^\W\d]\d|\d[^\W\d]|[^\W\d]{10}|[,.:;'&][^\W\d]")   # may be several words
 MAX_HEIGHT = 56        # pixels kept of a line; the reader itself sees 24
 VAL_SHARE = 0.03       # of the receipts
 ARCHIVES = {}
@@ -145,6 +150,93 @@ def photo_words(job):
     return out
 
 
+def has_gap(crop):
+    """Whether there is a space between words: columns without ink, wider than between letters."""
+    low, high = crop.filter(ImageFilter.MedianFilter(3)).getextrema()
+    ink = crop.point([255 if v < (low + high) / 2 else 0 for v in range(256)])
+    ink = ink.crop((0, round(crop.height * 0.15), crop.width, round(crop.height * 0.85)))
+    empty = [ink.crop((x, 0, x + 1, ink.height)).getbbox() is None for x in range(ink.width)]
+    widest = run = 0
+    seen = False
+    for e in empty:
+        if not e:
+            widest, run, seen = max(widest, run if seen else 0), 0, True
+        else:
+            run += 1
+    return widest > 0.3 * crop.height
+
+
+def shop_lines(job):
+    """The words and numbers of one receipt of WildReceipt. Its texts leave out spaces, so only pieces of one word."""
+    path, pieces, copies, seed = job
+    rng = random.Random(seed)
+    image = Image.open(path).convert("L")
+    out = []
+    for _ in range(copies):
+        for box, text in pieces:
+            corners = [(box[i], box[i + 1]) for i in range(0, 8, 2)]
+            if corners[0][1] > corners[3][1]:   # most start at the lower left
+                corners = [corners[3], corners[2], corners[1], corners[0]]
+            high, wide = math.dist(corners[0], corners[3]), math.dist(corners[0], corners[1])
+            if high * 0.2 * len(text) > wide or wide > high * 1.6 * (len(text) + 1):   # not whole, or more than its text
+                continue
+            crop = level_crop(image, [corners], rng)
+            if crop and not has_gap(crop):
+                out.append(record(crop, text))
+    return out
+
+
+def written_line(job):
+    """One line of an essay, several times with other widths, slants and shades."""
+    archive, name, text, copies, seed = job
+    rng = random.Random(seed)
+    if archive not in ARCHIVES:
+        ARCHIVES[archive] = zipfile.ZipFile(archive)
+    image = Image.open(io.BytesIO(ARCHIVES[archive].read(name)))
+    if image.mode in ("RGBA", "LA", "P"):
+        image = image.convert("RGBA")
+        image = Image.alpha_composite(Image.new("RGBA", image.size, "white"), image)
+    image = image.convert("L")
+    out = []
+    for i in range(copies):
+        scale = min(1.0, MAX_HEIGHT / image.height)
+        size = max(3, round(image.width * scale * (rng.uniform(0.85, 1.15) if i else 1))), max(6, round(image.height * scale))
+        if size[0] > 1500:
+            continue
+        line, paper = image, image.resize((1, 1), Image.BOX).getpixel((0, 0))
+        if i:
+            slant = rng.uniform(-0.25, 0.25)
+            line = image.transform(image.size, Image.AFFINE, (1, slant, -slant * image.height / 2, 0, 1, 0), Image.BICUBIC, fillcolor=paper)
+        line = line.resize(size, Image.LANCZOS)
+        if i:
+            fade, light = rng.uniform(0.6, 1), rng.uniform(0.75, 1.05)
+            line = line.point([min(255, round((paper + (v - paper) * fade) * light)) for v in range(256)])
+        out.append(record(line, text))
+    return out
+
+
+def shops(folder, copies):
+    with open(os.path.join(folder, "train.txt"), encoding="utf-8") as f:
+        for i, row in enumerate(map(json.loads, f)):
+            pieces = [(a["box"], a["text"].translate(SAME).strip()) for a in row["annotations"]]
+            yield os.path.join(folder, row["file_name"]), [p for p in pieces if 0 < len(p[1]) <= 12 and set(p[1]) <= KNOWN and not GLUED.search(p[1])], copies, f"shop-{i}"
+
+
+def essays(archive, split, copies):
+    """Lines without words crossed out, added above or that nobody could read."""
+    with zipfile.ZipFile(archive) as z:
+        pages = z.read(f"bressay/sets/{split}.txt").decode().split()
+        lines = {}
+        for name in z.namelist():
+            if name.startswith("bressay/data/lines/") and name.endswith(".png"):
+                lines.setdefault(name.split("/")[3], []).append(name)
+        for page in pages:
+            for name in sorted(lines.get(page, [])):
+                text = " ".join(z.read(name[:-4] + ".txt").decode("utf-8").translate(SAME).split())
+                if text and not re.search(r"--.*--|@@|##|\$\$", text) and set(text) <= KNOWN:
+                    yield archive, name, text, copies, name
+
+
 def receipts(folder, copies):
     import pyarrow.parquet
     for path in sorted(glob.glob(os.path.join(folder, "train-*.parquet"))):
@@ -171,13 +263,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--cord", help="folder with the receipts")
     parser.add_argument("--textocr", help="folder with the photographs")
+    parser.add_argument("--wildreceipt", help="folder with train.txt and image_files")
+    parser.add_argument("--bressay", help="bressay.zip")
     parser.add_argument("--output", default="IO/lines/real")
     parser.add_argument("--copies", type=int, default=3, help="times each receipt is cut")
     parser.add_argument("--most", type=int, default=8, help="words taken from one photograph")
     parser.add_argument("--jobs", type=int, default=os.cpu_count())
     args = parser.parse_args()
-    if not args.cord and not args.textocr:
-        parser.error("give --cord, --textocr or both")
+    if not (args.cord or args.textocr or args.wildreceipt or args.bressay):
+        parser.error("give the place of at least one collection")
 
     if args.cord and not glob.glob(os.path.join(args.cord, "train-*.parquet")):
         parser.error(f"{args.cord} has no train-*.parquet")
@@ -197,6 +291,18 @@ def main():
                     if split == "val" and len(found[split]) - before >= 500:
                         break
                 print(f"Photographs: {len(found[split]) - before} words for {split}")
+        if args.wildreceipt:
+            before, every = len(found["train"]), round(1 / VAL_SHARE)
+            for i, lines in enumerate(pool.imap(shop_lines, shops(args.wildreceipt, args.copies), 4)):
+                found["train" if i % every else "val"] += lines if i % every else lines[:len(lines) // args.copies]
+            print(f"Shops: {len(found['train']) - before} lines")
+        if args.bressay:
+            before = len(found["train"])
+            for lines in pool.imap(written_line, essays(args.bressay, "training", args.copies), 16):
+                found["train"] += lines
+            for i, lines in enumerate(pool.imap(written_line, essays(args.bressay, "validation", 1), 16)):
+                found["val"] += lines if i % 8 == 0 else []
+            print(f"Essays: {len(found['train']) - before} lines")
     for split, lines in found.items():
         with open(os.path.join(args.output, f"{split}.lines"), "wb") as f:
             f.write(b"LINE" + struct.pack("<i", len(lines)))
