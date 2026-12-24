@@ -16,7 +16,12 @@
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 /** Leaves out the functions of stb_image_write.h that open files. */
 #define STBI_WRITE_NO_STDIO
+// Not our code: its conversions are its own business
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wconversion"
+#pragma GCC diagnostic ignored "-Wsign-conversion"
 #include "../../IO/external/stb_image_write.h"
+#pragma GCC diagnostic pop
 
 #define LONG_SIDE 842.0f      ///< of A4, in points
 #define PHOTO_BYTES 0.7f      ///< per pixel; images that take more without loss are stored as JPEG

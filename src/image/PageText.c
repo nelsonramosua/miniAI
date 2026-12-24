@@ -4,6 +4,7 @@
  */
 #include "../../headers/image/PageParts.h"
 #include <math.h>
+#include <stddef.h>
 #include <stdlib.h>
 
 #define MAX_COMPONENTS 20000  ///< Most connected shapes looked at on a page
@@ -124,16 +125,16 @@ static int levelText(PageText *t, const Blob *blobs, const int *textOf, int kept
             double from = y - extra + shift;
             int y0 = (int)floor(from);
             float f = (float)(from - y0);
-            int a = y0 >= 0 && y0 < t->height ? t->gray[(size_t)y0 * t->width + x] : 255;
-            int b = y0 + 1 >= 0 && y0 + 1 < t->height ? t->gray[(size_t)(y0 + 1) * t->width + x] : 255;
-            out[(size_t)y * t->width + x] = (uint8_t)((float)a * (1 - f) + (float)b * f + 0.5f);
+            int a = y0 >= 0 && y0 < t->height ? t->gray[(ptrdiff_t)y0 * t->width + x] : 255;
+            int b = y0 + 1 >= 0 && y0 + 1 < t->height ? t->gray[(ptrdiff_t)(y0 + 1) * t->width + x] : 255;
+            out[(ptrdiff_t)y * t->width + x] = (uint8_t)((float)a * (1 - f) + (float)b * f + 0.5f);
         }
     }
     // The letters now stand between two rows of the levelled text
     int first = height, last = -1;
     for (int y = 0; y < height; y++)
         for (int x = 0; x < t->width; x++)
-            if (out[(size_t)y * t->width + x] < PALE_INK) { if (y < first) first = y; last = y; break; }
+            if (out[(ptrdiff_t)y * t->width + x] < PALE_INK) { if (y < first) first = y; last = y; break; }
     if (last >= first) {
         t->top = (float)(t->box.y0 - t->margin - extra + first);
         t->bottom = (float)(t->box.y0 - t->margin - extra + last);
@@ -155,7 +156,7 @@ static int levelText(PageText *t, const Blob *blobs, const int *textOf, int kept
  * @return 0 on success, -1 if out of memory.
  */
 static int spreadLabels(int *label, int width, int height, int reach) {
-    size_t total = (size_t)width * height;
+    size_t total = (size_t)width * (size_t)height;
     int *steps = malloc(total * sizeof(int));   // distance: 3 across, 4 diagonally
     if (!steps) return -1;
     for (size_t i = 0; i < total; i++) steps[i] = label[i] >= 0 ? 0 : 3 * reach + 1;
@@ -232,7 +233,7 @@ static int partLines(Blob *blobs, int *kept, int *label, int *labels, int *slot,
         for (int y = 0; y < rows; y++) {
             ink[y] = 0;
             for (int x = box.x0; x <= box.x1; x++) {
-                int s = slot[label[(size_t)(box.y0 + y) * width + x]];
+                int s = slot[label[(ptrdiff_t)(box.y0 + y) * width + x]];
                 ink[y] += s >= 0 && findRoot(blobs, s) == root;
             }
         }
@@ -261,7 +262,7 @@ static int partLines(Blob *blobs, int *kept, int *label, int *labels, int *slot,
                 blobs[added] = (Blob){ { width, height, -1, -1 }, 0, added };
                 for (int y = whole.y0; y <= whole.y1; y++)
                     for (int x = whole.x0; x <= whole.x1; x++) {
-                        int *at = &label[(size_t)y * width + x];
+                        int *at = &label[(ptrdiff_t)y * width + x];
                         if (slot[*at] != i) continue;
                         if (y > cut) *at = name;
                         Blob *to = &blobs[y > cut ? added : i];
@@ -293,7 +294,7 @@ static int partLines(Blob *blobs, int *kept, int *label, int *labels, int *slot,
  */
 static int findShapes(const Page *page, int *label, int *stack, Blob *blobs) {
     int width = page->width, height = page->height, n = 0;
-    size_t total = (size_t)width * height;
+    size_t total = (size_t)width * (size_t)height;
     for (size_t i = 0; i < total && n < MAX_COMPONENTS; i++) {
         if (label[i] || page->gray[i] >= page->ink) continue;
         int top = 0;
@@ -315,7 +316,7 @@ static int findShapes(const Page *page, int *label, int *stack, Blob *blobs) {
         if (n >= MAX_COMPONENTS / 2 && b.area < SPECK) {   // a noisy page: keep the room for letters
             for (int y = b.box.y0; y <= b.box.y1; y++)
                 for (int x = b.box.x0; x <= b.box.x1; x++)
-                    if (label[(size_t)y * width + x] == n + 1) label[(size_t)y * width + x] = MAX_COMPONENTS + 1;
+                    if (label[(ptrdiff_t)y * width + x] == n + 1) label[(ptrdiff_t)y * width + x] = MAX_COMPONENTS + 1;
             continue;
         }
         blobs[n++] = b;
@@ -407,8 +408,8 @@ static int cutOutTexts(const Page *page, const int *label, int usual, int reach,
         for (int y = 0; y < t->height; y++)
             for (int x = 0; x < t->width; x++) {
                 int px = left + x, py = top + y;
-                int mine = px >= 0 && px < width && py >= 0 && py < height && label[(size_t)py * width + px] == i;
-                t->gray[(size_t)y * t->width + x] = mine ? page->gray[(size_t)py * width + px] : 255;
+                int mine = px >= 0 && px < width && py >= 0 && py < height && label[(ptrdiff_t)py * width + px] == i;
+                t->gray[(ptrdiff_t)y * t->width + x] = mine ? page->gray[(ptrdiff_t)py * width + px] : 255;
             }
     }
     return 0;
@@ -427,7 +428,7 @@ static void orderTexts(PageText *texts, int found, int usual) {
 
 PageText* pageFindText(const Page *page, int *count) {
     int width = page->width, height = page->height, found = 0;
-    size_t total = (size_t)width * height;
+    size_t total = (size_t)width * (size_t)height;
     int *label = calloc(total, sizeof(int)), *stack = malloc(total * sizeof(int));
     int *heights = malloc(MAX_COMPONENTS * sizeof(int)), *slot = malloc((MAX_COMPONENTS + 2) * sizeof(int));
     Blob *blobs = malloc(MAX_COMPONENTS * sizeof(Blob));

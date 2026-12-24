@@ -8,6 +8,7 @@
  */
 #include "../../headers/core/Ctc.h"
 #include <math.h>
+#include <stddef.h>
 
 /**
  * Probabilities of one column's classes. Never quite 0, so logarithms of them are safe.
@@ -51,7 +52,7 @@ float ctcLoss(const float *scores, int classes, int columns, const int *text, in
 
     double loss = 0.0;
     for (int t = 0; t < columns; t++) {
-        double *p = probs + (size_t)t * classes, *now = ahead + (size_t)t * states, sum = 0.0;
+        double *p = probs + (ptrdiff_t)t * classes, *now = ahead + (ptrdiff_t)t * states, sum = 0.0;
         softmaxColumn(scores, classes, columns, t, p);
         for (int s = 0; s < states; s++) {
             double reach = 0.0;
@@ -76,7 +77,7 @@ float ctcLoss(const float *scores, int classes, int columns, const int *text, in
 
     for (int s = 0; s < states; s++) rest[s] = s >= states - 2 ? 1.0 : 0.0;
     for (int t = columns - 1; t >= 0; t--) {
-        const double *p = probs + (size_t)t * classes, *now = ahead + (size_t)t * states;
+        const double *p = probs + (ptrdiff_t)t * classes, *now = ahead + (ptrdiff_t)t * states;
         double total = 0.0;
         for (int s = 0; s < states; s++) total += now[s] * rest[s];
         for (int c = 0; c < classes; c++) grad[c * columns + t] = (float)p[c];

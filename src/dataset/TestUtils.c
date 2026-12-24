@@ -38,7 +38,7 @@ static float sampleLoss(BaseModel *model, Dataset *ds, Arena *scratch) {
         total += modelComputeLoss(model, modelForward(model, input, scratch), label, scratch);
         count++;
     }
-    return count ? total / count : 0.0f;
+    return count ? total / (float)count : 0.0f;
 }
 
 /** Creates the directory that will hold `path` (one level, e.g. IO/models). */
@@ -175,7 +175,7 @@ static float robustnessScore(BaseModel *model, Dataset *ds, Arena *scratch) {
         correct += modelPredict(model, input, scratch, NULL) == datasetGetLabel(ds, idx);
         tested++;
     }
-    return tested ? 100.0f * correct / tested : 0.0f;
+    return tested ? 100.0f * (float)correct / (float)tested : 0.0f;
 }
 
 void testRobustness(BaseModel *model, Dataset *ds, Arena *scratch) {
@@ -196,7 +196,7 @@ void visualDemo(BaseModel *model, Dataset *ds, Arena *scratch) {
     arenaReset(scratch);
     Tensor *input = tensorAlloc(scratch, ds->inputSize, 1);
     if (!input) return;
-    memcpy(input->data, sample, ds->inputSize * sizeof(float));
+    memcpy(input->data, sample, (size_t)ds->inputSize * sizeof(float));
     
     for (int i = 0; i < 3; i++) {
         int pos = rand() % ds->inputSize;
@@ -246,13 +246,13 @@ static int runSingleExperiment(BenchmarkResult *result, Dataset *train, Dataset 
     g_trainConfig = saved;
 
     if (status == 0) {
-        result->avgScore = sum / repetitions;
+        result->avgScore = sum / (float)repetitions;
         float squares = 0.0f;
         for (int i = 0; i < repetitions; i++) {
             float diff = scores[i] - result->avgScore;
             squares += diff * diff;
         }
-        result->stdDev = sqrtf(squares / repetitions);
+        result->stdDev = sqrtf(squares / (float)repetitions);
     }
     free(scores);
     return status;

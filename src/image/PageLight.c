@@ -5,6 +5,7 @@
 #include "../../headers/image/PageParts.h"
 #include "../../headers/image/ImagePreprocess.h"
 #include <math.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -31,7 +32,7 @@ static uint8_t* measureLight(const uint8_t *v, int width, int height, int cols, 
             int histogram[256] = {0}, count = 0, seen = 0, level = 255;
             for (int y = maxI(0, (r - around) * block); y < minI(height, (r + 1 + around) * block); y++)
                 for (int x = maxI(0, (c - around) * block); x < minI(width, (c + 1 + around) * block); x++, count++)
-                    histogram[v[(size_t)y * width + x]]++;
+                    histogram[v[(ptrdiff_t)y * width + x]]++;
             while (level > 0 && (seen += histogram[level]) * 5 < count) level--;
             light[r * cols + c] = (uint8_t)level;
         }
@@ -206,14 +207,14 @@ static int findPaper(const uint8_t *light, const uint8_t *strongest, int cols, i
  */
 static int raiseContrast(uint8_t *gray, int width, int height, int block) {
     int cols = (width + block - 1) / block, rows = (height + block - 1) / block;
-    float *gain = malloc((size_t)cols * rows * sizeof(float));
+    float *gain = malloc((size_t)cols * (size_t)rows * sizeof(float));
     if (!gain) return -1;
     for (int r = 0; r < rows; r++)
         for (int c = 0; c < cols; c++) {
             int histogram[256] = {0}, count = 0, seen = 0, level = 0;
             for (int y = maxI(0, (r - 2) * block); y < minI(height, (r + 3) * block); y++)
                 for (int x = maxI(0, (c - 2) * block); x < minI(width, (c + 3) * block); x++, count++)
-                    histogram[gray[(size_t)y * width + x]]++;
+                    histogram[gray[(ptrdiff_t)y * width + x]]++;
             while (level < 255 && (seen += histogram[level]) * 50 < count) level++;
             int strength = 255 - level;
             gain[r * cols + c] = strength < FAINTEST ? 1.0f : fminf(MOST_GAIN, fmaxf(1.0f, FULL_INK / (float)strength));
@@ -225,7 +226,7 @@ static int raiseContrast(uint8_t *gray, int width, int height, int block) {
             fx -= (float)c0;
             fy -= (float)r0;
             float g = (gain[r0 * cols + c0] * (1 - fx) + gain[r0 * cols + c1] * fx) * (1 - fy) + (gain[r1 * cols + c0] * (1 - fx) + gain[r1 * cols + c1] * fx) * fy;
-            uint8_t *v = &gray[(size_t)y * width + x];
+            uint8_t *v = &gray[(ptrdiff_t)y * width + x];
             *v = (uint8_t)fmaxf(0.0f, 255.0f - (255.0f - (float)*v) * g);
         }
     free(gain);
@@ -236,14 +237,14 @@ uint8_t* evenLight(const RawImage *img, int faded) {
     int width = img->width, height = img->height, side = maxI(width, height);
     int block = maxI(16, side / 100);   // side of the squares in which light and paper are measured
     int cols = (width + block - 1) / block, rows = (height + block - 1) / block;
-    size_t total = (size_t)width * height;
+    size_t total = (size_t)width * (size_t)height;
     uint8_t *gray = convertToGrayscale(img), *weakest = malloc(total);
-    uint8_t *light = NULL, *pale = NULL, *hue = NULL, *strongest = malloc(total), *paper = malloc((size_t)cols * rows);
+    uint8_t *light = NULL, *pale = NULL, *hue = NULL, *strongest = malloc(total), *paper = malloc((size_t)cols * (size_t)rows);
     int ok = gray && weakest && strongest && paper;
     if (ok) {
         // Paper is bright in every colour; wood, skin and cloth are weak in at least one
         for (size_t i = 0; i < total; i++) {
-            const uint8_t *p = img->data + i * img->channels;
+            const uint8_t *p = img->data + i * (size_t)img->channels;
             strongest[i] = img->channels >= 3 ? (uint8_t)maxI(p[0], maxI(p[1], p[2])) : p[0];
             weakest[i] = img->channels >= 3 ? (uint8_t)minI(p[0], minI(p[1], p[2])) : p[0];
         }
@@ -260,7 +261,7 @@ uint8_t* evenLight(const RawImage *img, int faded) {
             fy = fy > (float)r0 ? fy - (float)r0 : 0.0f;
             float l = (light[r0 * cols + c0] * (1 - fx) + light[r0 * cols + c1] * fx) * (1 - fy) +
                       (light[r1 * cols + c0] * (1 - fx) + light[r1 * cols + c1] * fx) * fy;
-            size_t at = (size_t)y * width + x;
+            ptrdiff_t at = (ptrdiff_t)y * width + x;
             int inside = paper[r0 * cols + c0] && paper[r0 * cols + c1] && paper[r1 * cols + c0] && paper[r1 * cols + c1];
             float v = inside && l > 1.0f ? (float)gray[at] * 255.0f / l : 255.0f;
             gray[at] = (uint8_t)(v > 255.0f ? 255.0f : v);

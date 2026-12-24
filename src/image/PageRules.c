@@ -4,6 +4,7 @@
  */
 #include "../../headers/image/PageParts.h"
 #include <math.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -62,9 +63,9 @@ static int findStrokes(const uint8_t *gray, int width, int height, int ruleInk, 
             first[row] = i;
         }
         for (int y = 0; ok && y < height; ) {
-            if (gray[(size_t)y * width + x] >= ruleInk) { y++; continue; }
+            if (gray[(ptrdiff_t)y * width + x] >= ruleInk) { y++; continue; }
             int y0 = y;
-            while (y < height && gray[(size_t)y * width + x] < ruleInk) y++;
+            while (y < height && gray[(ptrdiff_t)y * width + x] < ruleInk) y++;
             if (y - y0 > maxThickness) continue;
             float centre = (float)(y0 + y - 1) / 2.0f;
             Stroke *s = NULL;
@@ -125,7 +126,7 @@ uint8_t* transpose(const uint8_t *in, int width, int height) {
     uint8_t *out = malloc((size_t)width * (size_t)height);
     if (!out) return NULL;
     for (int y = 0; y < height; y++)
-        for (int x = 0; x < width; x++) out[(size_t)x * height + y] = in[(size_t)y * width + x];
+        for (int x = 0; x < width; x++) out[(ptrdiff_t)x * height + y] = in[(ptrdiff_t)y * width + x];
     return out;
 }
 
@@ -203,7 +204,7 @@ static float textSlope(const Page *page, float rules) {
     int *rows = malloc((size_t)bins * sizeof(int));
     for (int v = 0; x && y && rows && v < height; v += step)
         for (int u = 0; u < width; u += step)
-            if (page->gray[(size_t)v * width + u] < page->ink) { x[n] = (float)(u - width / 2) / (float)step; y[n++] = (float)v / (float)step; }
+            if (page->gray[(ptrdiff_t)v * width + u] < page->ink) { x[n] = (float)(u - width / 2) / (float)step; y[n++] = (float)v / (float)step; }
     for (int i = -1; n > 200 && i <= 120; i++) {
         float slope = i < 0 ? rules : (float)(i - 60) * 0.005f, score = 0.0f;
         memset(rows, 0, (size_t)bins * sizeof(int));
@@ -236,7 +237,7 @@ int straighten(Page *page, int byText) {
     strokesFree(&strokes);
     free(turned);
     if (uprights < 2) { down = -across; downBend = 0.0f; }   // assume a plain rotation
-    if (fabsf(acrossBend) * width + fabsf(downBend) * height > 1.0f) acrossBend = downBend = 0.0f;
+    if (fabsf(acrossBend) * (float)width + fabsf(downBend) * (float)height > 1.0f) acrossBend = downBend = 0.0f;
 
     // From the new page to the photograph, both measured from their centres:
     //   x = (X + down * Y) / q,  y = (across * X + Y) / q,  q = 1 + acrossBend * X + downBend * Y
@@ -256,12 +257,12 @@ int straighten(Page *page, int byText) {
     for (int oy = 0; oy < outH; oy++)
         for (int ox = 0; ox < outW; ox++) {
             float X = left + (float)ox, Y = top + (float)oy, q = 1 + acrossBend * X + downBend * Y;
-            float x = (X + down * Y) / q + width / 2.0f, y = (across * X + Y) / q + height / 2.0f;
+            float x = (X + down * Y) / q + (float)width / 2.0f, y = (across * X + Y) / q + (float)height / 2.0f;
             int x0 = (int)floorf(x), y0 = (int)floorf(y);
-            uint8_t *to = &out[(size_t)oy * outW + ox];
+            uint8_t *to = &out[(ptrdiff_t)oy * outW + ox];
             *to = 255;
             if (q < 0.2f || x0 < 0 || y0 < 0 || x0 + 1 >= width || y0 + 1 >= height) continue;
-            const uint8_t *p = page->gray + (size_t)y0 * width + x0;
+            const uint8_t *p = page->gray + (ptrdiff_t)y0 * width + x0;
             float fx = x - (float)x0, fy = y - (float)y0;
             *to = (uint8_t)((p[0] * (1 - fx) + p[1] * fx) * (1 - fy) + (p[width] * (1 - fx) + p[width + 1] * fx) * fy + 0.5f);
         }
@@ -278,8 +279,8 @@ int flatten(Page *page) {
     int cols = width / STEP + 2, rows = height / STEP + 2;
     Strokes s;
     if (findStrokes(page->gray, width, height, page->ink + RULE_PALER, maxI(16, side / 15), maxI(4, side / 200), &s) != 0) return -1;
-    float *slope = calloc((size_t)cols * rows, sizeof(float)), *weight = malloc((size_t)cols * rows * sizeof(float));
-    uint8_t *out = malloc((size_t)width * height);
+    float *slope = calloc((size_t)cols * (size_t)rows, sizeof(float)), *weight = malloc((size_t)cols * (size_t)rows * sizeof(float));
+    uint8_t *out = malloc((size_t)width * (size_t)height);
     int ok = slope && weight && out;
     // Without rules nearby the page is taken to be level already
     for (int i = 0; ok && i < cols * rows; i++) weight[i] = 0.3f;
@@ -319,8 +320,8 @@ int flatten(Page *page) {
             float from = (float)y + (a[0] * (1 - fx) + a[1] * fx) * (1 - fy) + (b[0] * (1 - fx) + b[1] * fx) * fy;
             int y0 = (int)floorf(from);
             float f = from - (float)y0;
-            out[(size_t)y * width + x] = y0 < 0 || y0 + 1 >= height ? 255 :
-                (uint8_t)(page->gray[(size_t)y0 * width + x] * (1 - f) + page->gray[(size_t)(y0 + 1) * width + x] * f + 0.5f);
+            out[(ptrdiff_t)y * width + x] = y0 < 0 || y0 + 1 >= height ? 255 :
+                (uint8_t)(page->gray[(ptrdiff_t)y0 * width + x] * (1 - f) + page->gray[(ptrdiff_t)(y0 + 1) * width + x] * f + 0.5f);
         }
     free(slope);
     if (!ok) { free(weight); free(out); return -1; }
@@ -347,13 +348,13 @@ int flatten(Page *page) {
 static int inkAt(const uint8_t *gray, int width, int height, int x, float y, int ruleInk, int *top, int *bottom) {
     int at = -1, middle = (int)lroundf(y);
     for (int d = 0; d <= 2 && at < 0; d++) {
-        if (middle - d >= 0 && middle - d < height && gray[(size_t)(middle - d) * width + x] < ruleInk) at = middle - d;
-        else if (middle + d >= 0 && middle + d < height && gray[(size_t)(middle + d) * width + x] < ruleInk) at = middle + d;
+        if (middle - d >= 0 && middle - d < height && gray[(ptrdiff_t)(middle - d) * width + x] < ruleInk) at = middle - d;
+        else if (middle + d >= 0 && middle + d < height && gray[(ptrdiff_t)(middle + d) * width + x] < ruleInk) at = middle + d;
     }
     *top = *bottom = at < 0 ? maxI(0, minI(height - 1, middle)) : at;   // too faint to count as ink
     if (at < 0) return 0;
-    while (*top > 0 && gray[(size_t)(*top - 1) * width + x] < ruleInk) (*top)--;
-    while (*bottom + 1 < height && gray[(size_t)(*bottom + 1) * width + x] < ruleInk) (*bottom)++;
+    while (*top > 0 && gray[(ptrdiff_t)(*top - 1) * width + x] < ruleInk) (*top)--;
+    while (*bottom + 1 < height && gray[(ptrdiff_t)(*bottom + 1) * width + x] < ruleInk) (*bottom)++;
     return *bottom - *top + 1;
 }
 
@@ -375,17 +376,17 @@ static void eraseColumn(uint8_t *gray, const uint8_t *before, int width, int hei
         const uint8_t *column = before + x;
         int darkest = top;
         for (int k = maxI(top, (int)lroundf(y) - 1); k <= minI(bottom, (int)lroundf(y) + 1); k++)
-            if (column[(size_t)k * width] < column[(size_t)darkest * width] || darkest < (int)lroundf(y) - 1) darkest = k;
-        int dark = (column[(size_t)darkest * width] + ruleInk) / 2, first = darkest, last = darkest;
-        while (first > 0 && column[(size_t)(first - 1) * width] < dark) first--;
-        while (last + 1 < height && column[(size_t)(last + 1) * width] < dark) last++;
-        if (last - first + 1 > thickness + 1 || column[(size_t)darkest * width] > ruleInk - PRINTED) return;
-        while (first > 0 && column[(size_t)(first - 1) * width] > column[(size_t)first * width]) first--;
-        while (last + 1 < height && column[(size_t)(last + 1) * width] > column[(size_t)last * width]) last++;
-        for (int k = first; k <= last; k++) gray[(size_t)k * width + x] = 255;
+            if (column[(ptrdiff_t)k * width] < column[(ptrdiff_t)darkest * width] || darkest < (int)lroundf(y) - 1) darkest = k;
+        int dark = (column[(ptrdiff_t)darkest * width] + ruleInk) / 2, first = darkest, last = darkest;
+        while (first > 0 && column[(ptrdiff_t)(first - 1) * width] < dark) first--;
+        while (last + 1 < height && column[(ptrdiff_t)(last + 1) * width] < dark) last++;
+        if (last - first + 1 > thickness + 1 || column[(ptrdiff_t)darkest * width] > ruleInk - PRINTED) return;
+        while (first > 0 && column[(ptrdiff_t)(first - 1) * width] > column[(ptrdiff_t)first * width]) first--;
+        while (last + 1 < height && column[(ptrdiff_t)(last + 1) * width] > column[(ptrdiff_t)last * width]) last++;
+        for (int k = first; k <= last; k++) gray[(ptrdiff_t)k * width + x] = 255;
         return;
     }
-    for (int k = maxI(0, top - 2); k <= minI(height - 1, bottom + 2); k++) gray[(size_t)k * width + x] = 255;
+    for (int k = maxI(0, top - 2); k <= minI(height - 1, bottom + 2); k++) gray[(ptrdiff_t)k * width + x] = 255;
 }
 
 /** The height of a chain of strokes at a column from the start of stroke `a` to the start of the next. */
@@ -424,9 +425,9 @@ static int isRowOfLetters(const uint8_t *gray, int width, int height, const Stro
 int eraseRules(uint8_t *gray, int width, int height, int side, int ruleInk) {
     int minLength = maxI(24, side / 12), reach = side / 12, maxThickness = maxI(4, side / 200);
     Strokes s;
-    uint8_t *before = malloc((size_t)width * height);
+    uint8_t *before = malloc((size_t)width * (size_t)height);
     if (!before || findStrokes(gray, width, height, ruleInk, maxI(5, side / 200), maxThickness, &s) != 0) { free(before); return -1; }
-    memcpy(before, gray, (size_t)width * height);
+    memcpy(before, gray, (size_t)width * (size_t)height);
 
     // Strokes come ordered by where they start, so a continuation always comes later. They are looked up by the
     // row in which they start.

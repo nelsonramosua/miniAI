@@ -4,6 +4,7 @@
  */
 #include "../../headers/image/ImagePreprocess.h"
 #include "../../headers/image/Glyph.h"
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -15,12 +16,12 @@ uint8_t rgbToGray(uint8_t r, uint8_t g, uint8_t b) {
 
 uint8_t* convertToGrayscale(const RawImage *img) {
     int totalPixels = img->width * img->height;
-    uint8_t *gray = (uint8_t*)malloc(totalPixels);
+    uint8_t *gray = (uint8_t*)malloc((size_t)totalPixels);
     if (!gray) { fprintf(stderr, "Error: failed to allocate grayscale buffer\n"); return NULL; }
 
     if (img->channels == 1) {
         // already grayscale
-        memcpy(gray, img->data, totalPixels);
+        memcpy(gray, img->data, (size_t)totalPixels);
     } else if (img->channels >= 3) {
         // convert RGB(A) to grayscale
         for (int i = 0; i < totalPixels; i++) {
@@ -28,7 +29,7 @@ uint8_t* convertToGrayscale(const RawImage *img) {
             gray[i] = rgbToGray( img->data[idx], img->data[idx + 1], img->data[idx + 2]);
         }
     } else {
-        for (int i = 0; i < totalPixels; i++) gray[i] = img->data[(size_t)i * img->channels];   // gray and alpha
+        for (int i = 0; i < totalPixels; i++) gray[i] = img->data[(ptrdiff_t)i * img->channels];   // gray and alpha
     }
 
     return gray;
@@ -42,7 +43,7 @@ uint8_t calculateOtsuThreshold(const uint8_t *gray, int totalPixels) {
 
     // total weighted sum
     float sum = 0;
-    for (int i = 0; i < 256; i++) sum += i * histogram[i];
+    for (int i = 0; i < 256; i++) sum += (float)(i * histogram[i]);
 
     float sumB = 0;
     int wB = 0;
@@ -57,15 +58,15 @@ uint8_t calculateOtsuThreshold(const uint8_t *gray, int totalPixels) {
         int wF = totalPixels - wB;
         if (wF == 0) break;
 
-        sumB += i * histogram[i];
-        float mB = sumB / wB;
-        float mF = (sum - sumB) / wF;
+        sumB += (float)(i * histogram[i]);
+        float mB = sumB / (float)wB;
+        float mF = (sum - sumB) / (float)wF;
 
         float variance = (float)wB * (float)wF * (mB - mF) * (mB - mF);
 
         if (variance > maxVariance) {
             maxVariance = variance;
-            threshold = i;
+            threshold = (uint8_t)i;
         }
     }
 

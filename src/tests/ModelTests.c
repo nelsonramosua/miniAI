@@ -145,7 +145,7 @@ int testModelInterface(void) {
 
     arenaReset(scratch);
     Tensor *inp0 = tensorAlloc(scratch, inputSize, 1);
-    memcpy(inp0->data, rawInput, inputSize * sizeof(float));
+    memcpy(inp0->data, rawInput, (size_t)inputSize * sizeof(float));
     float lossBefore = modelComputeLoss(m, modelForward(m, inp0, scratch), label, scratch);
 
     // Several gradient steps toward label
@@ -157,7 +157,7 @@ int testModelInterface(void) {
 
     arenaReset(scratch);
     Tensor *inp1 = tensorAlloc(scratch, inputSize, 1);
-    memcpy(inp1->data, rawInput, inputSize * sizeof(float));
+    memcpy(inp1->data, rawInput, (size_t)inputSize * sizeof(float));
     float lossAfter = modelComputeLoss(m, modelForward(m, inp1, scratch), label, scratch);
 
     EXPECT(lossAfter < lossBefore,            "backprop: loss decreases after gradient steps");
@@ -165,14 +165,14 @@ int testModelInterface(void) {
     // Prediction should converge to the trained label
     arenaReset(scratch);
     Tensor *finalInp = tensorAlloc(scratch, inputSize, 1);
-    memcpy(finalInp->data, rawInput, inputSize * sizeof(float));
+    memcpy(finalInp->data, rawInput, (size_t)inputSize * sizeof(float));
     EXPECT(modelPredict(m, finalInp, scratch, NULL) == label,
                                               "backprop: predict converges to correct label");
 
     // --- Loss ordering: correct label < wrong label ---
     arenaReset(scratch);
     Tensor *lossInp = tensorAlloc(scratch, inputSize, 1);
-    memcpy(lossInp->data, rawInput, inputSize * sizeof(float));
+    memcpy(lossInp->data, rawInput, (size_t)inputSize * sizeof(float));
     Tensor *lossOut = modelForward(m, lossInp, scratch);
     float lossCorrect = modelComputeLoss(m, lossOut, 0, scratch);
     float lossWrong   = modelComputeLoss(m, lossOut, 1, scratch);
@@ -186,7 +186,7 @@ int testModelInterface(void) {
     for (int trial = 0; trial < 10; trial++) {
         arenaReset(scratch2);
         Tensor *trialInp = tensorAlloc(scratch2, inputSize, 1);
-        for (int i = 0; i < inputSize; i++) trialInp->data[i] = (float)rand() / RAND_MAX;
+        for (int i = 0; i < inputSize; i++) trialInp->data[i] = (float)rand() / (float)RAND_MAX;
         Tensor *trialOut = modelForward(m2, trialInp, scratch2);
         float trialLoss  = modelComputeLoss(m2, trialOut, rand() % outputSize, scratch2);
         if (!fisvalid(trialLoss) || trialLoss <= 0.0f) allLossValid = 0;
@@ -285,7 +285,7 @@ int testCNNInterface(void) {
 
     // --- Forward pass output shape and validity ---
     Tensor *input = tensorAlloc(scratch, inputSize, 1);
-    for (int i = 0; i < inputSize; i++) input->data[i] = (float)i / inputSize;
+    for (int i = 0; i < inputSize; i++) input->data[i] = (float)i / (float)inputSize;
 
     Tensor *output = modelForward(m, input, scratch);
     EXPECT(output != NULL,                    "cnnForward: returns non-NULL");
@@ -301,7 +301,7 @@ int testCNNInterface(void) {
     arenaReset(scratch);
     float conf = -1.0f;
     input = tensorAlloc(scratch, inputSize, 1);
-    for (int i = 0; i < inputSize; i++) input->data[i] = (float)i / inputSize;
+    for (int i = 0; i < inputSize; i++) input->data[i] = (float)i / (float)inputSize;
     int pred = modelPredict(m, input, scratch, &conf);
     EXPECT(pred >= 0 && pred < outputSize,    "cnnPredict: returns valid class index");
     EXPECT(conf > 0.0f && conf <= 1.0f,       "cnnPredict: confidence in (0, 1]");
@@ -328,7 +328,7 @@ int testCNNInterface(void) {
 
     arenaReset(scratch);
     Tensor *inp0 = tensorAlloc(scratch, inputSize, 1);
-    memcpy(inp0->data, rawInput, inputSize * sizeof(float));
+    memcpy(inp0->data, rawInput, (size_t)inputSize * sizeof(float));
     float lossBefore = modelComputeLoss(m, modelForward(m, inp0, scratch), label, scratch);
 
     // Several gradient steps
@@ -340,7 +340,7 @@ int testCNNInterface(void) {
 
     arenaReset(scratch);
     Tensor *inp1 = tensorAlloc(scratch, inputSize, 1);
-    memcpy(inp1->data, rawInput, inputSize * sizeof(float));
+    memcpy(inp1->data, rawInput, (size_t)inputSize * sizeof(float));
     float lossAfter = modelComputeLoss(m, modelForward(m, inp1, scratch), label, scratch);
 
     EXPECT(lossAfter < lossBefore,            "CNN backprop: loss decreases after gradient steps");
@@ -353,7 +353,7 @@ int testCNNInterface(void) {
     for (int trial = 0; trial < 10; trial++) {
         arenaReset(scratch2);
         Tensor *trialInp = tensorAlloc(scratch2, inputSize, 1);
-        for (int i = 0; i < inputSize; i++) trialInp->data[i] = (float)rand() / RAND_MAX;
+        for (int i = 0; i < inputSize; i++) trialInp->data[i] = (float)rand() / (float)RAND_MAX;
         Tensor *trialOut = modelForward(m2, trialInp, scratch2);
         float trialLoss = modelComputeLoss(m2, trialOut, rand() % outputSize, scratch2);
         if (!fisvalid(trialLoss) || trialLoss <= 0.0f) allLossValid = 0;
@@ -399,7 +399,7 @@ static float gradientError(BaseModel *m, Param param, const float *x, int label,
 static void checkModelGradients(BaseModel *m, const char *name, Arena *scratch) {
     SequentialModel *seq = (SequentialModel*)m;
     float x[256];
-    for (int i = 0; i < 256; i++) x[i] = (float)rand() / RAND_MAX;
+    for (int i = 0; i < 256; i++) x[i] = (float)rand() / (float)RAND_MAX;
     arenaReset(scratch);
     EXPECT(modelAccumulateGradients(m, x, 2, 0.0f, scratch) == 0, "gradients computed");
     for (int i = 0; i < seq->numLayers; i++)
@@ -473,7 +473,7 @@ int testLayers(void) {
     SequentialModel *seq = (SequentialModel*)m;
     float data[3][64], *samples[3] = { data[0], data[1], data[2] };
     int labels[3] = { 0, 3, 1 };
-    for (int i = 0; i < 3 * 64; i++) data[i / 64][i % 64] = (float)rand() / RAND_MAX;
+    for (int i = 0; i < 3 * 64; i++) data[i / 64][i % 64] = (float)rand() / (float)RAND_MAX;
     Param first = seq->params[0];
     int n = first.grad->rows * first.grad->cols;
     float batchGrad[256];
@@ -532,7 +532,7 @@ int testModelFile(void) {
     const char *file = "/tmp/miniAI_test_model_v2.bin";
     Arena *perm = arenaInit(64 * MB), *scratch = arenaInit(4 * MB);
     float x[64];
-    for (int i = 0; i < 64; i++) x[i] = (float)rand() / RAND_MAX;
+    for (int i = 0; i < 64; i++) x[i] = (float)rand() / (float)RAND_MAX;
 
     BaseModel *m = createCNNModel(perm, 64, 10);
     m->preprocess = 7;

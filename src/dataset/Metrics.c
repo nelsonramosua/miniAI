@@ -41,8 +41,8 @@ int metricsEvaluate(BaseModel *model, Dataset *ds, Arena *scratch, Metrics *out)
     return 0;
 }
 
-float metricsExactPct(const Metrics *m)      { return m->total ? 100.0f * m->exact / m->total : 0.0f; }
-float metricsIgnoreCasePct(const Metrics *m) { return m->total ? 100.0f * m->ignoreCase / m->total : 0.0f; }
+float metricsExactPct(const Metrics *m)      { return m->total ? 100.0f * (float)m->exact / (float)m->total : 0.0f; }
+float metricsIgnoreCasePct(const Metrics *m) { return m->total ? 100.0f * (float)m->ignoreCase / (float)m->total : 0.0f; }
 
 void metricsPrint(const Metrics *m, const char *charMap, const char *title) {
     int n = m->classes;
@@ -62,7 +62,7 @@ void metricsPrint(const Metrics *m, const char *charMap, const char *title) {
             int total = 0;
             for (int j = 0; j < n; j++) total += m->confusion[c * n + j];
             if (!total || shown[c]) continue;
-            float acc = (float)m->confusion[c * n + c] / total;
+            float acc = (float)m->confusion[c * n + c] / (float)total;
             if (acc < worstAcc) { worstAcc = acc; worst = c; }
         }
         if (worst < 0) break;

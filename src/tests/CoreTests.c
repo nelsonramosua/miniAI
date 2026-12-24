@@ -201,7 +201,7 @@ int testTensor(void) {
         xmean += xav->data[i];
         if (xav->data[i] < -scale || xav->data[i] > scale) outOfRange++;
     }
-    xmean /= total;
+    xmean /= (float)total;
     EXPECT(fabsf(xmean) < 0.05f,             "tensorFillXavier: mean close to 0");
     EXPECT(outOfRange == 0,                  "tensorFillXavier: all values in [-scale, scale]");
 

@@ -4,6 +4,7 @@
  */
 #include "../../headers/image/PageParts.h"
 #include <math.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -31,7 +32,7 @@ int pageFromPhoto(const RawImage *img, int faded, Page *page) {
     if (ok)
         for (int y = 0; y < page->height; y++)
             for (int x = 0; x < page->width; x++)
-                if (turned[(size_t)x * page->height + y] == 255) page->gray[(size_t)y * page->width + x] = 255;
+                if (turned[(ptrdiff_t)x * page->height + y] == 255) page->gray[(ptrdiff_t)y * page->width + x] = 255;
     free(turned);
     if (!ok) pageFree(page);
     return ok ? 0 : -1;

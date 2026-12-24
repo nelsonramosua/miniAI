@@ -5,6 +5,7 @@
 #include "../../headers/core/Words.h"
 #include "../../headers/utils/TextEncoding.h"
 #include <math.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -128,7 +129,7 @@ static float fit(const float *logs, const int *classOf, int blank, int columns, 
             float sum = c == from ? (s < 2 ? 0.0f : NEVER) : now[s];
             if (c > from && s > 0) sum = addLogs(sum, now[s - 1]);
             if (c > from && s % 2 && s > 1 && word[s / 2] != word[s / 2 - 1]) sum = addLogs(sum, now[s - 2]);
-            next[s] = sum + logs[(size_t)class * columns + c];
+            next[s] = sum + logs[(ptrdiff_t)class * columns + c];
         }
         memcpy(now, next, (size_t)states * sizeof(float));
     }
@@ -173,7 +174,7 @@ static int nearestWord(const float *logs, const BaseModel *model, const int *cla
     float seen[256];
     for (int k = 0; k < blank; k++) {
         seen[k] = NEVER;
-        for (int c = from; c < to; c++) seen[k] = fmaxf(seen[k], logs[(size_t)k * columns + c]);
+        for (int c = from; c < to; c++) seen[k] = fmaxf(seen[k], logs[(ptrdiff_t)k * columns + c]);
     }
     memcpy(best, word, (size_t)length);
     memcpy(near[0].word, word, (size_t)length);
@@ -243,14 +244,14 @@ static int spellOut(const char *word, int length, int digit, char *best) {
 
 /** Whether no class is likelier than `class` in a column. */
 static int isBest(const float *logs, int classes, int columns, int column, int class) {
-    for (int k = 0; k < classes; k++) if (logs[(size_t)k * columns + column] > logs[(size_t)class * columns + column]) return 0;
+    for (int k = 0; k < classes; k++) if (logs[(ptrdiff_t)k * columns + column] > logs[(ptrdiff_t)class * columns + column]) return 0;
     return 1;
 }
 
 int wordsRepair(const float *scores, const BaseModel *model, int columns, char **text, float **sure, const int *starts) {
     int length = (int)strlen(*text), classes = model->outputSize, blank = classes - 1, letters = 0;
     if (!g_words || length == 0) return 0;
-    float *logs = malloc((size_t)classes * columns * sizeof(float)), *outSure = malloc(((size_t)length * 2 + 1) * sizeof(float));
+    float *logs = malloc((size_t)classes * (size_t)columns * sizeof(float)), *outSure = malloc(((size_t)length * 2 + 1) * sizeof(float));
     int *start = malloc(((size_t)columns + 1) * sizeof(int)), classOf[256] = {0};
     char *out = malloc((size_t)length * 2 + 1);
     if (!logs || !outSure || !start || !out) { free(logs); free(outSure); free(start); free(out); return -1; }

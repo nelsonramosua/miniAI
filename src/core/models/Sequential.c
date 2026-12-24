@@ -10,6 +10,7 @@
 #include "../../../AIHeader.h"
 #include <fcntl.h>
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,7 +66,7 @@ static int seqAccumulateBatch(BaseModel *self, float **samples, const int *label
     Tensor *in = tensorAlloc(scratch, batchSize, self->inputSize);
     if (!in) return -1;
     for (int s = 0; s < batchSize; s++) {
-        float *row = in->data + (size_t)s * in->cols;
+        float *row = in->data + (ptrdiff_t)s * in->cols;
         memcpy(row, samples[s], (size_t)in->cols * sizeof(float));
         if (noiseLevel <= 0.0f) continue;
         for (int i = 0; i < in->cols; i++)
@@ -78,8 +79,8 @@ static int seqAccumulateBatch(BaseModel *self, float **samples, const int *label
 
     // Softmax with cross-entropy: d loss / d scores = probabilities - target
     for (int s = 0; s < batchSize; s++) {
-        float *row = d->data + (size_t)s * d->cols;
-        softmaxRow(scores->data + (size_t)s * d->cols, row, d->cols);
+        float *row = d->data + (ptrdiff_t)s * d->cols;
+        softmaxRow(scores->data + (ptrdiff_t)s * d->cols, row, d->cols);
         row[labels[s]] -= 1.0f;
     }
 

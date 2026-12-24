@@ -50,7 +50,7 @@ static Tensor* dropoutForward(Layer *self, Tensor *in, Arena *scratch, int train
     if (!training || self->spec.args[1] == 0) return in;
 
     int n = in->rows * in->cols;
-    float rate = self->spec.args[1] / 1000.0f;
+    float rate = (float)self->spec.args[1] / 1000.0f;
     Tensor *out = tensorAlloc(scratch, in->rows, in->cols);
     self->workspace = arenaAlloc(scratch, (size_t)n * sizeof(float));
     if (!out || !self->workspace) return NULL;

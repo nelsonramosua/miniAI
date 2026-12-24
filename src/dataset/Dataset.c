@@ -256,7 +256,7 @@ Dataset* datasetCreatePhrase(const char *imagePath, int gridSize,
     
     ds->type = DATASET_PHRASE;
     ds->inputSize = gridSize * gridSize;
-    ds->outputSize = strlen(charMap);
+    ds->outputSize = (int)strlen(charMap);
     ds->gridSize = gridSize;
     ds->name = "PHRASE";
     ds->saveFile = modelFile;
