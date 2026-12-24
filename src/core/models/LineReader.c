@@ -18,12 +18,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 
 #define PIECE_MIN_CONFIDENCE 0.88f   ///< Least mean confidence for a piece of a page to be text
 #define MARK_MIN_CONFIDENCE 0.95f    ///< The same for light or dark marks on photographs, which are full of them
 #define TRUSTED_LENGTH 40            ///< Characters beyond which longer pieces are not trusted more
 #define PHOTO_MIN_CONFIDENCE 0.75f   ///< Least mean confidence on paper, for text followed along its line
 #define PHOTO_FLAT_CONFIDENCE 0.9f   ///< The same for pieces found as on a screen
+#define MOST_READERS 16               ///< threads that read lines at the same time
 #define SURE_OF_SCREEN 0.993f        ///< mean confidence above which an image is not tried as a photograph
 #define ENOUGH_TEXT 20.0f            ///< characters, to be sure that it is a screen
 #define PHOTO_ADVANTAGE 1.05f        ///< how much more a photograph must give; tuned on receipts, books and web pages
@@ -184,53 +188,110 @@ static float trust(const Candidate *c) {
     return powf(c->mean, 4.0f) * (float)(length < TRUSTED_LENGTH ? length + 2 : TRUSTED_LENGTH + 2);
 }
 
-/**
- * Reads an image of one line and adds it to the pieces, unless it is nothing but paper.
- * @param model  Line reader.
- * @param gray  Image [rows x cols]. Changed.
- * @param cols,rows  Its size.
- * @param box  Where it stands on the page.
- * @param scratch  Working memory.
- * @param[in,out] all  Pieces; `failed` is set if memory runs out.
- */
-static void readCrop(BaseModel *model, uint8_t *gray, int cols, int rows, GlyphBox box, Arena *scratch, Candidates *all) {
-    int lineWidth = 0;
-    Candidate *grown = realloc(all->items, (size_t)(all->count + 1) * sizeof(Candidate));
-    if (!grown) { all->failed = 1; return; }
-    all->items = grown;
-    uint8_t *line = lineNormalize(gray, cols, rows, &lineWidth);
-    if (!line) return;   // nothing but paper
+/** Pieces of text to read: places on a page, or images of their own. */
+typedef struct {
+    const uint8_t *page;      ///< Page, dark on light, or NULL to use `texts`
+    int width, height;        ///< Its size
+    const GlyphBox *boxes;    ///< The pieces on the page
+    PageText *texts;          ///< Images of one piece each. Changed by reading
+} Pieces;
 
-    Candidate c = { .box = box };
-    c.text = lineReaderRead(model, line, lineWidth, scratch, &c.sure);
+/**
+ * Reads an image of one line.
+ * @param model  Line reader.
+ * @param gray  Image [rows x cols], dark on light. Changed.
+ * @param cols,rows  Its size.
+ * @param scratch  Working memory.
+ * @param[in,out] c  Its box is set; gets the text and how sure it is.
+ * @return 1, 0 if there is nothing to read, or -1 on failure.
+ */
+static int readCrop(BaseModel *model, uint8_t *gray, int cols, int rows, Arena *scratch, Candidate *c) {
+    int lineWidth = 0;
+    uint8_t *line = lineNormalize(gray, cols, rows, &lineWidth);
+    if (!line) return 0;   // nothing but paper
+    c->text = lineReaderRead(model, line, lineWidth, scratch, &c->sure);
     free(line);
-    if (!c.text) { all->failed = 1; return; }
-    int length = (int)strlen(c.text);
-    if ((int)strspn(c.text, " ") == length) { free(c.text); free(c.sure); return; }   // no letters
-    for (int k = 0; k < length; k++) c.mean += c.sure[k] / (float)length;
-    all->items[all->count++] = c;
+    if (!c->text) return -1;
+    int length = (int)strlen(c->text);
+    if ((int)strspn(c->text, " ") == length) {   // no letters
+        free(c->text);
+        free(c->sure);
+        return 0;
+    }
+    for (int k = 0; k < length; k++) c->mean += c->sure[k] / (float)length;
+    return 1;
+}
+
+/** Reads piece `i`, with some paper around it. Takes and returns the same as readCrop(). */
+static int readPiece(BaseModel *model, const Pieces *p, int i, Arena *scratch, Candidate *c) {
+    if (!p->page) {
+        c->box = p->texts[i].box;
+        return readCrop(model, p->texts[i].gray, p->texts[i].width, p->texts[i].height, scratch, c);
+    }
+    GlyphBox box = c->box = p->boxes[i];
+    GlyphBox b = { box.x0 > 2 ? box.x0 - 2 : 0, box.y0 > 1 ? box.y0 - 1 : 0,
+                   box.x1 + 2 < p->width ? box.x1 + 2 : p->width - 1, box.y1 + 1 < p->height ? box.y1 + 1 : p->height - 1 };
+    int rows = b.y1 - b.y0 + 1, cols = b.x1 - b.x0 + 1;
+    uint8_t *part = malloc((size_t)rows * (size_t)cols);
+    if (!part) return -1;
+    for (int y = 0; y < rows; y++)
+        memcpy(part + (size_t)y * cols, p->page + (size_t)(b.y0 + y) * p->width + b.x0, (size_t)cols);
+    int found = readCrop(model, part, cols, rows, scratch, c);
+    free(part);
+    return found;
 }
 
 /**
- * Reads one piece of a page that is dark on light, with some paper around it.
+ * Reads pieces, several at the same time, and adds them in their order. Each thread has its own copy of the
+ * layers, since they keep what they last saw; the copies share the weights.
  * @param model  Line reader.
- * @param page  Page [height x width]; not changed.
- * @param width,height  Its size.
- * @param box  Where the piece is.
- * @param scratch  Working memory.
- * @param[in,out] all  Pieces; `failed` is set if memory runs out.
+ * @param p  The pieces.
+ * @param count  How many there are.
+ * @param scratch  Working memory of the first thread; the others get as much of their own.
+ * @param[in,out] all  Gets the readings. Sets `failed` on failure.
  */
-static void readPiece(BaseModel *model, const uint8_t *page, int width, int height, GlyphBox box, Arena *scratch, Candidates *all) {
-    // Some paper around the letters
-    GlyphBox b = { box.x0 > 2 ? box.x0 - 2 : 0, box.y0 > 1 ? box.y0 - 1 : 0,
-                   box.x1 + 2 < width ? box.x1 + 2 : width - 1, box.y1 + 1 < height ? box.y1 + 1 : height - 1 };
-    int rows = b.y1 - b.y0 + 1, cols = b.x1 - b.x0 + 1;
-    uint8_t *part = malloc((size_t)rows * (size_t)cols);
-    if (!part) { all->failed = 1; return; }
-    for (int y = 0; y < rows; y++)
-        memcpy(part + (size_t)y * cols, page + (size_t)(b.y0 + y) * width + b.x0, (size_t)cols);
-    readCrop(model, part, cols, rows, box, scratch, all);
-    free(part);
+static void readPieces(BaseModel *model, const Pieces *p, int count, Arena *scratch, Candidates *all) {
+    if (count < 1 || all->failed) return;
+    Candidate *grown = realloc(all->items, (size_t)(all->count + count) * sizeof(Candidate));
+    if (grown) all->items = grown;
+    Candidate *read = calloc((size_t)count, sizeof(Candidate));
+    signed char *found = calloc((size_t)count, 1);
+    if (!grown || !read || !found) { free(read); free(found); all->failed = 1; return; }
+    int next = 0;
+#ifdef _OPENMP
+    int threads = omp_get_max_threads() < count ? omp_get_max_threads() : count;
+    #pragma omp parallel num_threads(threads < MOST_READERS ? threads : MOST_READERS)
+#endif
+    {
+        SequentialModel own = *(SequentialModel*)model;
+        Arena *memory = scratch;
+#ifdef _OPENMP
+        if (omp_get_thread_num() > 0) memory = arenaInit(scratch->capacity);
+#endif
+        while (memory) {   // without memory the others read the more
+            int i;
+#ifdef _OPENMP
+            #pragma omp atomic capture
+#endif
+            i = next++;
+            if (i >= count) break;
+            found[i] = (signed char)readPiece(&own.base, p, i, memory, &read[i]);
+        }
+        if (memory != scratch) arenaFree(memory);
+    }
+    for (int i = 0; i < count; i++) {
+        if (found[i] < 0) all->failed = 1;
+        if (found[i] > 0) all->items[all->count++] = read[i];
+    }
+    free(read);
+    free(found);
+}
+
+/** The places of pieces, malloc'd, or NULL if out of memory. */
+static GlyphBox* boxesOf(const TextPiece *pieces, int count) {
+    GlyphBox *boxes = malloc(((size_t)count + 1) * sizeof(GlyphBox));
+    for (int i = 0; boxes && i < count; i++) boxes[i] = pieces[i].box;
+    return boxes;
 }
 
 /**
@@ -245,13 +306,15 @@ static void readPlain(BaseModel *model, uint8_t *gray, int width, int height, Ar
     int count = 0;
     if (flattenBackgrounds(gray, width, height) == 0) {
         TextPiece *pieces = findTextPieces(gray, width, height, &count);
-        if (!pieces) all->failed = 1;
-        for (int i = 0; i < count && !all->failed; i++) readPiece(model, gray, width, height, pieces[i].box, scratch, all);
+        GlyphBox *boxes = pieces ? boxesOf(pieces, count) : NULL;
+        if (!boxes) all->failed = 1;
+        readPieces(model, &(Pieces){ .page = gray, .width = width, .height = height, .boxes = boxes }, count, scratch, all);
+        free(boxes);
         free(pieces);
     } else {
         GlyphBox *lines = findTextLines(gray, width, height, &count);
         if (!lines) all->failed = 1;
-        for (int i = 0; i < count && !all->failed; i++) readPiece(model, gray, width, height, lines[i], scratch, all);
+        readPieces(model, &(Pieces){ .page = gray, .width = width, .height = height, .boxes = lines }, count, scratch, all);
         free(lines);
     }
 }
@@ -269,17 +332,20 @@ static void readMarks(BaseModel *model, const uint8_t *gray, int width, int heig
     int count = 0, before = all->count;
     uint8_t *marks = malloc((size_t)width * (size_t)height);
     TextPiece *pieces = marks && isolateMarks(gray, width, height, light, marks) == 0 ? findTextPieces(marks, width, height, &count) : NULL;
-    if (!pieces) all->failed = 1;
+    GlyphBox *boxes = pieces ? boxesOf(pieces, count) : NULL;   // those to read are moved to the front
+    int news = 0;
+    if (!boxes) all->failed = 1;
     for (int i = 0; i < count && !all->failed; i++) {
         GlyphBox b = pieces[i].box;
         int known = b.x1 - b.x0 < 2 * (b.y1 - b.y0);   // a letter or two: too little to go by
         for (int k = 0; k < before && !known; k++)
             known = all->items[k].mean >= MARK_MIN_CONFIDENCE && sharedArea(b, all->items[k].box) * 5 > areaOf(b) * 4;
-        if (known) continue;
-        int n = all->count;
-        readPiece(model, marks, width, height, b, scratch, all);
-        if (all->count > n && all->items[n].mean < MARK_MIN_CONFIDENCE) all->items[n].mean = 0.0f;
+        if (!known) boxes[news++] = b;
     }
+    readPieces(model, &(Pieces){ .page = marks, .width = width, .height = height, .boxes = boxes }, news, scratch, all);
+    for (int i = before; i < all->count; i++)
+        if (all->items[i].mean < MARK_MIN_CONFIDENCE) all->items[i].mean = 0.0f;
+    free(boxes);
     free(pieces);
     free(marks);
 }
@@ -533,14 +599,15 @@ static TextLine* readSheet(BaseModel *model, const RawImage *img, int faded, Are
     Candidates all = {0};
     // Lines followed as they bend, and pieces of text as on a screen: each finds what the other misses
     TextPiece *flat = findTextPieces(page.gray, width, height, &pieces);
-    if (!flat) all.failed = 1;
-    for (int i = 0; i < pieces && !all.failed; i++) readPiece(model, page.gray, width, height, flat[i].box, scratch, &all);
+    GlyphBox *boxes = flat ? boxesOf(flat, pieces) : NULL;
+    if (!boxes) all.failed = 1;
+    readPieces(model, &(Pieces){ .page = page.gray, .width = width, .height = height, .boxes = boxes }, pieces, scratch, &all);
+    free(boxes);
     free(flat);
     for (int i = 0; i < all.count; i++) if (all.items[i].mean < PHOTO_FLAT_CONFIDENCE) all.items[i].mean = 0.0f;
     PageText *texts = pageFindText(&page, &found);
     if (!texts) all.failed = 1;
-    for (int i = 0; i < found && !all.failed; i++)
-        readCrop(model, texts[i].gray, texts[i].width, texts[i].height, texts[i].box, scratch, &all);
+    readPieces(model, &(Pieces){ .texts = texts }, found, scratch, &all);
 
     if (!all.failed) choose(&all, PHOTO_MIN_CONFIDENCE);
     TextLine *lines = composeLines(&all, width, height, count);
