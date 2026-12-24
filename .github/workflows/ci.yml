@@ -165,6 +165,23 @@ jobs:
     
     steps: *build-steps
 
+  # Memory errors and undefined behaviour stop the tests. Warnings about conversions stop the build.
+  sanitizers:
+    name: Sanitizers
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    - name: Build and test with ASan and UBSan
+      run: |
+        make -j4 unit-tests miniAI CFLAGS="-g -O1 -fopenmp -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Wconversion -Wsign-conversion -Werror"
+    - name: Read the example images
+      run: |
+        demo=.github/workflows/website/demo
+        ./miniAI recognize --json --model $demo/models/ctc.bin --image $demo/examples/phrase.png | grep "quick brown"
+        ./miniAI recognize --photo --model $demo/models/ctc.bin --image $demo/examples/phrase.png --pdf read.pdf
+
   # Job 2: Code Quality Checks
   code-quality:
     name: Code Quality
@@ -382,7 +399,7 @@ jobs:
   summary:
     name: Build Summary
     runs-on: ubuntu-latest
-    needs: [build-and-test, code-quality, documentation, integration-tests]
+    needs: [build-and-test, sanitizers, code-quality, documentation, integration-tests]
     if: always()
     
     steps:
@@ -392,6 +409,7 @@ jobs:
         echo "" >> $GITHUB_STEP_SUMMARY
         echo "## Build Status" >> $GITHUB_STEP_SUMMARY
         echo "- **Build & Test**: ${{ needs.build-and-test.result }}" >> $GITHUB_STEP_SUMMARY
+        echo "- **Sanitizers**: ${{ needs.sanitizers.result }}" >> $GITHUB_STEP_SUMMARY
         echo "- **Code Quality**: ${{ needs.code-quality.result }}" >> $GITHUB_STEP_SUMMARY
         echo "- **Documentation**: ${{ needs.documentation.result }}" >> $GITHUB_STEP_SUMMARY
         echo "- **Integration Tests**: ${{ needs.integration-tests.result }}" >> $GITHUB_STEP_SUMMARY
