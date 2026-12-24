@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Files of labelled lines, and the training of the line reader.
+ */
 #include "../../headers/dataset/LineDataset.h"
 #include "../../headers/dataset/Metrics.h"
 #include "../../headers/core/Ctc.h"
@@ -10,9 +14,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_SIDE 8192
-#define WORKERS 16                 // parts of a batch; fixed, so results do not depend on the thread count
-#define MAX_TRAIN_WIDTH 1000       // wider lines add little and need much memory
+#define MAX_SIDE 8192              ///< Largest width or height of a line in a file
+#define WORKERS 16                 ///< Parts of a batch; fixed, so results do not depend on the thread count
+#define MAX_TRAIN_WIDTH 1000       ///< Widest line trained on; wider ones add little and need much memory
+/** Working memory of each worker. */
 #define WORKER_SCRATCH ((size_t)224 * 1024 * 1024)
 
 LineDataset* lineDatasetLoad(const char *filename) {
@@ -71,14 +76,23 @@ void lineDatasetFree(LineDataset *ds) {
 
 // ---- Training ----
 
-// Shares the weights of the model but has its own gradients
+/**
+ * A part of the training that runs on its own thread. Shares the weights of the model but has its own
+ * gradients.
+ */
 typedef struct {
-    Arena *memory, *scratch;
-    SequentialModel *model;
-    double loss;
-    int lines, failed;
+    Arena *memory, /**< Keeps the model */ *scratch;  ///< Reset for each line
+    SequentialModel *model;  ///< Copy that points to the shared weights
+    double loss;             ///< Sum over its lines, per character
+    int lines, /**< Lines learned from */ failed;  ///< 1 if memory ran out
 } Worker;
 
+/**
+ * Builds the copy of the model a worker uses.
+ * @param[out] w  Worker; its arenas must be freed even after a failure.
+ * @param master  Model whose weights are shared.
+ * @return 0 on success, -1 on failure.
+ */
 static int workerInit(Worker *w, SequentialModel *master) {
     *w = (Worker){ .memory = arenaInit(MODEL_ARENA), .scratch = arenaInit(WORKER_SCRATCH) };
     if (!w->memory || !w->scratch) return -1;
@@ -94,6 +108,13 @@ static int workerInit(Worker *w, SequentialModel *master) {
     return 0;
 }
 
+/**
+ * Finds the class of every character of a text.
+ * @param text  Text, one byte per character.
+ * @param charMap  Character of each class.
+ * @param[out] classes  One entry per character.
+ * @return The number of characters, or -1 if one is not in the map.
+ */
 static int textToClasses(const char *text, const char *charMap, int *classes) {
     int n = 0;
     for (; text[n]; n++) {
@@ -104,6 +125,10 @@ static int textToClasses(const char *text, const char *charMap, int *classes) {
     return n;
 }
 
+/**
+ * Adds the gradients and the loss of one line to a worker. Skips lines without ink, too wide, with unknown
+ * characters or with more text than columns.
+ */
 static void learnLine(Worker *w, const LineSample *line) {
     int columns = 0, length = (int)strlen(line->text);
     if (!line->pixels || line->width > MAX_TRAIN_WIDTH) return;
@@ -121,6 +146,12 @@ static void learnLine(Worker *w, const LineSample *line) {
     w->lines++;
 }
 
+/**
+ * Character error rate of the current weights over a set of lines.
+ * @param workers  WORKERS workers; their scratch memory is used.
+ * @param ds  Lines.
+ * @return The rate in percent, or -1 on failure or if there is no text.
+ */
 static float errorRate(Worker *workers, const LineDataset *ds) {
     long edits = 0, chars = 0;
     int failed = 0;

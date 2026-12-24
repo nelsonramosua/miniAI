@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief The test command: one image, or a whole dataset.
+ */
 #include "../../../headers/cli/Commands.h"
 #include "../../../headers/cli/Common.h"
 #include "../../../headers/dataset/Metrics.h"
@@ -11,8 +15,15 @@
 #include <stdlib.h>
 #include <string.h>
 
-// Forward declarations
+/**
+ * Shows how the network sees one image and its five best guesses.
+ * @return 0 on success, 1 on failure.
+ */
 static int testSingleImage(const CommandArgs *args);
+/**
+ * Measures accuracy on the chosen fonts, then robustness to noise, and shows one example.
+ * @return 0 on success, 1 on failure.
+ */
 static int testDataset(const CommandArgs *args);
 
 int cmdTest(const CommandArgs *args) {

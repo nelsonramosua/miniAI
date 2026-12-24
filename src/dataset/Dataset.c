@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Datasets in memory, from PNG files and from the image of a phrase.
+ */
 #include "../../headers/dataset/Dataset.h"
 #include "../../headers/image/ImageLoader.h"
 #include "../../headers/image/ImagePreprocess.h"
@@ -8,7 +12,6 @@
 #include <dirent.h>
 #include <strings.h>
 
-// Character map constants
 const char *CHARMAP_DIGITS = "0123456789";
 const char *CHARMAP_ALPHA = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
@@ -35,7 +38,10 @@ Dataset* datasetCreateMemory(int inputSize, int outputSize, int gridSize,
 
 // ===== PNG DATASET =====
 
-// Helper to load a single image and preprocess it
+/**
+ * Loads a single image and prepares it.
+ * @return targetSize x targetSize floats, to free(), or NULL on failure.
+ */
 static float* loadAndPreprocess(const char *filename, PreprocessConfig cfg) {
     RawImage *img = imageLoad(filename);
     if (!img) return NULL;
@@ -45,12 +51,17 @@ static float* loadAndPreprocess(const char *filename, PreprocessConfig cfg) {
     return processed;
 }
 
-// Held-out fonts. Lookalikes must stay on the same side, or the split leaks: Liberation
-// Sans/Serif are drawn after Arial/Times, so all four are training fonts.
-// Downloaded fonts carry their split in the name (tools/googleFonts.tsv).
+/**
+ * Held-out fonts for validation, by the start of their file names.
+ * Lookalikes must stay on the same side, or the split leaks: Liberation Sans/Serif are drawn after
+ * Arial/Times, so all four are training fonts. Downloaded fonts carry their split in the name
+ * (tools/googleFonts.tsv).
+ */
 static const char *VAL_FONTS[]  = { "val-", "Comic", "Courier", "FreeMono", "Noto" };
+/** Held-out fonts for the final test, by the start of their file names. See VAL_FONTS. */
 static const char *TEST_FONTS[] = { "test-", "Georgia", "Trebuc", "Ubuntu", "Roboto" };
 
+/** Whether a file name starts with one of `count` names, ignoring case. */
 static int hasFontPrefix(const char *filename, const char *const *fonts, size_t count) {
     for (size_t i = 0; i < count; i++)
         if (strncasecmp(filename, fonts[i], strlen(fonts[i])) == 0) return 1;
@@ -63,7 +74,10 @@ DatasetSplit datasetSplitForFile(const char *filename) {
     return SPLIT_TRAIN;
 }
 
-// Allocates the sample arrays. Returns 0 on success.
+/**
+ * Allocates the sample arrays. After a failure datasetFree() still works.
+ * @return 0 on success, -1 if out of memory.
+ */
 static int pngAllocArrays(Dataset *ds, int capacity) {
     ds->png.samples = malloc((size_t)capacity * sizeof(float*));
     ds->png.labels = malloc((size_t)capacity * sizeof(int));
@@ -73,7 +87,10 @@ static int pngAllocArrays(Dataset *ds, int capacity) {
     return (ds->png.samples && ds->png.labels && ds->png.splits) ? 0 : -1;
 }
 
-// Appends a sample, growing the arrays as needed. Returns 0 on success.
+/**
+ * Appends a sample, growing the arrays as needed. The dataset takes over the sample only on success.
+ * @return 0 on success, -1 if out of memory.
+ */
 static int pngAppend(Dataset *ds, float *sample, int label, DatasetSplit split) {
     if (ds->png.numSamples >= ds->png.capacity) {
         int capacity = ds->png.capacity * 2;
@@ -93,7 +110,10 @@ static int pngAppend(Dataset *ds, float *sample, int label, DatasetSplit split) 
     return 0;
 }
 
-// Loads one file if it exists. Returns 1 if added, 0 if missing or unreadable, -1 if out of memory.
+/**
+ * Loads one file if it exists.
+ * @return 1 if added, 0 if missing or unreadable, -1 if out of memory.
+ */
 static int pngAddFile(Dataset *ds, const char *path, int label, PreprocessConfig cfg) {
     struct stat st;
     if (stat(path, &st) != 0) return 0;
@@ -108,17 +128,29 @@ static int pngAddFile(Dataset *ds, const char *path, int label, PreprocessConfig
     return 1;
 }
 
+/** Whether the name of a directory entry ends in .png, for scandir(). */
 static int isPngFile(const struct dirent *entry) {
     size_t len = strlen(entry->d_name);
     return len >= 5 && strcmp(entry->d_name + len - 4, ".png") == 0;
 }
 
-// Directory order varies between machines; a fixed order keeps --seed meaningful
+/**
+ * Orders directory entries by name. Directory order varies between machines; a fixed order keeps --seed
+ * meaningful.
+ */
 static int byName(const struct dirent **a, const struct dirent **b) {
     return strcmp((*a)->d_name, (*b)->d_name);
 }
 
-// Loads every image of one class. Returns how many, or -1 if out of memory.
+/**
+ * Loads every image of one class.
+ * @param ds  Dataset to add to.
+ * @param dir  Folder of the dataset.
+ * @param c  Character, which names the files.
+ * @param label  Its class.
+ * @param cfg  How to prepare the images.
+ * @return How many, or -1 if out of memory.
+ */
 static int pngLoadClass(Dataset *ds, const char *dir, char c, int label, PreprocessConfig cfg) {
     char path[1024];
     int loaded = 0;

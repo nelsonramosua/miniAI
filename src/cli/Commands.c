@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Runs the command chosen on the command line.
+ */
 #include "../../headers/cli/Commands.h"
 #include "../../headers/cli/ArgParse.h"
 #include "../../AIHeader.h"

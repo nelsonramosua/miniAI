@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Command-line parser and help text.
+ */
 #include "../../headers/cli/ArgParse.h"
 #include "../../headers/core/Optim.h"
 #include "../../AIHeader.h"

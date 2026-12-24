@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Seeds for rand().
+ */
 #include <stdlib.h>
 #include <time.h>
 #include "../../headers/utils/Random.h"

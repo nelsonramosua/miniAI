@@ -1,8 +1,16 @@
+/**
+ * @file
+ * @brief Conversions between UTF-8 and one byte per character.
+ */
 #include "../../headers/utils/TextEncoding.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+/**
+ * Characters written as others that look alike, and those of Windows-1252 that Latin-1 does not have:
+ * Unicode, and what it becomes.
+ */
 static const struct { unsigned code; const char *text; } FOLDED[] = {
     { 0x00A0, " " },  { 0x2009, " " },  { 0x202F, " " },
     { 0x2018, "'" },  { 0x2019, "'" },  { 0x2032, "'" },
@@ -12,7 +20,10 @@ static const struct { unsigned code; const char *text; } FOLDED[] = {
     { 0x20AC, "\200" }, { 0x2022, "\225" }, { 0x00B7, "\225" }, { 0x2014, "\227" },
 };
 
-// Reads one character and moves *at past it. Broken sequences give 0xFFFD.
+/**
+ * Reads one UTF-8 character and moves *at past it.
+ * @return Its code; broken sequences give 0xFFFD.
+ */
 static unsigned nextCode(const unsigned char **at) {
     const unsigned char *p = *at;
     int more = p[0] >= 0xF0 && p[0] < 0xF8 ? 3 : p[0] >= 0xE0 ? 2 : 1;
