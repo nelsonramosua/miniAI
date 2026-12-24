@@ -71,6 +71,9 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `trainModel` progress output now includes total passes (`Pass 500/3000`).
 
 ### Fixed
+- Photographed sheets: yellowish shadows at the sides were taken for table and cut off, with the text in them.
+- A narrow table beside the text of a photographed sheet is read as a column of its own, not at the end of its lines.
+- The end of a long line was sometimes left out, when a reading of only part of the line was slightly surer.
 - A closing bracket at the end of a line was sometimes left out because the language model did not expect it.
 - Phone photographs stored sideways are turned upright, and transparent images get a background.
 - Training further no longer replaces a model with a worse one, and a failed save keeps the old file.

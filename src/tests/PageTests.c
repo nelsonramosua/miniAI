@@ -92,6 +92,16 @@ int testScreenPieces(void) {
     EXPECT(orderPieces(shuffled, 3, W, H) == 0 && shuffled[0].id == 2 && shuffled[1].id == 0 && shuffled[2].id == 1 &&
            shuffled[0].line == shuffled[1].line && shuffled[1].line != shuffled[2].line, "pieces are put in reading order");
 
+    // Tight lines beside a narrower column of numbers: together they leave no empty row
+    TextPiece columns[52];
+    for (int i = 0; i < 52; i++) {
+        int number = i >= 20, k = number ? i - 20 : i;
+        columns[i] = (TextPiece){ .box = { number ? 250 : 10, number ? 12 + k * 8 : 10 + k * 13, number ? 256 : 210, number ? 17 + k * 8 : 20 + k * 13 }, .id = number };
+    }
+    int mixed = orderPieces(columns, 52, W, H) != 0;
+    for (int i = 0; i < 52; i++) mixed |= columns[i].id != (i >= 20);
+    EXPECT(!mixed, "numbers in a column beside the text are not mixed with its lines");
+
     unsigned seed = 7;
     for (int i = 0; i < W * H; i++) { seed = seed * 1103515245u + 12345u; page[i] = (unsigned char)(seed >> 16); }
     EXPECT(flattenBackgrounds(page, W, H) == -1, "an image without plain backgrounds is left alone");
@@ -271,6 +281,20 @@ int testPhotographedPage(void) {
         int left = page.width, right = 0;
         for (int i = 0; i < count; i++) { if (texts[i].box.x0 < left) left = texts[i].box.x0; if (texts[i].box.x1 > right) right = texts[i].box.x1; }
         EXPECT(count >= 2 && right - left > 290, "text in the shadow is kept");
+        pageTextFree(texts, count);
+        pageFree(&page);
+    }
+
+    // Nor is a shadow that comes in from the side and is yellower than the sheet
+    img = photographSheet(0.0f, 0);
+    for (int y = 120; y < 260; y++)
+        for (int x = 0; x < 300; x++)
+            for (int c = 0; c < 3; c++) img.data[3 * (y * img.width + x) + c] = (unsigned char)(img.data[3 * (y * img.width + x) + c] * (c == 2 ? 29 : 40) / 100);
+    if (pageFromPhoto(&img, 0, &page) == 0) {
+        PageText *texts = pageFindText(&page, &count);
+        int left = page.width, right = 0;
+        for (int i = 0; i < count; i++) { if (texts[i].box.x0 < left) left = texts[i].box.x0; if (texts[i].box.x1 > right) right = texts[i].box.x1; }
+        EXPECT(count >= 1 && right - left > 290, "text in a shadow of another colour is kept");
         pageTextFree(texts, count);
         pageFree(&page);
     }

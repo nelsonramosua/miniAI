@@ -102,6 +102,7 @@ uint8_t* lineNormalize(uint8_t *gray, int imageWidth, int imageHeight, int *widt
 typedef struct {
     const uint8_t *ink;     ///< 1 where there is ink
     int width;              ///< Of the page
+    int usual;              ///< Usual height of a line if it is known, or 0
     GlyphBox *lines;        ///< Lines found so far, malloc'd
     int count, /**< Lines found */ room, /**< Lines allocated */ failed;  ///< 1 if memory ran out
 } Layout;
@@ -174,12 +175,18 @@ static int isRunningText(const GlyphBox *bands, int count, int usual) {
 /**
  * Whether two areas side by side are read one after the other. The cells of a table and the parts of a line
  * stand at the same height, and are read across.
+ * @param l  Page.
+ * @param left,right  The areas.
+ * @param interlock  1 if their rows leave no empty row between them. On a sheet held at an angle those of a table
+ *     do too, so one side must be running text.
  */
-static int areColumns(const Layout *l, GlyphBox left, GlyphBox right) {
+static int areColumns(const Layout *l, GlyphBox left, GlyphBox right, int interlock) {
     int n = 0, m = 0, usualLeft = 0, usualRight = 0, apart = 0;
     GlyphBox *a = findBands(l, left, &n, &usualLeft), *b = findBands(l, right, &m, &usualRight);
-    int columns = a && b && isRunningText(a, n, usualLeft) && isRunningText(b, m, usualRight);
-    if (a && b && !columns && n > 0 && m > 0) {
+    if (l->usual && usualLeft > 2 * l->usual) usualLeft = l->usual;
+    if (l->usual && usualRight > 2 * l->usual) usualRight = l->usual;
+    int textLeft = a && isRunningText(a, n, usualLeft), textRight = b && isRunningText(b, m, usualRight), columns = textLeft && textRight;
+    if (a && b && !columns && n > 0 && m > 0 && (!interlock || textLeft || textRight)) {
         const GlyphBox *few = n <= m ? a : b, *many = n <= m ? b : a;
         int fewer = n <= m ? n : m, more = n <= m ? m : n;
         for (int i = 0; i < fewer; i++) {
@@ -206,9 +213,10 @@ static int areColumns(const Layout *l, GlyphBox left, GlyphBox right) {
  * @param l  Page.
  * @param area  Where to look.
  * @param usual  Usual height of a line.
+ * @param interlock  See areColumns().
  * @return Its middle, or -1 if there is none or memory runs out.
  */
-static int findColumnGap(const Layout *l, GlyphBox area, int usual) {
+static int findColumnGap(const Layout *l, GlyphBox area, int usual, int interlock) {
     enum { TRIES = 6 };
     int at[TRIES], size[TRIES] = {0}, w = area.x1 - area.x0 + 1, found = -1;
     uint8_t *inked = calloc((size_t)w, 1);
@@ -232,7 +240,7 @@ static int findColumnGap(const Layout *l, GlyphBox area, int usual) {
     }
     for (int i = 0; i < TRIES && size[i] > 0 && found < 0; i++) {
         GlyphBox left = { area.x0, area.y0, at[i], area.y1 }, right = { at[i] + 1, area.y0, area.x1, area.y1 };
-        if (areColumns(l, left, right)) found = at[i];
+        if (areColumns(l, left, right, interlock)) found = at[i];
     }
     free(inked);
     return found;
@@ -268,7 +276,9 @@ static int layOut(Layout *l, GlyphBox area) {
     int n = 0, usual = 0, columns = 0, before = l->count;
     GlyphBox *bands = findBands(l, area, &n, &usual);
     if (!bands) { l->failed = 1; return 0; }
-    int middle = n > 0 ? findColumnGap(l, area, usual) : -1;
+    int interlock = l->usual && usual > 2 * l->usual;   // rows of two columns look like one tall line
+    if (interlock) usual = l->usual;
+    int middle = n > 0 ? findColumnGap(l, area, usual, interlock) : -1;
     if (middle >= 0) {
         layOut(l, (GlyphBox){ area.x0, area.y0, middle, area.y1 });
         layOut(l, (GlyphBox){ middle + 1, area.y0, area.x1, area.y1 });
@@ -300,13 +310,14 @@ static int layOut(Layout *l, GlyphBox area) {
  * @param width,height  Its size.
  * @param darkOnLight  1 if ink is dark, 0 if it is light.
  * @param threshold  Pixels up to this are dark.
+ * @param usual  Usual height of a line, 0 if it is not known.
  * @param[out] count  Number of lines.
  * @return A malloc'd array, or NULL if out of memory.
  */
-static GlyphBox* layOutPage(const uint8_t *gray, int width, int height, int darkOnLight, int threshold, int *count) {
+static GlyphBox* layOutPage(const uint8_t *gray, int width, int height, int darkOnLight, int threshold, int usual, int *count) {
     size_t total = (size_t)width * (size_t)height;
     uint8_t *ink = malloc(total);
-    Layout l = { .ink = ink, .width = width, .lines = malloc(16 * sizeof(GlyphBox)), .room = 16 };
+    Layout l = { .ink = ink, .width = width, .usual = usual, .lines = malloc(16 * sizeof(GlyphBox)), .room = 16 };
     *count = 0;
     if (ink && l.lines) {
         for (size_t i = 0; i < total; i++) ink[i] = (gray[i] <= threshold) == darkOnLight;
@@ -319,9 +330,9 @@ static GlyphBox* layOutPage(const uint8_t *gray, int width, int height, int dark
 }
 
 GlyphBox* findTextLines(const uint8_t *gray, int width, int height, int *count) {
-    return layOutPage(gray, width, height, isDarkOnLight(gray, width, height), calculateOtsuThreshold(gray, width * height), count);
+    return layOutPage(gray, width, height, isDarkOnLight(gray, width, height), calculateOtsuThreshold(gray, width * height), 0, count);
 }
 
-GlyphBox* layOutInk(const uint8_t *page, int width, int height, int *count) {
-    return layOutPage(page, width, height, 1, 127, count);
+GlyphBox* layOutInk(const uint8_t *page, int width, int height, int usual, int *count) {
+    return layOutPage(page, width, height, 1, 127, usual, count);
 }

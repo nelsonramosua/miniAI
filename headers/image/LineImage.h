@@ -32,7 +32,7 @@ uint8_t* lineNormalize(uint8_t *gray, int imageWidth, int imageHeight, int *widt
  */
 GlyphBox* findTextLines(const uint8_t *gray, int width, int height, int *count);
 
-/** The same as findTextLines() for a page that is already black (0) on white (255). */
-GlyphBox* layOutInk(const uint8_t *page, int width, int height, int *count);
+/** The same as findTextLines() for a page that is already black (0) on white (255), with lines usually `usual` high (0: not known). */
+GlyphBox* layOutInk(const uint8_t *page, int width, int height, int usual, int *count);
 
 #endif // LINEIMAGE_H

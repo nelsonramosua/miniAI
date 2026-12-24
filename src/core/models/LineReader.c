@@ -24,7 +24,8 @@
 
 #define PIECE_MIN_CONFIDENCE 0.88f   ///< Least mean confidence for a piece of a page to be text
 #define MARK_MIN_CONFIDENCE 0.95f    ///< The same for light or dark marks on photographs, which are full of them
-#define TRUSTED_LENGTH 40            ///< Characters beyond which longer pieces are not trusted more
+#define TRUSTED_LENGTH 40            ///< Characters beyond which longer pieces are trusted little more
+#define LONGER 0.2f                  ///< What each character beyond them counts
 #define PHOTO_MIN_CONFIDENCE 0.80f   ///< Least mean confidence on paper, for text followed along its line
 #define PHOTO_FLAT_CONFIDENCE 0.9f   ///< The same for pieces found as on a screen
 #define MOST_READERS 16               ///< threads that read lines at the same time
@@ -188,7 +189,8 @@ static int cover(GlyphBox a, GlyphBox b) {
  */
 static float trust(const Candidate *c) {
     int length = (int)strlen(c->text);
-    return powf(c->mean, 4.0f) * (float)(length < TRUSTED_LENGTH ? length + 2 : TRUSTED_LENGTH + 2);
+    float more = length > TRUSTED_LENGTH ? LONGER * (float)(length - TRUSTED_LENGTH) : 0.0f;
+    return powf(c->mean, 4.0f) * ((float)(length < TRUSTED_LENGTH ? length : TRUSTED_LENGTH) + 2.0f + more);
 }
 
 /** Pieces of text to read: places on a page, or images of their own. */
