@@ -234,6 +234,9 @@ make clean-all
 # Complete rebuild
 make rebuild
 
+# Build the code reference in docs/html (needs Doxygen)
+make docs
+
 # View help
 make help
 ```
@@ -477,8 +480,7 @@ Top 5 predictions:
 ./miniAI recognize --image phrase.png
 
 # Recognize digits only
-./miniAI recognize --model IO/models/digit_brain_png.bin [or: --dataset digits] --image numbers.png
-# passing either model or dataset will infer that digits are being worked on.
+./miniAI recognize --dataset digits --image numbers.png
 ```
 
 **Example Output:**

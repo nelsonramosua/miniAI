@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Known words, kept as hashes, and the repair of words that are not among them.
+ */
 #include "../../headers/core/Words.h"
 #include "../../headers/utils/TextEncoding.h"
 #include <math.h>
@@ -6,26 +10,41 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define DOUBT 0.97f         // a digit in a word may be any letter if it is less sure than this
-#define WORD_BONUS 5.0f     // how much worse (log) a listed word may fit the image
-#define LENGTH_BONUS 1.0f   // more of it per letter beyond FREE_LENGTH: long words have few neighbours
+/** A digit in a word may be any letter if it is less sure than this. */
+#define DOUBT 0.97f         ///< a digit in a word may be any letter if it is less sure than this
+#define WORD_BONUS 5.0f     ///< how much worse (log) a listed word may fit the image
+#define LENGTH_BONUS 1.0f   ///< more of it per letter beyond FREE_LENGTH: long words have few neighbours
+/** Letters of a word that give no LENGTH_BONUS. */
 #define FREE_LENGTH 5
-#define EDIT_PENALTY 1.0f   // less of it for the second letter changed
-#define SHORTEST 4          // letters; shorter words have too many neighbours
-#define LONGEST 24
-#define NEAR 60             // spellings kept for a second change
-#define NEVER (-1e9f)
+#define EDIT_PENALTY 1.0f   ///< less of it for the second letter changed
+#define SHORTEST 4          ///< Least letters of a word to repair; shorter words have too many neighbours
+#define LONGEST 24          ///< Most letters of a word to repair
+#define NEAR 60             ///< spellings kept for a second change
+#define NEVER (-1e9f)       ///< Stands for the logarithm of 0
 
+/**
+ * @var Spelling::word
+ * One byte per character, without a zero at the end
+ * @var Spelling::length
+ * Characters
+ * @var Spelling::score
+ * Log probability from fit()
+ */
+/** A spelling tried for a word. */
 typedef struct { char word[LONGEST + 4]; int length; float score; } Spelling;
 
-static uint64_t *g_words;   // open addressing; 0 is empty
-static size_t g_mask;
+static uint64_t *g_words;   ///< Hashes of the words: open addressing; 0 is empty. NULL without a list
+static size_t g_mask;       ///< Size of the table - 1
 
+/** Whether a Windows-1252 character is a capital, with or without accent. */
 static int isUpper(unsigned char c) { return (c >= 'A' && c <= 'Z') || (c >= 0xC0 && c <= 0xDE && c != 0xD7); }
+/** Whether a Windows-1252 character is a letter. */
 static int isLetter(unsigned char c) { return isUpper(c) || (c >= 'a' && c <= 'z') || (c >= 0xDF && c != 0xF7); }
 
+/** Whether a character is a digit. */
 static int isDigit(unsigned char c) { return c >= '0' && c <= '9'; }
 
+/** Hash of a word (FNV-1a), the same for capitals and small letters. Never 0. */
 static uint64_t hashWord(const char *word, int length) {
     uint64_t h = 1469598103934665603ULL;   // FNV-1a
     for (int i = 0; i < length; i++) {
@@ -84,11 +103,21 @@ int wordsKnow(const char *word, int length) {
     return 0;
 }
 
+/** Logarithm of the sum of two numbers given by their logarithms. */
 static float addLogs(float a, float b) {
     return a > b ? a + log1pf(expf(b - a)) : b + log1pf(expf(a - b));
 }
 
-// The log probability of all ways in which columns from..to-1 spell a word
+/**
+ * The log probability of all ways in which columns from..to-1 spell a word.
+ * @param logs  Log probabilities [classes x columns].
+ * @param classOf  Class of each character.
+ * @param blank  Class of the blank.
+ * @param columns  Columns of `logs`.
+ * @param from,to  Columns to spell it in.
+ * @param word,length  The word, at most LONGEST + 4 characters.
+ * @return The log probability, very low if the word does not fit in the columns.
+ */
 static float fit(const float *logs, const int *classOf, int blank, int columns, int from, int to, const char *word, int length) {
     float now[2 * (LONGEST + 4) + 1], next[2 * (LONGEST + 4) + 1];
     int states = 2 * length + 1;   // blanks at even places, letters between them
@@ -106,7 +135,10 @@ static float fit(const float *logs, const int *classOf, int blank, int columns, 
     return addLogs(now[states - 1], now[states - 2]);
 }
 
-// The list ignores case, so it cannot tell that poInts is points
+/**
+ * Whether a word has a capital I between small letters. The list ignores case, so it cannot tell that poInts
+ * is points.
+ */
 static int hasStrayCapital(const char *word, int length) {
     for (int i = 1; i + 1 < length; i++) {
         unsigned char before = (unsigned char)word[i - 1], after = (unsigned char)word[i + 1];
@@ -115,7 +147,19 @@ static int hasStrayCapital(const char *word, int length) {
     return 0;
 }
 
-// Puts the best listed word near `word` in `best` and returns its length
+/**
+ * Puts the best listed word near `word` in `best`. It tries all changes of one letter and, from the NEAR best
+ * of these, a second one.
+ * @param logs  Log probabilities [classes x columns].
+ * @param model  Gives the character of each class.
+ * @param classOf  Class of each character.
+ * @param columns  Columns of `logs`.
+ * @param from,to  Columns of the word, from..to-1.
+ * @param word,length  The word as read, SHORTEST to LONGEST characters.
+ * @param[out] best  The listed word, or `word` itself if none is good enough; needs LONGEST + 4 bytes and
+ *     gets no zero at its end.
+ * @return Its length.
+ */
 static int nearestWord(const float *logs, const BaseModel *model, const int *classOf, int columns, int from, int to,
                        const char *word, int length, char *best) {
     enum { REPLACE, REMOVE, INSERT };
@@ -173,7 +217,14 @@ static int nearestWord(const float *logs, const BaseModel *model, const int *cla
     return bestLength;
 }
 
-// A digit drawn like a letter is one if that spells a listed word, however sure the reader was
+/**
+ * Changes a digit drawn like a letter (0, 1, 5) into one if that spells a listed word, however sure the
+ * reader was.
+ * @param word,length  The word as read.
+ * @param digit  Position of its only digit.
+ * @param[out] best  The word with the letter; needs `length` bytes.
+ * @return 1 if `best` is a listed word, 0 otherwise.
+ */
 static int spellOut(const char *word, int length, int digit, char *best) {
     static const char *const twins[] = { "0oO", "1lI", "5sS" };
     memcpy(best, word, (size_t)length);
@@ -190,6 +241,7 @@ static int spellOut(const char *word, int length, int digit, char *best) {
     return 0;
 }
 
+/** Whether no class is likelier than `class` in a column. */
 static int isBest(const float *logs, int classes, int columns, int column, int class) {
     for (int k = 0; k < classes; k++) if (logs[(size_t)k * columns + column] > logs[(size_t)class * columns + column]) return 0;
     return 1;

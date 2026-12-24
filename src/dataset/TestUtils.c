@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Training, testing and benchmarking of networks that read letters.
+ */
 #include "../../headers/dataset/TestUtils.h"
 #include "../../headers/dataset/Metrics.h"
 #include "../../headers/core/ModelInterface.h"
@@ -17,7 +21,7 @@
 // Training and Testing Functions
 // ============================================================================
 
-// Average loss over a few random samples, for progress output
+/** Average loss over a few random samples, for progress output. */
 static float sampleLoss(BaseModel *model, Dataset *ds, Arena *scratch) {
     float total = 0.0f;
     int count = 0;
@@ -37,7 +41,7 @@ static float sampleLoss(BaseModel *model, Dataset *ds, Arena *scratch) {
     return count ? total / count : 0.0f;
 }
 
-// Creates the directory that will hold `path` (one level, e.g. IO/models)
+/** Creates the directory that will hold `path` (one level, e.g. IO/models). */
 static void ensureParentDir(const char *path) {
     char dir[512];
     snprintf(dir, sizeof(dir), "%s", path);
@@ -47,7 +51,7 @@ static void ensureParentDir(const char *path) {
     mkdir(dir, 0755);  // fails harmlessly if it exists; a real problem shows up when saving
 }
 
-// Whether `path` can be created or overwritten. Leaves an existing file as it is and creates none.
+/** Whether `path` can be created or overwritten. Leaves an existing file as it is and creates none. */
 static int canWrite(const char *path) {
     int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
     if (fd >= 0) {
@@ -151,7 +155,7 @@ cleanup:
     return result;
 }
 
-// Accuracy with STRESS_NOISE random pixels flipped, in percent
+/** Accuracy with STRESS_NOISE random pixels flipped, in percent. */
 static float robustnessScore(BaseModel *model, Dataset *ds, Arena *scratch) {
     int correct = 0;
     int tested = 0;
@@ -209,8 +213,19 @@ void visualDemo(BaseModel *model, Dataset *ds, Arena *scratch) {
            ds->charMap[guess], conf * 100);
 }
 
-// Trains `repetitions` models and scores each: validation accuracy when there are held-out fonts,
-// noise robustness otherwise (static datasets have a single sample per class).
+/**
+ * Trains `repetitions` models and scores each: validation accuracy when there are held-out fonts, noise
+ * robustness otherwise (static datasets have a single sample per class).
+ * @param[in,out] result  Setting to try; gets the mean score and its deviation.
+ * @param train  Training data.
+ * @param val  Validation data, or NULL.
+ * @param perm  Arena for the models; reset for each one.
+ * @param scratch  Working memory.
+ * @param repetitions  Models to train.
+ * @param modelType  Kind of model.
+ * @param checkpoint  File the models are saved to while training.
+ * @return 0 on success, -1 on failure.
+ */
 static int runSingleExperiment(BenchmarkResult *result, Dataset *train, Dataset *val, Arena *perm, Arena *scratch,
                                int repetitions, ModelType modelType, const char *checkpoint) {
     float *scores = malloc((size_t)repetitions * sizeof(float));

@@ -1,17 +1,26 @@
+/**
+ * @file
+ * @brief Convolution over images of a fixed size.
+ *
+ * Convolution as matrix products. Each sample's image is unrolled into `patches` [channels * kernel * kernel
+ * x outH * outW]: row (c, ky, kx) holds that weight's input for every output position. Then out = W *
+ * patches, with W [filters x channels * kernel * kernel].
+ */
 #include "../../../headers/core/layers/Layers.h"
 #include <string.h>
 
-// Convolution as matrix products. Each sample's image is unrolled into `patches`
-// [channels*kernel*kernel x outH*outW]: row (c, ky, kx) holds that weight's input for every
-// output position. Then out = W * patches, with W [filters x channels*kernel*kernel].
-
+/** Sizes of a convolution, from the arguments of its layer. */
 typedef struct {
-    int channels, height, width, filters, kernel;
-    int outH, outW;
-    int rows;        // weights per filter
-    int positions;   // outputs per filter
+    int channels, /**< Of the input */ height, /**< Of the input */ width, /**< Of the input */ filters, /**< Channels of the output */ kernel;  ///< Side of the square kernel
+    int outH, /**< Height of the output */ outW;  ///< Width of the output
+    int rows;        ///< Weights per filter
+    int positions;   ///< Outputs per filter
 } ConvShape;
 
+/**
+ * Works out the sizes of a Conv2D layer. They may be senseless if the arguments are; conv2dInit() checks
+ * them.
+ */
 static ConvShape shapeOf(const Layer *self) {
     const int32_t *a = self->spec.args;
     ConvShape s = { a[0], a[1], a[2], a[3], a[4], a[1] - a[4] + 1, a[2] - a[4] + 1, 0, 0 };
@@ -20,6 +29,12 @@ static ConvShape shapeOf(const Layer *self) {
     return s;
 }
 
+/**
+ * Unrolls one image into patches, as explained at the top of the file.
+ * @param s  Sizes.
+ * @param image  Image [channels x height x width].
+ * @param[out] patches  Patches [rows x positions].
+ */
 static void imageToPatches(const ConvShape *s, const float *image, float *patches) {
     for (int c = 0; c < s->channels; c++)
         for (int ky = 0; ky < s->kernel; ky++)
@@ -29,6 +44,7 @@ static void imageToPatches(const ConvShape *s, const float *image, float *patche
                            (size_t)s->outW * sizeof(float));
 }
 
+/** Convolves each sample; keeps the patches in `workspace`. See LayerVTable::forward. */
 static Tensor* convForward(Layer *self, Tensor *in, Arena *scratch, int training) {
     (void)training;
     ConvShape s = shapeOf(self);
@@ -51,6 +67,7 @@ static Tensor* convForward(Layer *self, Tensor *in, Arena *scratch, int training
     return out;
 }
 
+/** Gradients of a convolution. See LayerVTable::backward. */
 static Tensor* convBackward(Layer *self, Tensor *dOut, Arena *scratch, int needInputGrad) {
     ConvShape s = shapeOf(self);
     const float *w = self->params[0].value->data;
@@ -93,6 +110,7 @@ static Tensor* convBackward(Layer *self, Tensor *dOut, Arena *scratch, int needI
     return dIn;
 }
 
+/** Operations of a Conv2D layer. */
 static const LayerVTable convVTable = { "Conv2D", convForward, convBackward };
 
 int conv2dInit(Layer *layer, Arena *arena) {

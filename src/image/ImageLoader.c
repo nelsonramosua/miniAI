@@ -1,12 +1,17 @@
+/**
+ * @file
+ * @brief Loading of image files, with stb_image.
+ */
 #include "../../headers/image/ImageLoader.h"
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
+/** Makes stb_image.h define its functions here. */
 #define STB_IMAGE_IMPLEMENTATION
 #include "../../IO/external/stb_image.h"
 
-// Orientation tag of a JPEG photograph, 1 (upright) to 8; 1 if there is none
+/** Orientation tag of a JPEG photograph, 1 (upright) to 8; 1 if there is none. */
 static int jpegOrientation(const char *filename) {
     enum { MOST = 1 << 16 };   // the tag stands in the first segments
     unsigned char *d = malloc(MOST);
@@ -40,7 +45,12 @@ static int jpegOrientation(const char *filename) {
     return found;
 }
 
-// Turns an image upright. Returns 0 on success.
+/**
+ * Turns an image upright.
+ * @param img  Its pixels are replaced.
+ * @param orientation  From jpegOrientation().
+ * @return 0, or -1 if out of memory.
+ */
 static int turnUpright(RawImage *img, int orientation) {
     int w = img->width, h = img->height, c = img->channels, swap = orientation >= 5;
     int outW = swap ? h : w, outH = swap ? w : h;
@@ -59,7 +69,7 @@ static int turnUpright(RawImage *img, int orientation) {
     return 0;
 }
 
-// Lays an image with transparent parts on white, or on black if what it shows is light
+/** Lays an image with transparent parts on white, or on black if what it shows is light. */
 static void removeTransparency(RawImage *img) {
     int c = img->channels, colours = c - 1;
     if (c != 2 && c != 4) return;

@@ -1,8 +1,11 @@
+/**
+ * @file
+ * @brief Small helpers: showing a grid and shuffling.
+ */
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
 
-// Helper: Renders gridSide x gridSide grid
 void printDigit(const float *data, const int gridSide) {
     int totalPixels = gridSide * gridSide;
     for (int i = 0; i < totalPixels; i++) {

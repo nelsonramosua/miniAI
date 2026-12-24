@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Optimizers: AdamW, and gradient descent with momentum.
+ */
 #include "../../headers/core/Optim.h"
 #include "../../AIHeader.h"
 #include <math.h>

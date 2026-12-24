@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Cuts the image of a phrase into characters by connected components.
+ */
 #include "../../headers/image/Segmenter.h"
 #include "../../headers/image/ImagePreprocess.h"
 #include "../../headers/image/Glyph.h"
@@ -6,31 +10,37 @@
 #include <stdio.h>
 #include <math.h>
 
-#define INITIAL_CAPACITY 32
-#define SPACE_SHARE 14  // least width of a space, in percent of the line height
-#define SMALL_TEXT 24   // letters lower than this, in pixels, are enlarged before segmentation
+#define INITIAL_CAPACITY 32  ///< First size of the arrays that grow
+#define SPACE_SHARE 14  ///< Least width of a space, in percent of the line height
+#define SMALL_TEXT 24   ///< Letters lower than this, in pixels, are enlarged before segmentation
 
+/** Connected ink: a character, or part of one. */
 typedef struct {
-    int x0, y0, x1, y1;
-    int area;
-    int lineId;
+    int x0, /**< Left */ y0, /**< Top */ x1, /**< Right */ y1;  ///< Bottom
+    int area;    ///< Pixels of ink
+    int lineId;  ///< Line it was put in, before the lines were sorted; -1 for none
 } Component;
 
+/** A line of text. */
 typedef struct {
-    int yMin, yMax;
-    int *indices;
-    int count;
-    int capacity;
+    int yMin, /**< Top */ yMax;  ///< Bottom
+    int *indices;  ///< Its components, malloc'd
+    int count;     ///< How many there are
+    int capacity;  ///< How many fit
 } Line;
 
+/** The larger of two numbers. */
 static int maxInt(int a, int b) { return a > b ? a : b; }
+/** The smaller of two numbers. */
 static int minInt(int a, int b) { return a < b ? a : b; }
+/** v, moved into the range lo to hi. */
 static int clampInt(int v, int lo, int hi) {
     if (v < lo) return lo;
     if (v > hi) return hi;
     return v;
 }
 
+/** Order of two components from top to bottom, then from left to right, for qsort(). */
 static int cmpCompY(const void *a, const void *b) {
     const Component *ca = (const Component*)a;
     const Component *cb = (const Component*)b;
@@ -38,6 +48,7 @@ static int cmpCompY(const void *a, const void *b) {
     return (ca->x0 > cb->x0) - (ca->x0 < cb->x0);
 }
 
+/** Sorts the components of a line from left to right. */
 static void sortLineIndices(int *indices, int count, const Component *comps) {
     for (int a = 0; a < count - 1; a++) {
         for (int b = a + 1; b < count; b++) {
@@ -52,8 +63,13 @@ static void sortLineIndices(int *indices, int count, const Component *comps) {
     }
 }
 
+/** Median height of the components, 0 if there are none or memory runs out. */
 static int medianComponentHeight(const Component *comps, int count);
 
+/**
+ * Marks the ink of an image, a little beyond the threshold.
+ * @return 1 for ink and 0 for paper, per pixel, to free(), or NULL if out of memory.
+ */
 static uint8_t* buildBinaryMask(const uint8_t *gray, int width, int height, uint8_t threshold) {
     int total = width * height;
     uint8_t *bin = (uint8_t*)malloc((size_t)total);
@@ -66,6 +82,10 @@ static uint8_t* buildBinaryMask(const uint8_t *gray, int width, int height, uint
     return bin;
 }
 
+/**
+ * Clears ink pixels with at most one ink neighbour. The edge of the image stays, and so does everything if
+ * memory runs out.
+ */
 static void despeckleBinary(uint8_t *bin, int width, int height) {
     uint8_t *tmp = (uint8_t*)malloc((size_t)width * (size_t)height);
     if (!tmp) return;
@@ -89,8 +109,13 @@ static void despeckleBinary(uint8_t *bin, int width, int height) {
     free(tmp);
 }
 
-// Erases underlines: thin horizontal strokes much longer than any stroke of a letter.
-// textHeight is the usual height of a component.
+/**
+ * Erases underlines: thin horizontal strokes much longer than any stroke of a letter.
+ * @param[in,out] bin  Ink mask.
+ * @param[in,out] gray  Image it was made from; erased there too.
+ * @param width,height  Its size.
+ * @param textHeight  The usual height of a component.
+ */
 static void removeUnderlines(uint8_t *bin, uint8_t *gray, int width, int height, int textHeight) {
     int longRun = maxInt(12, textHeight * 8 / 5), shortRun = maxInt(3, textHeight * 2 / 5);
     int maxThickness = maxInt(2, textHeight / 6);
@@ -139,6 +164,10 @@ static void removeUnderlines(uint8_t *bin, uint8_t *gray, int width, int height,
     free(isLine);
 }
 
+/**
+ * Makes room for one more entry.
+ * @return 0 on success, -1 if out of memory; the sequence stays valid.
+ */
 static int ensureCapacity(CharSequence *seq) {
     if (seq->count < seq->capacity) return 0;
     int newCapacity = seq->capacity * 2;
@@ -209,6 +238,13 @@ void freeCharSequence(CharSequence *seq) {
     free(seq);
 }
 
+/**
+ * Finds connected ink, leaving out specks.
+ * @param bin  Ink mask.
+ * @param width,height  Its size.
+ * @param[out] outCount  Number of components.
+ * @return The components, to free(), or NULL if out of memory.
+ */
 static Component* findComponents(const uint8_t *bin, int width, int height, int *outCount) {
     int total = width * height;
     uint8_t *visited = (uint8_t*)calloc((size_t)total, 1);
@@ -322,7 +358,7 @@ static int medianComponentHeight(const Component *comps, int count) {
     return median;
 }
 
-// Merges component `part` into `base`; the last component takes the free place
+/** Merges component `part` into `base`; the last component takes the free place. */
 static void mergeInto(Component *comps, int *count, int base, int part) {
     comps[base].x0 = minInt(comps[base].x0, comps[part].x0);
     comps[base].y0 = minInt(comps[base].y0, comps[part].y0);
@@ -332,6 +368,7 @@ static void mergeInto(Component *comps, int *count, int base, int part) {
     comps[part] = comps[--*count];
 }
 
+/** Joins dots and accents to the letter below, and tiny fragments to what they touch. */
 static void mergeDiacritics(Component *comps, int *count) {
     int n = *count;
     if (n <= 1) return;
@@ -418,7 +455,14 @@ static void mergeDiacritics(Component *comps, int *count) {
     *count = n;
 }
 
-// Split components that are too wide (likely merged touching characters)
+/**
+ * Splits components that are too wide (likely merged touching characters).
+ * @param comps  Components, malloc'd. Freed if a new array is returned.
+ * @param[in,out] count  How many there are.
+ * @param bin  Ink mask.
+ * @param imgW,imgH  Its size.
+ * @return The new components, or `comps` unchanged if there is nothing to go by or memory runs out.
+ */
 static Component* splitWideComponents(Component *comps, int *count, const uint8_t *bin, int imgW, int imgH) {
     int n = *count;
     if (n <= 0) return comps;
@@ -634,6 +678,13 @@ static Component* splitWideComponents(Component *comps, int *count, const uint8_
     return newComps;
 }
 
+/**
+ * Groups components into lines of text, from top to bottom.
+ * @param[in,out] comps  Components; sorted, and told their line.
+ * @param count  How many there are.
+ * @param[out] outLineCount  Number of lines.
+ * @return The lines, to free with their indices, or NULL without components or if memory runs out.
+ */
 static Line* assignLines(Component *comps, int count, int *outLineCount) {
     if (count == 0) {
         *outLineCount = 0;
@@ -719,6 +770,10 @@ static Line* assignLines(Component *comps, int count, int *outLineCount) {
     return lines;
 }
 
+/**
+ * Widest gap within a word on a line, in pixels: the largest of 2, 1.8 times the median gap and SPACE_SHARE
+ * of the line height. Very large if there are no gaps.
+ */
 static int computeSpaceThreshold(Component *comps, const Line *line) {
     if (line->count <= 1) return 999999;
 
@@ -754,7 +809,10 @@ static int computeSpaceThreshold(Component *comps, const Line *line) {
     return maxInt(maxInt(2, (median * 18) / 10), lineHeight * SPACE_SHARE / 100);
 }
 
-// Bilinear enlargement by a whole factor
+/**
+ * Bilinear enlargement by a whole factor.
+ * @return The larger image, to free(), or NULL if out of memory.
+ */
 static uint8_t* enlarge(const uint8_t *gray, int width, int height, int factor) {
     uint8_t *out = (uint8_t*)malloc((size_t)width * (size_t)height * (size_t)factor * (size_t)factor);
     if (!out) return NULL;

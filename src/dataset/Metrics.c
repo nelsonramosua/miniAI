@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Accuracy, confusions and edit distance, and the reading of segmented phrases.
+ */
 #include "../../headers/dataset/Metrics.h"
 #include "../../headers/image/LineLayout.h"
 #include "../../headers/image/WordContext.h"
@@ -6,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+/** Weakest characters and confusions that metricsPrint() lists. */
 #define WORST_SHOWN 8
 
 int metricsEvaluate(BaseModel *model, Dataset *ds, Arena *scratch, Metrics *out) {
@@ -86,7 +91,7 @@ void metricsFree(Metrics *m) {
     m->confusion = NULL;
 }
 
-// tolower() for Windows-1252, whatever the locale
+/** tolower() for Windows-1252, whatever the locale. */
 static int lower(int c) {
     return c >= 0xC0 && c <= 0xDE && c != 0xD7 ? c + 32 : c < 0x80 ? tolower(c) : c;
 }

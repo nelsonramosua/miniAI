@@ -1,3 +1,8 @@
+/**
+ * @file
+ * @brief Entry point: reads the arguments, sets up the configuration and the random seed, and runs the
+ * command.
+ */
 #include "AIHeader.h"
 #include "headers/cli/ArgParse.h"
 #include "headers/cli/Commands.h"
@@ -5,9 +10,13 @@
 #include <stdlib.h>
 #include "headers/utils/Random.h"
 
-// Global training configuration
+/** Global training configuration. */
 TrainingConfig g_trainConfig;
 
+/**
+ * Runs one command.
+ * @return The exit code of the command.
+ */
 int main(int argc, char **argv) {
     // Initialize default training configuration
     g_trainConfig = defaultTrainingConfig();

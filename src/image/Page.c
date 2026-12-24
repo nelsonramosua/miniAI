@@ -1,3 +1,8 @@
+/**
+ * @file
+ * @brief Photographed sheets of paper: evens the light, straightens and flattens the sheet, erases its rules
+ * and finds its text.
+ */
 #include "../../headers/image/Page.h"
 #include "../../headers/image/ImagePreprocess.h"
 #include <math.h>
@@ -5,19 +10,22 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define INK 185              // on evenly lit paper (255), anything darker is ink...
-#define PALE_INK 228         // ...up to this on faded prints
-#define RULE_PALER 30        // printed rules are often paler than writing
-#define MAX_COMPONENTS 20000
-#define SAME_SHEET 0.06f      // how much light and colour may change from one block of paper to the next
-#define FAINTEST 30           // ink at least this much darker than paper is made darker still...
-#define FULL_INK 130.0f       // ...until it is this much darker...
-#define MOST_GAIN 3.0f        // ...but not by more than this
-#define RULES_SURER 1.3f      // printed rules tell the slope of a sheet better than text does
+#define INK 185              ///< On evenly lit paper (255), anything darker is ink
+#define PALE_INK 228         ///< The same on faded prints, where the limit goes up to this
+#define RULE_PALER 30        ///< Printed rules are often paler than writing, by up to this
+#define MAX_COMPONENTS 20000  ///< Most connected shapes looked at on a page
+#define SAME_SHEET 0.06f      ///< How much light and colour may change from one block of paper to the next
+#define FAINTEST 30           ///< Ink at least this much darker than paper is made darker still on faded sheets
+#define FULL_INK 130.0f       ///< Faint ink is made darker until it is this much darker than paper
+#define MOST_GAIN 3.0f        ///< But faint ink is not made darker by more than this factor
+#define RULES_SURER 1.3f      ///< printed rules tell the slope of a sheet better than text does
 
+/** The smaller of two numbers. */
 static int minI(int a, int b) { return a < b ? a : b; }
+/** The larger of two numbers. */
 static int maxI(int a, int b) { return a > b ? a : b; }
 
+/** Order of two ints, for qsort(). */
 static int compareInts(const void *a, const void *b) {
     int x = *(const int*)a, y = *(const int*)b;
     return (x > y) - (x < y);
@@ -25,8 +33,15 @@ static int compareInts(const void *a, const void *b) {
 
 // ---- Light and paper ----
 
-// Brightness of the paper in every block: nearly the brightest of its pixels. Looking at the blocks
-// `around` it too, thick letters do not pass for dark paper.
+/**
+ * Brightness of the paper in every block: nearly the brightest of its pixels.
+ * @param v  Image [height x width].
+ * @param width,height  Its size.
+ * @param cols,rows  Number of blocks.
+ * @param block  Side of a block in pixels.
+ * @param around  Looking at the blocks `around` it too, thick letters do not pass for dark paper.
+ * @return One value per block, to free(), or NULL if out of memory.
+ */
 static uint8_t* measureLight(const uint8_t *v, int width, int height, int cols, int rows, int block, int around) {
     uint8_t *light = malloc((size_t)cols * (size_t)rows);
     if (!light) return NULL;
@@ -42,8 +57,13 @@ static uint8_t* measureLight(const uint8_t *v, int width, int height, int cols, 
     return light;
 }
 
-// Adds blocks beside the sheet whose light and colour are nearly those of the sheet there: coloured light
-// changes little by little across a sheet, while the edge to the table is sharp.
+/**
+ * Adds blocks beside the sheet whose light and colour are nearly those of the sheet there: coloured light
+ * changes little by little across a sheet, while the edge to the table is sharp.
+ * @param light,strongest  Weakest and strongest colour of each block.
+ * @param cols,rows  Number of blocks.
+ * @param[in,out] paper  1 for the blocks of the sheet, 0 for the others.
+ */
 static void growPaper(const uint8_t *light, const uint8_t *strongest, int cols, int rows, uint8_t *paper) {
     for (int changed = 1, round = 0; changed && round < cols + rows; round++) {
         changed = 0;
@@ -73,9 +93,15 @@ static void growPaper(const uint8_t *light, const uint8_t *strongest, int cols, 
     for (int i = 0; i < cols * rows; i++) paper[i] = paper[i] != 2;
 }
 
-// Marks the blocks of the sheet: the largest bright area, if the rest is clearly darker, and its
-// shadows. light and strongest are the weakest and strongest colour of each block.
-// Leaves every block marked when the paper fills the photograph.
+/**
+ * Marks the blocks of the sheet: the largest bright area, if the rest is clearly darker, and its shadows.
+ * Leaves every block marked when the paper fills the photograph.
+ * @param light,strongest  Weakest and strongest colour of each block.
+ * @param cols,rows  Number of blocks.
+ * @param faded  1 if the sheet may be lit in several colours.
+ * @param[out] paper  1 for the blocks of the sheet, 0 for the others.
+ * @return 0 on success, -1 if out of memory.
+ */
 static int findPaper(const uint8_t *light, const uint8_t *strongest, int cols, int rows, int faded, uint8_t *paper) {
     int n = cols * rows, best = 0, bestId = 0, id = 0, threshold = calculateOtsuThreshold(light, n);
     int *label = calloc((size_t)n, sizeof(int)), *stack = malloc((size_t)n * sizeof(int));
@@ -142,8 +168,14 @@ static int findPaper(const uint8_t *light, const uint8_t *strongest, int cols, i
     return 0;
 }
 
-// Faded print becomes as dark as other print. Measured block by block, so that a dark edge or a logo
-// does not hide that the rest is pale.
+/**
+ * Makes faded print as dark as other print. Measured block by block, so that a dark edge or a logo does not
+ * hide that the rest is pale.
+ * @param[in,out] gray  Evenly lit page.
+ * @param width,height  Its size.
+ * @param block  Side of a block in pixels.
+ * @return 0 on success, -1 if out of memory.
+ */
 static int raiseContrast(uint8_t *gray, int width, int height, int block) {
     int cols = (width + block - 1) / block, rows = (height + block - 1) / block;
     float *gain = malloc((size_t)cols * rows * sizeof(float));
@@ -172,7 +204,12 @@ static int raiseContrast(uint8_t *gray, int width, int height, int block) {
     return 0;
 }
 
-// Divides by the light, blended between block centres, and paints everything off the sheet white
+/**
+ * Divides by the light, blended between block centres, and paints everything off the sheet white.
+ * @param img  Photograph.
+ * @param faded  1 to make faint print darker too.
+ * @return Gray image of the same size, to free(), or NULL if out of memory.
+ */
 static uint8_t* evenLight(const RawImage *img, int faded) {
     int width = img->width, height = img->height, side = maxI(width, height);
     int block = maxI(16, side / 100);   // side of the squares in which light and paper are measured
@@ -219,27 +256,38 @@ static uint8_t* evenLight(const RawImage *img, int faded) {
 
 // ---- Ruled lines ----
 
-// A thin horizontal stroke, followed column by column so it may bend a little
+/** A thin horizontal stroke, followed column by column so it may bend a little. */
 typedef struct {
-    int x0, x1;
-    float *y;            // centre in each column from x0 to x1
-    float yEnd;
-    int thickness;       // average
-    int next, linked;    // chaining of pieces into one rule
+    int x0, /**< First column */ x1;  ///< Last column
+    float *y;            ///< Centre in each column from x0 to x1, malloc'd
+    float yEnd;          ///< Centre at its right end, smoothed
+    int thickness;       ///< Average, in pixels
+    int next, /**< Chaining of pieces into one rule: the next piece, or -1 */ linked;  ///< 1 if another piece comes before
 } Stroke;
 
+/** A list of strokes. Free with strokesFree(). */
 typedef struct {
-    Stroke *items;
-    int count, capacity;
+    Stroke *items;  ///< The strokes, malloc'd
+    int count, /**< How many there are */ capacity;  ///< How many fit
 } Strokes;
 
+/** Frees the strokes and empties the list. */
 static void strokesFree(Strokes *s) {
     for (int i = 0; i < s->count; i++) free(s->items[i].y);
     free(s->items);
     *s = (Strokes){0};
 }
 
-// Collects strokes at least minLength long and at most maxThickness thick. Returns 0 on success.
+/**
+ * Collects the horizontal strokes of a page, ordered by where they start.
+ * @param gray  Page [height x width].
+ * @param width,height  Its size.
+ * @param ruleInk  Pixels darker than this are ink.
+ * @param minLength  Least length, in pixels.
+ * @param maxThickness  Most thickness, in pixels.
+ * @param[out] found  The strokes; free with strokesFree().
+ * @return 0 on success, -1 if out of memory; then the list is empty.
+ */
 static int findStrokes(const uint8_t *gray, int width, int height, int ruleInk, int minLength, int maxThickness, Strokes *found) {
     *found = (Strokes){0};
     int *open = malloc((size_t)height * sizeof(int)), openCount = 0, ok = open != NULL;
@@ -306,6 +354,10 @@ static int findStrokes(const uint8_t *gray, int width, int height, int ruleInk, 
     return ok ? 0 : -1;
 }
 
+/**
+ * Swaps rows and columns, so that upright lines become level.
+ * @return An image [width x height], to free(), or NULL if out of memory.
+ */
 static uint8_t* transpose(const uint8_t *in, int width, int height) {
     uint8_t *out = malloc((size_t)width * (size_t)height);
     if (!out) return NULL;
@@ -316,8 +368,15 @@ static uint8_t* transpose(const uint8_t *in, int width, int height) {
 
 // ---- Perspective ----
 
-// Lines that are parallel on paper meet in one point of the photograph, so their slope depends
-// linearly on their height: slope = base - bend * intercept, measured from the centre.
+/**
+ * Finds how the slope of the rules changes over a page. Lines that are parallel on paper meet in one point of
+ * the photograph, so their slope depends linearly on their height: slope = base - bend * intercept, measured
+ * from the centre.
+ * @param strokes  Strokes; scribbles and steep ones are left out.
+ * @param width,height  Size of the page.
+ * @param[out] base,bend  As above; 0 if there is nothing to go by.
+ * @return Number of strokes that count.
+ */
 static int fitSlopes(const Strokes *strokes, int width, int height, float *base, float *bend) {
     int n = 0;
     float (*line)[3] = malloc((size_t)(strokes->count + 1) * sizeof(*line));   // slope, intercept, weight
@@ -368,8 +427,12 @@ static int fitSlopes(const Strokes *strokes, int width, int height, float *base,
     return n;
 }
 
-// The slope at which the ink falls into the clearest rows, for sheets without rules. Returns `rules`, the
-// slope of the rules, unless another is clearly better.
+/**
+ * The slope at which the ink falls into the clearest rows, for sheets without rules.
+ * @param page  The page.
+ * @param rules  Slope of the rules.
+ * @return The slope; `rules` unless another is clearly better.
+ */
 static float textSlope(const Page *page, float rules) {
     int width = page->width, height = page->height, step = maxI(1, maxI(width, height) / 1000), n = 0;
     int bins = height / step + 2 * width / step / 2 + 2, room = (width / step + 1) * (height / step + 1);
@@ -395,7 +458,13 @@ static float textSlope(const Page *page, float rules) {
     return best;
 }
 
-// Redraws the page so that its ruled lines run straight across and down
+/**
+ * Redraws the page so that its ruled lines run straight across and down. Leaves it as it is if no sensible
+ * view does that.
+ * @param[in,out] page  The page; gets a new image, size and view.
+ * @param byText  1 if rows of text can tell the slope too.
+ * @return 0 on success, -1 if out of memory.
+ */
 static int straighten(Page *page, int byText) {
     int width = page->width, height = page->height, side = maxI(width, height);
     float across, acrossBend, down, downBend;
@@ -447,8 +516,12 @@ static int straighten(Page *page, int byText) {
     return 0;
 }
 
-// Paper also bends. Follows the slope of nearby rules across the page and moves every column up or
-// down until they are level.
+/**
+ * Levels a page whose paper bends. Follows the slope of nearby rules across the page and moves every column
+ * up or down until they are level.
+ * @param[in,out] page  The page; gets a new image, and PageView::rise.
+ * @return 0 on success, -1 if out of memory.
+ */
 static int flatten(Page *page) {
     enum { STEP = PAGE_RISE_STEP, PIECE = 64 };
     int width = page->width, height = page->height, side = maxI(width, height);
@@ -511,7 +584,16 @@ static int flatten(Page *page) {
 
 // ---- Erasing rules ----
 
-// Finds the ink of a rule in one column, `y` being its centre. Returns its height, 0 if there is none.
+/**
+ * Finds the ink of a rule in one column.
+ * @param gray  Page [height x width].
+ * @param width,height  Its size.
+ * @param x  Column.
+ * @param y  Centre of the rule.
+ * @param ruleInk  Pixels darker than this are ink.
+ * @param[out] top,bottom  First and last row of the ink, or the row nearest to `y` if there is none.
+ * @return Its height, 0 if there is none.
+ */
 static int inkAt(const uint8_t *gray, int width, int height, int x, float y, int ruleInk, int *top, int *bottom) {
     int at = -1, middle = (int)lroundf(y);
     for (int d = 0; d <= 2 && at < 0; d++) {
@@ -525,23 +607,42 @@ static int inkAt(const uint8_t *gray, int width, int height, int x, float y, int
     return *bottom - *top + 1;
 }
 
-// Where a letter touches or crosses the rule the ink is taller than the rule alone, and stays:
-// a trace of rule under a letter does little harm.
+/**
+ * Paints one column of a rule white. Where a letter touches or crosses the rule the ink is taller than the
+ * rule alone, and stays: a trace of rule under a letter does little harm.
+ * @param[in,out] gray  Page to erase from.
+ * @param before  The page before any erasing.
+ * @param width,height  Its size.
+ * @param x  Column.
+ * @param y  Centre of the rule.
+ * @param thickness  Of the rule.
+ * @param ruleInk  Pixels darker than this are ink.
+ */
 static void eraseColumn(uint8_t *gray, const uint8_t *before, int width, int height, int x, float y, int thickness, int ruleInk) {
     int top, bottom;
     if (inkAt(before, width, height, x, y, ruleInk, &top, &bottom) > thickness + 1) return;
     for (int k = maxI(0, top - 2); k <= minI(height - 1, bottom + 2); k++) gray[(size_t)k * width + x] = 255;
 }
 
-// The height of a chain of strokes at a column from the start of stroke `a` to the start of the next
+/** The height of a chain of strokes at a column from the start of stroke `a` to the start of the next. */
 static float heightAt(const Strokes *s, const Stroke *a, int x) {
     if (x <= a->x1) return a->y[x - a->x0];
     const Stroke *b = &s->items[a->next];
     return a->yEnd + (b->y[0] - a->yEnd) * (float)(x - a->x1) / (float)(b->x0 - a->x1);
 }
 
-// The tops or feet of a row of letters also line up. Unlike along a rule, stems rise or hang from
-// some of the columns and there is no ink in some others. Better to leave a rule than to cut letters.
+/**
+ * Whether a chain of strokes is a row of letters instead of a rule. The tops or feet of a row of letters also
+ * line up. Unlike along a rule, stems rise or hang from some of the columns and there is no ink in some
+ * others. Better to leave a rule than to cut letters.
+ * @param gray  Page [height x width].
+ * @param width,height  Its size.
+ * @param s  Strokes.
+ * @param first  First stroke of the chain.
+ * @param span  Length of the chain in columns.
+ * @param thickness  Of the strokes.
+ * @param ruleInk  Pixels darker than this are ink.
+ */
 static int isRowOfLetters(const uint8_t *gray, int width, int height, const Strokes *s, int first, int span, int thickness, int ruleInk) {
     int stems = 0, empty = 0, top, bottom;
     for (int k = first; k >= 0; k = s->items[k].next) {
@@ -556,7 +657,14 @@ static int isRowOfLetters(const uint8_t *gray, int width, int height, const Stro
     return stems * 20 > span && empty * 30 > span;
 }
 
-// Joins strokes that continue each other and erases those too long to be part of a letter
+/**
+ * Joins strokes that continue each other and erases those too long to be part of a letter.
+ * @param[in,out] gray  Page [height x width].
+ * @param width,height  Its size.
+ * @param side  Longer side of the photograph, which sets the lengths.
+ * @param ruleInk  Pixels darker than this are ink.
+ * @return 0 on success, -1 if out of memory.
+ */
 static int eraseRules(uint8_t *gray, int width, int height, int side, int ruleInk) {
     int minLength = maxI(24, side / 12), reach = side / 12, maxThickness = maxI(4, side / 200);
     Strokes s;
@@ -612,7 +720,10 @@ static int eraseRules(uint8_t *gray, int width, int height, int side, int ruleIn
     return 0;
 }
 
-// Halfway between paper and the darkest writing, within bounds
+/**
+ * The value of Page::ink: towards the paper from the darkest writing, by three fifths of the way, between INK
+ * and PALE_INK.
+ */
 static int inkLevel(const Page *page) {
     long histogram[256] = {0}, seen = 0, total = (long)page->width * page->height;
     for (long i = 0; i < total; i++) histogram[page->gray[i]]++;
@@ -661,25 +772,43 @@ void pageToPhoto(const Page *page, float x, float y, float *photoX, float *photo
 
 // ---- Text ----
 
+/**
+ * @var Blob::box
+ * Where it is
+ * @var Blob::area
+ * Pixels
+ * @var Blob::group
+ * Another shape of the same text, itself at the root; see findRoot()
+ */
+/** A connected shape of ink. Shapes joined into one stretch of text form a tree. */
 typedef struct { GlyphBox box; int area, group; } Blob;
 
+/** The shape that stands for the whole stretch of text of shape `i`. Shortens the way there. */
 static int findRoot(Blob *blobs, int i) {
     while (blobs[i].group != i) i = blobs[i].group = blobs[blobs[i].group].group;
     return i;
 }
 
+/** Order of two stretches of text by row, then from left to right, for qsort(). */
 static int compareTexts(const void *a, const void *b) {
     const PageText *x = a, *y = b;
     if (x->row != y->row) return x->row - y->row;
     return x->box.x0 - y->box.x0;
 }
 
+/** Order of two stretches of text by the height of their middle, for qsort(). */
 static int compareCentres(const void *a, const void *b) {
     const PageText *x = a, *y = b;
     return (x->box.y0 + x->box.y1) - (y->box.y0 + y->box.y1);
 }
 
-// Joins letters into stretches of text. label gives the blob of every pixel, from 1.
+/**
+ * Joins letters into stretches of text: those next to each other, and dots, accents and broken strokes above
+ * or below.
+ * @param[in,out] blobs  Shapes; their groups change.
+ * @param count  How many there are.
+ * @param height  Usual height of a letter.
+ */
 static void joinBlobs(Blob *blobs, int count, int height) {
     for (int i = 0; i < count; i++)
         for (int k = i + 1; k < count; k++) {
@@ -692,7 +821,11 @@ static void joinBlobs(Blob *blobs, int count, int height) {
         }
 }
 
-// Solves a 3x3 system by elimination. Returns 0 on success.
+/**
+ * Solves a 3x3 system by elimination.
+ * @param[in,out] m  Coefficients, and the right side in the last column, which gets the solution.
+ * @return 0 on success, -1 if there is no single solution.
+ */
 static int solve3(double m[3][4]) {
     for (int c = 0; c < 3; c++) {
         int best = c;
@@ -709,8 +842,15 @@ static int solve3(double m[3][4]) {
     return 0;
 }
 
-// Levels a stretch of text on a slope or a bend: fits a parabola to the feet of its letters and
-// moves each column so that they stand on a straight line. Returns 0 on success.
+/**
+ * Levels a stretch of text on a slope or a bend: fits a parabola to the feet of its letters and moves each
+ * column so that they stand on a straight line. Leaves it as it is if there are too few letters to tell.
+ * @param[in,out] t  Text; gets a new image, and its place, slope and bend.
+ * @param blobs,textOf,kept  Shapes, the text each belongs to, and how many there are.
+ * @param mine  Number of this text.
+ * @param usual  Usual height of a letter.
+ * @return 0 on success, -1 if out of memory.
+ */
 static int levelText(PageText *t, const Blob *blobs, const int *textOf, int kept, int mine, int usual) {
     double curve[3] = {0}, half = t->width / 2.0;
     int letters = 0;
@@ -770,7 +910,13 @@ static int levelText(PageText *t, const Blob *blobs, const int *textOf, int kept
     return 0;
 }
 
-// Gives every pixel within `reach` of a labelled one the label nearest to it; -1 is no label
+/**
+ * Gives every pixel within `reach` of a labelled one the label nearest to it.
+ * @param[in,out] label  One per pixel [height x width]; -1 is no label.
+ * @param width,height  Size of the page.
+ * @param reach  Distance in pixels.
+ * @return 0 on success, -1 if out of memory.
+ */
 static int spreadLabels(int *label, int width, int height, int reach) {
     size_t total = (size_t)width * height;
     int *steps = malloc(total * sizeof(int));   // distance: 3 across, 4 diagonally
@@ -794,8 +940,14 @@ static int spreadLabels(int *label, int width, int height, int reach) {
     return 0;
 }
 
-// Finds the row that parts two lines read as one stretch of text, or -1. ink holds, per row, the ink
-// of the stretch: between two lines there is far less than in either.
+/**
+ * Finds the row that parts two lines read as one stretch of text: between two lines there is far less ink
+ * than in either.
+ * @param ink  Ink of the stretch, per row.
+ * @param rows  Number of rows.
+ * @param usual  Usual height of a letter.
+ * @return The row, or -1 if there is none.
+ */
 static int valleyBetweenLines(const int *ink, int rows, int usual) {
     int best = -1, half = maxI(3, usual * 3 / 5), peak = 0;
     float least = 0.25f;
@@ -814,8 +966,18 @@ static int valleyBetweenLines(const int *ink, int rows, int usual) {
     return best;
 }
 
-// Where lines are close together, tails and dots join them. Parts such stretches of text again, and
-// cuts the letters that touch. Labels and blobs may be added; returns -1 if out of memory.
+/**
+ * Parts lines that are close together, where tails and dots join them. Such stretches of text are split
+ * again, and the letters that touch are cut. Labels and blobs may be added.
+ * @param[in,out] blobs  Shapes, room for MAX_COMPONENTS.
+ * @param[in,out] kept  How many there are.
+ * @param[in,out] label  Label of every pixel [height x width], 0 for paper.
+ * @param[in,out] labels  Highest label.
+ * @param[in,out] slot  Shape of each label, -1 for none.
+ * @param width,height  Size of the page.
+ * @param usual  Usual height of a letter.
+ * @return 0 on success, -1 if out of memory.
+ */
 static int partLines(Blob *blobs, int *kept, int *label, int *labels, int *slot, int width, int height, int usual) {
     int *ink = malloc((size_t)height * sizeof(int)), *mine = malloc(MAX_COMPONENTS * sizeof(int)), failed = !ink || !mine;
     for (int root = 0; root < *kept && !failed; root++) {
@@ -984,7 +1146,7 @@ PageText* pageFindText(const Page *page, int *count) {
     for (int i = 0; i < found; i++) if (texts[i].gray) texts[used++] = texts[i];
     found = used;
 
-    // Rows: texts whose middle lies within the row's first text
+    // Rows: texts whose middle lies at most half a letter below that of the row's first text
     qsort(texts, (size_t)found, sizeof(PageText), compareCentres);
     for (int i = 0, row = -1, limit = -1; i < found; i++) {
         int centre = (texts[i].box.y0 + texts[i].box.y1) / 2;

@@ -1,3 +1,9 @@
+/**
+ * @file
+ * @brief miniAI for the browser, compiled to WebAssembly by `make web`.
+ *
+ * JavaScript (worker.js) loads a model once and then hands over the pixels of one image at a time.
+ */
 #include "../../headers/core/Language.h"
 #include "../../headers/core/Words.h"
 #include "../../headers/core/ModelInterface.h"
@@ -14,18 +20,19 @@
 #include <stdlib.h>
 #include <string.h>
 
-// miniAI for the browser, compiled to WebAssembly by `make web`. JavaScript (reader.js) loads a
-// model once and then hands over the pixels of one image at a time.
-
+/** Global training configuration. Nothing is trained here, but creating a model reads it. */
 TrainingConfig g_trainConfig = { .hiddenSize = DEFAULT_HIDDEN, .learningRate = DEFAULT_LR };
 
-// Enough for the longest line; phones have less to give than READ_ARENA
+/** Enough for the longest line; phones have less to give than READ_ARENA. */
 #define WEB_ARENA ((size_t)128 * 1024 * 1024)
 
-static Arena *memory, *scratch;
-static BaseModel *model;
+static Arena *memory, /**< Keeps the model */ *scratch;  ///< Working memory
+static BaseModel *model;  ///< The model in use, or NULL
 
-// Returns 1 on success. The model before it is gone either way.
+/**
+ * Opens a model, which replaces the one before. That one is gone either way.
+ * @return 1 on success, 0 on failure.
+ */
 int webOpenModel(const char *path) {
     model = NULL;
     if (memory) arenaFree(memory);
@@ -36,16 +43,25 @@ int webOpenModel(const char *path) {
     return model != NULL;
 }
 
-// Replaces the known words by those of a file, one per line. Returns how many there are.
+/**
+ * Replaces the known words by those of a file, one per line.
+ * @return How many there are, 0 on failure.
+ */
 int webLoadWords(const char *path) {
     int count = wordsLoad(path);
     return count > 0 ? count : 0;
 }
 
-// What helps to choose between readings that look alike (tools/makeLanguage.py). Returns 1 on success.
+/**
+ * Loads what helps to choose between readings that look alike (tools/makeLanguage.py).
+ * @return 1 on success, 0 on failure.
+ */
 int webLoadLanguage(const char *path) { return languageLoad(path) == 0; }
 
-// The text as JSON, with the box each letter was cut out in
+/**
+ * Reads an image letter by letter.
+ * @return The text as JSON, with the box each letter was cut out in, to free(), or NULL on failure.
+ */
 static char* readLetters(RawImage *img) {
     CharSequence *letters = segmentPhrase(img, defaultSegmenterConfig((int)lroundf(sqrtf((float)model->inputSize))));
     float *confidences = letters ? malloc(((size_t)letters->count + 1) * sizeof(float)) : NULL;
@@ -67,8 +83,13 @@ static char* readLetters(RawImage *img) {
     return json;
 }
 
-// Names the one letter in an image: what the network gets to see (inputs from 0 to 9, row by row) and
-// its three best guesses. Returns JSON to free(), or NULL.
+/**
+ * Names the one letter in an image: what the network gets to see (inputs from 0 to 9, row by row) and its
+ * three best guesses.
+ * @param rgba  Pixels, 4 bytes each; stay with the caller.
+ * @param width,height  Size of the image.
+ * @return JSON to free(), or NULL on failure or if the model is a line reader.
+ */
 char* webNameLetter(uint8_t *rgba, int width, int height) {
     if (!model || model->type == MODEL_LINE) return NULL;
     RawImage img = { .width = width, .height = height, .channels = 4, .data = rgba };
@@ -97,8 +118,12 @@ char* webNameLetter(uint8_t *rgba, int width, int height) {
     return json;
 }
 
-// Reads an image of 4 bytes per pixel. Returns JSON to free(): "lines", or "text" and "cuts" from
-// networks that read letters. NULL on failure.
+/**
+ * Reads an image.
+ * @param rgba  Pixels, 4 bytes each; stay with the caller.
+ * @param width,height  Size of the image.
+ * @return JSON to free(): "lines", or "text" and "cuts" from networks that read letters. NULL on failure.
+ */
 char* webRead(uint8_t *rgba, int width, int height) {
     if (!model) return NULL;
     RawImage img = { .width = width, .height = height, .channels = 4, .data = rgba };

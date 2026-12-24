@@ -1,3 +1,8 @@
+/**
+ * @file
+ * @brief The line reader: its network, how a line is read, and how the text of a whole image or photograph is
+ * found, read and put in order.
+ */
 #include "../../../headers/core/models/LineReader.h"
 #include "../../../headers/core/Ctc.h"
 #include "../../../headers/core/Language.h"
@@ -14,23 +19,21 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define PIECE_MIN_CONFIDENCE 0.88f   // on average, for a piece of a page to be text
-#define MARK_MIN_CONFIDENCE 0.95f    // the same on photographs, which are full of marks
-#define TRUSTED_LENGTH 40            // characters
-#define PHOTO_MIN_CONFIDENCE 0.75f   // on paper, for text followed along its line
-#define PHOTO_FLAT_CONFIDENCE 0.9f   // and for pieces found as on a screen
-#define SURE_OF_SCREEN 0.993f        // mean confidence above which an image is not tried as a photograph
-#define ENOUGH_TEXT 20.0f            // characters, to be sure that it is a screen
-#define PHOTO_ADVANTAGE 1.05f        // how much more a photograph must give; tuned on receipts, books and web pages
-#define SURE_OF_PHOTO 0.9f            // mean confidence below which a photograph is tried again as a faded one
-#define SECOND_ADVANTAGE 1.2f         // how much more the second reading must give
-#define LONE_INK 60                   // of 255; fainter columns separate shapes
-#define LONE_WIDTH 4                  // narrower ones may be specks
-#define LONE_DOUBT 5.0f               // how far behind "nothing new" its character may score
-#define SPACE_ADVANTAGE 2.0f          // added to its score: narrow spaces are missed more often than invented
+#define PIECE_MIN_CONFIDENCE 0.88f   ///< Least mean confidence for a piece of a page to be text
+#define MARK_MIN_CONFIDENCE 0.95f    ///< The same for light or dark marks on photographs, which are full of them
+#define TRUSTED_LENGTH 40            ///< Characters beyond which longer pieces are not trusted more
+#define PHOTO_MIN_CONFIDENCE 0.75f   ///< Least mean confidence on paper, for text followed along its line
+#define PHOTO_FLAT_CONFIDENCE 0.9f   ///< The same for pieces found as on a screen
+#define SURE_OF_SCREEN 0.993f        ///< mean confidence above which an image is not tried as a photograph
+#define ENOUGH_TEXT 20.0f            ///< characters, to be sure that it is a screen
+#define PHOTO_ADVANTAGE 1.05f        ///< how much more a photograph must give; tuned on receipts, books and web pages
+#define SURE_OF_PHOTO 0.9f            ///< mean confidence below which a photograph is tried again as a faded one
+#define SECOND_ADVANTAGE 1.2f         ///< how much more the second reading must give
+#define LONE_INK 60                   ///< of 255; fainter columns separate shapes
+#define LONE_WIDTH 4                  ///< narrower ones may be specks
+#define LONE_DOUBT 5.0f               ///< how far behind "nothing new" its character may score
+#define SPACE_ADVANTAGE 2.0f          ///< added to its score: narrow spaces are missed more often than invented
 
-// Two columns of the image become one column of scores. The three residual blocks see
-// about 60 columns, some five letters, on either side.
 BaseModel* createLineReader(Arena *arena) {
     enum { A = 24, B = 48, C = 64, WIDE = 192, H = LINE_HEIGHT, CLASSES = sizeof(CHARMAP_LINES) };
     const LayerSpec specs[] = {
@@ -122,7 +125,14 @@ char* lineReaderRead(BaseModel *model, const uint8_t *line, int width, Arena *sc
     return text;
 }
 
-// Adds text and its confidences to the end of a line
+/**
+ * Adds text and its confidences to the end of a line.
+ * @param[in,out] line  Line; its text and confidences may move.
+ * @param separator  Put before the text, with confidence 0, unless the line is empty.
+ * @param text  Text to add.
+ * @param sure  One confidence per character.
+ * @return 0 on success, -1 if out of memory; the line can still be freed.
+ */
 static int append(TextLine *line, char separator, const char *text, const float *sure) {
     size_t length = line->text ? strlen(line->text) : 0, added = strlen(text), gap = length > 0;
     char *grown = realloc(line->text, length + gap + added + 1);
@@ -137,38 +147,52 @@ static int append(TextLine *line, char separator, const char *text, const float 
     return 0;
 }
 
-// A piece of text as read
+/** A piece of text as read. */
 typedef struct {
-    GlyphBox box;
-    char *text;
-    float *sure, mean;
-    int kept;
+    GlyphBox box;  ///< Where it is on the page
+    char *text;    ///< One byte per character, malloc'd
+    float *sure, /**< One confidence per character, malloc'd */ mean;  ///< Mean confidence; 0 once it is given up
+    int kept;      ///< 1 when choose() has taken it
 } Candidate;
 
+/** All the pieces read on a page. */
 typedef struct {
-    Candidate *items;
-    int count, failed;
+    Candidate *items;  ///< The pieces, malloc'd
+    int count, /**< How many there are */ failed;  ///< 1 if memory ran out
 } Candidates;
 
+/** Pixels in a box, 0 if it is empty. */
 static int areaOf(GlyphBox b) { return b.x1 < b.x0 || b.y1 < b.y0 ? 0 : (b.x1 - b.x0 + 1) * (b.y1 - b.y0 + 1); }
 
+/** Pixels that two boxes have in common. */
 static int sharedArea(GlyphBox a, GlyphBox b) {
     GlyphBox both = { a.x0 > b.x0 ? a.x0 : b.x0, a.y0 > b.y0 ? a.y0 : b.y0, a.x1 < b.x1 ? a.x1 : b.x1, a.y1 < b.y1 ? a.y1 : b.y1 };
     return areaOf(both);
 }
 
-// Whether two boxes share most of the smaller one
+/** Whether two boxes share most of the smaller one. */
 static int cover(GlyphBox a, GlyphBox b) {
     return sharedArea(a, b) * 2 > (areaOf(a) < areaOf(b) ? areaOf(a) : areaOf(b));
 }
 
-// Long pieces that look like text are more to be trusted than a letter or two, or half the line
+/**
+ * How much a reading is to be trusted. Long pieces that look like text are more to be trusted than a letter
+ * or two, or half the line.
+ */
 static float trust(const Candidate *c) {
     int length = (int)strlen(c->text);
     return powf(c->mean, 4.0f) * (float)(length < TRUSTED_LENGTH ? length + 2 : TRUSTED_LENGTH + 2);
 }
 
-// Reads an image of one line that stands at `box` on the page. Changes gray.
+/**
+ * Reads an image of one line and adds it to the pieces, unless it is nothing but paper.
+ * @param model  Line reader.
+ * @param gray  Image [rows x cols]. Changed.
+ * @param cols,rows  Its size.
+ * @param box  Where it stands on the page.
+ * @param scratch  Working memory.
+ * @param[in,out] all  Pieces; `failed` is set if memory runs out.
+ */
 static void readCrop(BaseModel *model, uint8_t *gray, int cols, int rows, GlyphBox box, Arena *scratch, Candidates *all) {
     int lineWidth = 0;
     Candidate *grown = realloc(all->items, (size_t)(all->count + 1) * sizeof(Candidate));
@@ -187,7 +211,15 @@ static void readCrop(BaseModel *model, uint8_t *gray, int cols, int rows, GlyphB
     all->items[all->count++] = c;
 }
 
-// Reads one piece of a page that is dark on light
+/**
+ * Reads one piece of a page that is dark on light, with some paper around it.
+ * @param model  Line reader.
+ * @param page  Page [height x width]; not changed.
+ * @param width,height  Its size.
+ * @param box  Where the piece is.
+ * @param scratch  Working memory.
+ * @param[in,out] all  Pieces; `failed` is set if memory runs out.
+ */
 static void readPiece(BaseModel *model, const uint8_t *page, int width, int height, GlyphBox box, Arena *scratch, Candidates *all) {
     // Some paper around the letters
     GlyphBox b = { box.x0 > 2 ? box.x0 - 2 : 0, box.y0 > 1 ? box.y0 - 1 : 0,
@@ -201,7 +233,14 @@ static void readPiece(BaseModel *model, const uint8_t *page, int width, int heig
     free(part);
 }
 
-// Text on plain backgrounds, or the lines of an image that has none
+/**
+ * Reads text on plain backgrounds, or the lines of an image that has none.
+ * @param model  Line reader.
+ * @param gray  Image [height x width]. Changed: its backgrounds are flattened.
+ * @param width,height  Its size.
+ * @param scratch  Working memory.
+ * @param[in,out] all  Pieces; `failed` is set if memory runs out.
+ */
 static void readPlain(BaseModel *model, uint8_t *gray, int width, int height, Arena *scratch, Candidates *all) {
     int count = 0;
     if (flattenBackgrounds(gray, width, height) == 0) {
@@ -217,7 +256,15 @@ static void readPlain(BaseModel *model, uint8_t *gray, int width, int height, Ar
     }
 }
 
-// Light or dark text on photographs, where nothing was read with confidence before
+/**
+ * Reads light or dark text on photographs, where nothing was read with confidence before.
+ * @param model  Line reader.
+ * @param gray  Image [height x width]; not changed.
+ * @param width,height  Its size.
+ * @param light  1 for light text, 0 for dark.
+ * @param scratch  Working memory.
+ * @param[in,out] all  Pieces; `failed` is set if memory runs out.
+ */
 static void readMarks(BaseModel *model, const uint8_t *gray, int width, int height, int light, Arena *scratch, Candidates *all) {
     int count = 0, before = all->count;
     uint8_t *marks = malloc((size_t)width * (size_t)height);
@@ -237,7 +284,12 @@ static void readMarks(BaseModel *model, const uint8_t *gray, int width, int heig
     free(marks);
 }
 
-// Keeps text, and where readings overlap the most trusted
+/**
+ * Keeps text, and where readings overlap the most trusted.
+ * @param[in,out] all  Pieces; those taken are marked as kept.
+ * @param least  Least mean confidence of text.
+ * @return How many were kept.
+ */
 static int choose(Candidates *all, float least) {
     int kept = 0;
     for (;;) {
@@ -255,7 +307,13 @@ static int choose(Candidates *all, float least) {
     }
 }
 
-// Turns the readings of a page into lines in reading order, and frees them. Returns NULL on failure.
+/**
+ * Turns the readings of a page into lines in reading order, and frees them.
+ * @param all  Pieces; the kept ones are used, all are freed.
+ * @param width,height  Size of the page.
+ * @param[out] count  Number of lines.
+ * @return A malloc'd array, to free with textLinesFree(), or NULL on failure.
+ */
 static TextLine* composeLines(Candidates *all, int width, int height, int *count) {
     int n = 0;
     TextPiece *order = NULL;
@@ -313,9 +371,20 @@ void textLinesFree(TextLine *lines, int count) {
     free(lines);
 }
 
-// Text that grows as it is written; after a failure it stays NULL
+/**
+ * @var Writer::text
+ * malloc'd
+ * @var Writer::used
+ * Bytes written, without the zero
+ * @var Writer::size
+ * Bytes allocated
+ * @var Writer::failed
+ * 1 if memory ran out
+ */
+/** Text that grows as it is written; after a failure nothing more is added. */
 typedef struct { char *text; size_t used, size; int failed; } Writer;
 
+/** Adds text to a Writer, formatted as by printf(). */
 static void add(Writer *w, const char *format, ...) {
     va_list args;
     va_start(args, format);
@@ -387,7 +456,14 @@ char* lineReaderReadImage(BaseModel *model, RawImage *img, Arena *scratch, float
     return text;
 }
 
-// Finds the edges of each part on the photograph, and turns its places from page to photograph
+/**
+ * Finds the edges of each part on the photograph, and turns its places from page to photograph.
+ * @param[in,out] line  Line with places on the page.
+ * @param page  The page.
+ * @param texts,count  Texts found on it, which know how they bend.
+ * @param width,height  Size of the photograph.
+ * @return 0 on success, -1 if out of memory.
+ */
 static int placeOnPhoto(TextLine *line, const Page *page, const PageText *texts, int count, int width, int height) {
     line->edges = calloc((size_t)line->partCount, sizeof(TextEdges));
     if (!line->edges) return -1;
@@ -418,7 +494,12 @@ static int placeOnPhoto(TextLine *line, const Page *page, const PageText *texts,
     return 0;
 }
 
-// How much was read, counting doubtful lines for less. Also gives the mean confidence.
+/**
+ * How much was read, counting doubtful lines for less. Also gives the mean confidence.
+ * @param lines,count  Lines.
+ * @param[out] mean  Mean confidence of all characters, 0 if there are none.
+ * @return Characters, each line weighted by the 8th power of its mean confidence.
+ */
 static float surelyRead(const TextLine *lines, int count, float *mean) {
     float total = 0.0f, sure = 0.0f;
     int letters = 0;
@@ -434,6 +515,15 @@ static float surelyRead(const TextLine *lines, int count, float *mean) {
     return sure;
 }
 
+/**
+ * Reads a photographed sheet once.
+ * @param model  Line reader.
+ * @param img  Photograph.
+ * @param faded  1 to treat it as hard to read, see pageFromPhoto().
+ * @param scratch  Working memory.
+ * @param[out] count  Number of lines.
+ * @return Lines with places on the photograph, to free with textLinesFree(), or NULL on failure.
+ */
 static TextLine* readSheet(BaseModel *model, const RawImage *img, int faded, Arena *scratch, int *count) {
     Page page;
     *count = 0;

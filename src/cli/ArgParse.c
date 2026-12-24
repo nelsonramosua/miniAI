@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Command-line parser and help text.
+ */
 #include "../../headers/cli/ArgParse.h"
 #include "../../headers/core/Optim.h"
 #include "../../AIHeader.h"
@@ -23,7 +27,7 @@ void printUsage(const char *progName) {
     printf("Model Architecture Options:\n");
     printf("  --model-type <type>  Model architecture: feedforward, cnn\n");
     printf("                       (default: cnn for alpha+PNG, feedforward otherwise)\n");
-    printf("  --features <mode>    Feature extraction: raw, hog (default: raw)\n\n");
+    printf("  --features <mode>    Feature extraction: raw, hog (default: raw; hog has no effect yet)\n\n");
     
     printf("Dataset Options:\n");
     printf("  --dataset <type>    Dataset type: digits, alpha (default: alpha)\n");
@@ -53,8 +57,8 @@ void printUsage(const char *progName) {
     printf("    - digits: 5x5 grid, model: digit_brain.bin\n");
     printf("    - alpha:  8x8 grid, model: alpha_brain.bin\n");
     printf("  PNG (--data):       From PNG files, realistic testing\n");
-    printf("    - digits: 8x8 grid (IO/pngDigits), model: digit_brain_png.bin\n");
-    printf("    - alpha:  16x16 grid (IO/pngAlphaChars), model: alpha_brain_png.bin\n");
+    printf("    - digits: 8x8 grid (IO/images/digitsPNG), model: digit_brain_png.bin\n");
+    printf("    - alpha:  16x16 grid (IO/images/alphanumericPNG), model: alpha_cnn_png.bin (ff: alpha_brain_png.bin)\n");
     printf("  Note: Models trained on static datasets won't work with PNG and vice-versa!\n\n");
     printf("  Note: Testing with --image automatically uses PNG mode (use --static to override)\n\n");
     
@@ -62,29 +66,29 @@ void printUsage(const char *progName) {
     printf("  # Train with static dataset (5x5, fast)\n");
     printf("  %s train --dataset digits --static\n\n", progName);
     
-    printf("  # Train with PNG dataset (8x8, uses IO/pngDigits)\n");
+    printf("  # Train with PNG dataset (8x8, uses IO/images/digitsPNG)\n");
     printf("  %s train --dataset digits --data\n\n", progName);
     
     printf("  # Train with custom PNG directory\n");
     printf("  %s train --dataset digits --data custom/pngs\n\n", progName);
     
     printf("  # Test static model on static dataset\n");
-    printf("  %s test --model models/digit_brain.bin --dataset digits --static\n\n", progName);
+    printf("  %s test --model IO/models/digit_brain.bin --dataset digits --static\n\n", progName);
     
-    printf("  # Test PNG model on PNG dataset (uses IO/pngDigits)\n");
-    printf("  %s test --model models/digit_brain_png.bin --dataset digits --data\n\n", progName);
+    printf("  # Test PNG model on PNG dataset (uses IO/images/digitsPNG)\n");
+    printf("  %s test --model IO/models/digit_brain_png.bin --dataset digits --data\n\n", progName);
     
     printf("  # Test PNG model on image (PNG mode is automatic, passing --data not mandatory)\n");
-    printf("  %s test --model models/digit_brain_png.bin --image test.png\n\n", progName);
+    printf("  %s test --model IO/models/digit_brain_png.bin --dataset digits --image test.png\n\n", progName);
     
     printf("  # Force static mode with image (rarely needed)\n");
-    printf("  %s test --model models/digit_brain.bin --image test.png --static\n\n", progName);
+    printf("  %s test --model IO/models/digit_brain.bin --dataset digits --image test.png --static\n\n", progName);
     
     printf("  # Benchmark on PNG dataset\n");
     printf("  %s benchmark --dataset digits --data --reps 5\n\n", progName);
     
-    printf("  # Recognize phrase (always uses PNG model)\n");
-    printf("  %s recognize --model models/alpha_brain_png.bin --image phrase.png\n\n", progName);
+    printf("  # Read the text of a page\n");
+    printf("  %s recognize --model IO/models/line_reader.bin --image page.png\n\n", progName);
     
     printf("Model Types:\n");
     printf("  feedforward   Classic Multi-Layer Perceptron (fast, simple)\n");
@@ -93,7 +97,7 @@ void printUsage(const char *progName) {
     printf("Feature Modes:\n");
     printf("  raw           Use raw pixel values (default)\n");
     printf("  hog           Use HOG (Histogram of Oriented Gradients) features\n");
-    printf("                (improves font/size invariance for feedforward)\n\n");
+    printf("                (no effect yet)\n\n");
     
     printf("CNN Examples:\n");
     printf("  %s train --model-type cnn --data\n", progName);
@@ -140,12 +144,19 @@ void getDefaultPaths(DatasetSpec spec, int useStatic, ModelType modelType, const
     }
 }
 
+/** The same options with CMD_INVALID as command, to return from parseArgs(). */
 static CommandArgs invalid(CommandArgs args) {
     args.command = CMD_INVALID;
     return args;
 }
 
-// Reads a whole number that is not negative. Returns 0 on success, or -1 with a message.
+/**
+ * Reads a whole number that is not negative.
+ * @param option  Its option, for the message.
+ * @param text  What was given.
+ * @param[out] number  The number.
+ * @return 0, or -1 with a message.
+ */
 static int readNumber(const char *option, const char *text, int *number) {
     char *end;
     errno = 0;

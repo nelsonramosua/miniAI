@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Matrices of floats and the operations on them.
+ */
 #include "../../headers/core/Tensor.h"
 #include <math.h>
 #include <stdlib.h>
@@ -41,8 +45,6 @@ void tensorDot(Tensor *out, Tensor *a, Tensor *b) {
     }
 }
 
-// out = a^T * b   (a: n x m, b: n x p -> out: m x p)
-// Used to propagate error backward through a layer without materializing W^T.
 void tensorDotAT(Tensor *out, Tensor *a, Tensor *b) {
     if (a->rows != b->rows) { fprintf(stderr, "Error: tensorDotAT dimension mismatch: a(%d×%d)^T x b(%d×%d)\n", a->rows, a->cols, b->rows, b->cols); return; }
 
@@ -59,8 +61,6 @@ void tensorDotAT(Tensor *out, Tensor *a, Tensor *b) {
     }
 }
 
-// out = a * b^T   (a: m x n, b: p x n -> out: m x p)
-// Used to accumulate weight gradients (delta * prevActivation^T) over a batch.
 void tensorDotBT(Tensor *out, Tensor *a, Tensor *b) {
     if (a->cols != b->cols) { fprintf(stderr, "Error: tensorDotBT dimension mismatch: a(%d×%d) x b(%d×%d)^T\n", a->rows, a->cols, b->rows, b->cols); return; }
 
@@ -83,7 +83,6 @@ void tensorAdd(Tensor *out, Tensor *a, Tensor *b) {
         out->data[i] = a->data[i] + b->data[i];
 }
 
-// out = a + bias, broadcasting bias (rows x 1) across every column of a (rows x cols)
 void tensorAddBroadcastCol(Tensor *out, Tensor *a, Tensor *bias) {
     if (a->rows != bias->rows || bias->cols != 1) { fprintf(stderr, "Error: tensorAddBroadcastCol dimension mismatch: a(%d×%d) + bias(%d×%d)\n", a->rows, a->cols, bias->rows, bias->cols); return; }
 
@@ -116,7 +115,6 @@ void tensorSoftmax(Tensor *out, Tensor *in) {
         out->data[i] /= sum;
 }
 
-// Per-column softmax: each column of `in` (rows x cols) is an independent distribution.
 void tensorSoftmaxCols(Tensor *out, Tensor *in) {
     for (int c = 0; c < in->cols; c++) {
         float maxVal = in->data[c];

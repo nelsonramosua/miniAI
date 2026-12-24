@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief What the commands share: opening datasets, splits, configurations and models.
+ */
 #include "../../headers/cli/Common.h"
 #include "../../headers/dataset/TestUtils.h"
 #include "../../headers/core/Language.h"

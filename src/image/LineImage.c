@@ -1,11 +1,29 @@
+/**
+ * @file
+ * @brief Prepares a line of text for the line reader, and lays out an image: columns, then lines.
+ */
 #include "../../headers/image/LineImage.h"
 #include "../../headers/image/ImagePreprocess.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
-// Scales one axis with a triangle filter: interpolates when enlarging, averages when shrinking.
-// Handles `lines` rows (or columns): element i of line l is at l * lineStep + i * step.
+/**
+ * Scales one axis with a triangle filter: interpolates when enlarging, averages when shrinking. Handles
+ * `lines` rows (or columns): element i of line l is at l * lineStep + i * step, with inLine and inStep or
+ * outLine and outStep for the two.
+ * @param in  Source.
+ * @param inSize  Elements per line of the source.
+ * @param inStep  From one element of the source to the next.
+ * @param inLine  From one line of the source to the next.
+ * @param from  Where the output starts, in source pixels.
+ * @param scale  Source pixels per output pixel.
+ * @param[in,out] out  Result, added to what is there.
+ * @param outSize  Elements per line of the result.
+ * @param outStep  From one element of the result to the next.
+ * @param outLine  From one line of the result to the next.
+ * @param lines  Number of lines.
+ */
 static void resample(const float *in, int inSize, int inStep, int inLine, float from, float scale,
                      float *out, int outSize, int outStep, int outLine, int lines) {
     float reach = scale > 1.0f ? scale : 1.0f;   // in source pixels
@@ -80,15 +98,23 @@ uint8_t* lineNormalize(uint8_t *gray, int imageWidth, int imageHeight, int *widt
 
 // ---- Layout: columns, then lines ----
 
+/** A page while its lines are being found. */
 typedef struct {
-    const uint8_t *ink;     // 1 where there is ink
-    int width;
-    GlyphBox *lines;
-    int count, room, failed;
+    const uint8_t *ink;     ///< 1 where there is ink
+    int width;              ///< Of the page
+    GlyphBox *lines;        ///< Lines found so far, malloc'd
+    int count, /**< Lines found */ room, /**< Lines allocated */ failed;  ///< 1 if memory ran out
 } Layout;
 
-// Rows of ink inside an area, with low ones (dots, accents, underlines) joined to the nearest.
-// Boxes reach from the first to the last ink of their rows. *usual is the usual height of a line.
+/**
+ * Rows of ink inside an area, with low ones (dots, accents, underlines) joined to the nearest. Boxes reach
+ * from the first to the last ink of their rows.
+ * @param l  Page.
+ * @param area  Where to look.
+ * @param[out] count  Number of rows.
+ * @param[out] usual  Usual height of a line, 0 if there is none.
+ * @return A malloc'd array, or NULL if out of memory.
+ */
 static GlyphBox* findBands(const Layout *l, GlyphBox area, int *count, int *usual) {
     GlyphBox *bands = malloc(((size_t)(area.y1 - area.y0 + 1) / 2 + 1) * sizeof(GlyphBox));
     int n = 0;
@@ -138,15 +164,17 @@ static GlyphBox* findBands(const Layout *l, GlyphBox area, int *count, int *usua
     return bands;
 }
 
-// Whether most lines are long: running text rather than the cells of a table
+/** Whether most lines are long: running text rather than the cells of a table. */
 static int isRunningText(const GlyphBox *bands, int count, int usual) {
     int wide = 0;
     for (int i = 0; i < count; i++) wide += bands[i].x1 - bands[i].x0 > 12 * usual;
     return count >= 4 && wide * 3 > count * 2;
 }
 
-// Whether two areas side by side are read one after the other. The cells of a table and the parts
-// of a line stand at the same height, and are read across.
+/**
+ * Whether two areas side by side are read one after the other. The cells of a table and the parts of a line
+ * stand at the same height, and are read across.
+ */
 static int areColumns(const Layout *l, GlyphBox left, GlyphBox right) {
     int n = 0, m = 0, usualLeft = 0, usualRight = 0, apart = 0;
     GlyphBox *a = findBands(l, left, &n, &usualLeft), *b = findBands(l, right, &m, &usualRight);
@@ -173,7 +201,13 @@ static int areColumns(const Layout *l, GlyphBox left, GlyphBox right) {
     return columns;
 }
 
-// Finds a gap from top to bottom between two columns. Returns its middle, or -1.
+/**
+ * Finds a gap from top to bottom between two columns.
+ * @param l  Page.
+ * @param area  Where to look.
+ * @param usual  Usual height of a line.
+ * @return Its middle, or -1 if there is none or memory runs out.
+ */
 static int findColumnGap(const Layout *l, GlyphBox area, int usual) {
     enum { TRIES = 6 };
     int at[TRIES], size[TRIES] = {0}, w = area.x1 - area.x0 + 1, found = -1;
@@ -204,6 +238,7 @@ static int findColumnGap(const Layout *l, GlyphBox area, int usual) {
     return found;
 }
 
+/** Adds rows of an area to the lines, with some paper around each. Sets `failed` if memory runs out. */
 static void addLines(Layout *l, GlyphBox area, const GlyphBox *bands, int count) {
     if (l->count + count > l->room) {
         int room = (l->count + count) * 2;
@@ -225,7 +260,10 @@ static void addLines(Layout *l, GlyphBox area, const GlyphBox *bands, int count)
     }
 }
 
-// Adds the lines of an area, column by column. Returns whether it has columns.
+/**
+ * Adds the lines of an area, column by column. Sets `failed` if memory runs out.
+ * @return Whether it has columns.
+ */
 static int layOut(Layout *l, GlyphBox area) {
     int n = 0, usual = 0, columns = 0, before = l->count;
     GlyphBox *bands = findBands(l, area, &n, &usual);
@@ -255,6 +293,15 @@ static int layOut(Layout *l, GlyphBox area) {
     return columns;
 }
 
+/**
+ * Splits a page into lines, see findTextLines().
+ * @param gray  Page [height x width].
+ * @param width,height  Its size.
+ * @param darkOnLight  1 if ink is dark, 0 if it is light.
+ * @param threshold  Pixels up to this are dark.
+ * @param[out] count  Number of lines.
+ * @return A malloc'd array, or NULL if out of memory.
+ */
 static GlyphBox* layOutPage(const uint8_t *gray, int width, int height, int darkOnLight, int threshold, int *count) {
     size_t total = (size_t)width * (size_t)height;
     uint8_t *ink = malloc(total);

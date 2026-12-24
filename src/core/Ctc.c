@@ -1,7 +1,21 @@
+/**
+ * @file
+ * @brief CTC loss and reading.
+ *
+ * In ctcLoss() the path runs over states blank, text[0], blank, text[1], ..., blank. `ahead` holds, per
+ * column and state, the probability of getting there; `rest` the probability of finishing from there. Both
+ * are rescaled in every column, otherwise they vanish on long lines.
+ */
 #include "../../headers/core/Ctc.h"
 #include <math.h>
 
-// Probabilities of one column's classes
+/**
+ * Probabilities of one column's classes. Never quite 0, so logarithms of them are safe.
+ * @param scores  Scores [classes x columns].
+ * @param classes,columns  Shape of the scores.
+ * @param t  Column.
+ * @param[out] probs  One probability per class.
+ */
 static void softmaxColumn(const float *scores, int classes, int columns, int t, double *probs) {
     float top = scores[t];
     double sum = 0.0;
@@ -10,9 +24,14 @@ static void softmaxColumn(const float *scores, int classes, int columns, int t, 
     for (int c = 0; c < classes; c++) probs[c] = probs[c] / sum + 1e-30;
 }
 
-// The path runs over states blank, text[0], blank, text[1], ..., blank. `ahead` holds, per column
-// and state, the probability of getting there; `rest` the probability of finishing from there.
-// Both are rescaled in every column, otherwise they vanish on long lines.
+/**
+ * @def LABEL
+ * Class at a state of the path in ctcLoss(). Only defined inside it.
+ *
+ * @def CAN_SKIP
+ * Whether the state before this one may be left out in ctcLoss(): a blank between two different characters.
+ * Only defined inside it.
+ */
 float ctcLoss(const float *scores, int classes, int columns, const int *text, int length,
               float *grad, Arena *scratch) {
     int states = 2 * length + 1, blank = classes - 1, needed = length;
