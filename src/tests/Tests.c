@@ -1,4 +1,5 @@
 #include "../../headers/tests/Tests.h"
+#include "../../headers/core/Language.h"
 #include "../../headers/core/Words.h"
 #include "../../headers/core/Arena.h"
 #include "../../headers/core/Tensor.h"
@@ -1467,6 +1468,64 @@ int testLookalikes(void) {
     return g_failed;
 }
 
+// A language in which b always follows a and c never does, in the format of tools/makeLanguage.py
+static void writeLanguage(const char *path) {
+    enum { SIZE = 16 };
+    static const struct { uint64_t key; uint8_t log; } known[] = { { 'a', 16 }, { 'b', 32 }, { 'c', 32 }, { 'a' << 8 | 'b', 0 }, { 'a' << 8 | 'c', 160 } };
+    struct { uint16_t mark; uint8_t log, rest; } entries[SIZE] = {{ 0, 0, 0 }};
+    for (size_t i = 0; i < sizeof(known) / sizeof(known[0]); i++) {
+        uint64_t h = known[i].key * 0x9E3779B97F4A7C15ULL;
+        h ^= h >> 29;
+        h *= 0x9E3779B97F4A7C15ULL;
+        size_t at = h & (SIZE - 1);
+        while (entries[at].mark) at = (at + 1) & (SIZE - 1);
+        entries[at].mark = (uint16_t)(h >> 48) ? (uint16_t)(h >> 48) : 1;
+        entries[at].log = known[i].log;
+    }
+    int32_t sizes[2] = { 2, SIZE };
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    fwrite("LANG", 4, 1, f);
+    fwrite(sizes, sizeof(sizes), 1, f);
+    fwrite(entries, sizeof(entries), 1, f);
+    fclose(f);
+}
+
+int testLanguage(void) {
+    suiteBegin("Language");
+    const char *path = "/tmp/miniAI_language_test.bin";
+    writeLanguage(path);
+    EXPECT(languageLoad(path) == 0 && languageReady(), "a language is loaded");
+    EXPECT(languageScore("a", 1, 'b') > languageScore("a", 1, 'c') + 5.0f, "what follows depends on what came before");
+    EXPECT(fabsf(languageScore("A", 1, 'B') - languageScore("a", 1, 'b')) < 3.0f, "capitals follow the same rules");
+
+    enum { COLUMNS = 6, CLASSES = 4 };   // a, b, c and nothing new
+    BaseModel model = { .charMap = "abc", .outputSize = CLASSES };
+    for (int clearly = 0; clearly < 2; clearly++) {
+        // The image says a c, but b is nearly as likely as c unless it is clear
+        float s[CLASSES * COLUMNS] = {0}, sure[COLUMNS];
+        int text[COLUMNS], start[COLUMNS];
+        for (int c = 0; c < COLUMNS; c++) s[(c == 1 ? 0 : c == 3 ? 2 : 3) * COLUMNS + c] = 9.0f;
+        s[1 * COLUMNS + 3] = clearly ? 0.0f : 8.5f;
+        int length = languageRead(s, &model, COLUMNS, text, sure, start);
+        EXPECT(length == 2 && text[0] == 0 && text[1] == (clearly ? 2 : 1), clearly ? "a clear letter stays, however unusual" : "a doubtful letter becomes the usual one");
+        EXPECT(length == 2 && start[0] == 1 && start[1] == 3 && sure[0] > 0.99f && (clearly ? sure[1] > 0.99f : sure[1] < 0.5f), "places and confidences are those of the image");
+    }
+
+    float same[CLASSES * COLUMNS] = {0}, sure[COLUMNS];
+    int text[COLUMNS], start[COLUMNS];
+    for (int c = 0; c < COLUMNS; c++) same[(c == 2 ? 3 : 0) * COLUMNS + c] = 9.0f;
+    EXPECT(languageRead(same, &model, COLUMNS, text, sure, start) == 2, "a gap parts two equal letters, repeats are one");
+
+    FILE *f = fopen(path, "wb");
+    if (f) { fputs("LANGnonsense", f); fclose(f); }
+    EXPECT(languageLoad(path) == -1 && languageReady(), "a damaged file is refused and the language before it stays");
+    languageFree();
+    EXPECT(!languageReady() && languageScore("a", 1, 'b') == 0.0f, "without a language nothing changes");
+    remove(path);
+    return g_failed;
+}
+
 int testWords(void) {
     suiteBegin("Known words");
     const char *path = "/tmp/miniAI_words_test.txt";
@@ -1490,7 +1549,7 @@ int testWords(void) {
         for (int i = 0; i < length; i++) text[i] = model.charMap[classes[i]];
         if (!listed) wordsFree();
         else wordsLoad(path);
-        EXPECT(wordsRepair(scores, &model, COLUMNS, &text, &sure) == 0 && strcmp(text, listed ? "bacab" : "baccb") == 0,
+        EXPECT(wordsRepair(scores, &model, COLUMNS, &text, &sure, NULL) == 0 && strcmp(text, listed ? "bacab" : "baccb") == 0,
                listed ? "a doubtful word becomes the listed one that fits" : "without a list the text stays as read");
         free(text);
         free(sure);
@@ -1507,7 +1566,7 @@ int testWords(void) {
         if (text && sure) {
             strcpy(text, "ba1ab");
             for (int i = 0; i < 5; i++) sure[i] = i == 2 && !digitSure ? 0.7f : i == 1 ? 0.9f : 0.999f;
-            EXPECT(wordsRepair(s, &digits, COLUMNS, &text, &sure) == 0 && strcmp(text, digitSure ? "ba1ab" : "bacab") == 0,
+            EXPECT(wordsRepair(s, &digits, COLUMNS, &text, &sure, NULL) == 0 && strcmp(text, digitSure ? "ba1ab" : "bacab") == 0,
                    digitSure ? "a clear digit stays" : "a doubtful digit in a word becomes a letter");
         }
         free(text);
@@ -1525,7 +1584,7 @@ int testWords(void) {
             strcpy(text, twins[i][0]);
             for (int k = 0; k < COLUMNS; k++) sure[k] = 0.999f;
             sure[2] = 0.9f;   // some doubt, or nothing is looked up
-            EXPECT(wordsRepair(scores, &model, COLUMNS, &text, &sure) == 0 && strcmp(text, twins[i][1]) == 0, twins[i][1]);
+            EXPECT(wordsRepair(scores, &model, COLUMNS, &text, &sure, NULL) == 0 && strcmp(text, twins[i][1]) == 0, twins[i][1]);
         }
         free(text);
         free(sure);
@@ -1544,7 +1603,7 @@ int testWords(void) {
         float *sure = calloc(COLUMNS, sizeof(float));
         if (text && sure) {
             strcpy(text, "baIab");
-            EXPECT(wordsRepair(s, &capital, COLUMNS, &text, &sure) == 0 && strcmp(text, clearly ? "baIab" : "baiab") == 0,
+            EXPECT(wordsRepair(s, &capital, COLUMNS, &text, &sure, NULL) == 0 && strcmp(text, clearly ? "baIab" : "baiab") == 0,
                    clearly ? "a clear capital inside a word stays, as in LinkedIn" : "a stray capital I inside a word becomes small");
         }
         free(text);
@@ -1557,7 +1616,7 @@ int testWords(void) {
     if (text && sure) {
         strcpy(text, "baccb");
         for (int i = 0; i < 5; i++) sure[i] = 0.999f;
-        EXPECT(wordsRepair(scores, &model, COLUMNS, &text, &sure) == 0 && strcmp(text, "baccb") == 0, "a clear word stays as read");
+        EXPECT(wordsRepair(scores, &model, COLUMNS, &text, &sure, NULL) == 0 && strcmp(text, "baccb") == 0, "a clear word stays as read");
     }
     free(text);
     free(sure);
@@ -1936,6 +1995,23 @@ int testPhotographedPage(void) {
         pageFree(&page);
     }
 
+    // A second line so close to the first that tails of letters touch it
+    img = photographSheet(0.0f, 0);
+    for (int y = 172; y < 200; y++)
+        for (int x = 160; x < 480; x++) {
+            int inLetter = x % 16, beside = (x + 8) % 16;   // letters are not one under the other, as in a table
+            int tail = y < 178 && (x / 16) % 5 == 2 && inLetter >= 3 && inLetter < (y < 176 ? 7 : 13);
+            int letter = y >= 178 && beside >= 3 && beside < (y < 196 ? 7 : 12);
+            for (int c = 0; c < 3 && (tail || letter); c++) img.data[3 * (y * img.width + x) + c] = 40;
+        }
+    if (pageFromPhoto(&img, &page) == 0) {
+        PageText *texts = pageFindText(&page, &count);
+        EXPECT(texts && count == 3 && texts[0].box.y1 < texts[1].box.y0 + 8 && texts[1].box.x1 - texts[1].box.x0 > 290,
+               "lines that touch are parted");
+        pageTextFree(texts, count);
+        pageFree(&page);
+    }
+
     // A deep shadow over the left half is not table
     img = photographSheet(0.0f, 0);
     for (int y = 0; y < img.height; y++)
@@ -2006,6 +2082,7 @@ int runAllTests(void) {
     testTextEncoding();
     testLookalikes();
     testWords();
+    testLanguage();
     testLoneShapes();
     testLineImages();
     testScreenPieces();

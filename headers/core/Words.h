@@ -16,7 +16,8 @@ int wordsKnow(const char *word, int length);
 
 // Replaces words that are not on the list by ones that are, if they are at most two letters
 // away and fit the scores (classes x columns) nearly as well. text and sure (one confidence per
-// character) are malloc'd and may be replaced. Returns 0 on success; on failure they are unchanged.
-int wordsRepair(const float *scores, const BaseModel *model, int columns, char **text, float **sure);
+// character) are malloc'd and may be replaced. start, if not NULL, is the column where each character
+// begins; otherwise the text must be as ctcRead() gives it. Returns 0 on success; on failure they are unchanged.
+int wordsRepair(const float *scores, const BaseModel *model, int columns, char **text, float **sure, const int *starts);
 
 #endif // WORDS_H

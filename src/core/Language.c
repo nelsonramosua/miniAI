@@ -1,0 +1,193 @@
+#include "../../headers/core/Language.h"
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MOST_BEFORE 8            // characters of context a file may ask for
+#define SCALE (1.0f / 16.0f)     // of the numbers in the file
+#define UNKNOWN (-9.0f)          // log probability of a character the file does not have
+#define DIGIT (-2.302585f)       // the file has only 0, for any of ten
+
+#define LANGUAGE_WEIGHT 0.25f    // of the language against the image
+#define CHARACTER_BONUS 0.5f     // for each character, or the language would favour short texts
+#define BEAMS 12                 // texts followed at a time
+#define CANDIDATE (-7.0f)        // log probability a character needs to be tried
+#define NEVER (-1e9f)
+
+typedef struct { uint16_t mark; uint8_t log, rest; } Entry;
+
+static Entry *g_entries;         // open addressing; mark 0 is empty
+static uint64_t g_mask;
+static int g_before;
+
+static int isUpper(unsigned char c) { return (c >= 'A' && c <= 'Z') || (c >= 0xC0 && c <= 0xDE && c != 0xD7); }
+static int isLetter(unsigned char c) { return isUpper(c) || (c >= 'a' && c <= 'z') || (c >= 0xDF && c != 0xF7); }
+static int isDigit(unsigned char c) { return c >= '0' && c <= '9'; }
+
+void languageFree(void) {
+    free(g_entries);
+    g_entries = NULL;
+}
+
+int languageReady(void) { return g_entries != NULL; }
+
+int languageLoad(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    char magic[4];
+    int32_t order = 0, size = 0;
+    Entry *entries = NULL;
+    int ok = fread(magic, 4, 1, f) == 1 && memcmp(magic, "LANG", 4) == 0 && fread(&order, 4, 1, f) == 1 &&
+             fread(&size, 4, 1, f) == 1 && order > 1 && order <= MOST_BEFORE && size > 0 && size <= 1 << 26 && !(size & (size - 1));
+    if (ok) ok = (entries = malloc((size_t)size * sizeof(Entry))) && fread(entries, sizeof(Entry), (size_t)size, f) == (size_t)size;
+    fclose(f);
+    int empty = 0;   // a search ends at one
+    for (int i = 0; ok && i < size && !empty; i++) empty = entries[i].mark == 0;
+    if (!ok || !empty) { free(entries); return -1; }
+    languageFree();
+    g_entries = entries;
+    g_mask = (uint64_t)size - 1;
+    g_before = order - 1;
+    return 0;
+}
+
+void languageLoadBeside(const char *modelPath) {
+    char *path = pathBeside(modelPath, "language.bin");
+    if (path) languageLoad(path);
+    free(path);
+}
+
+static const Entry* find(uint64_t key) {
+    uint64_t h = key * 0x9E3779B97F4A7C15ULL;
+    h ^= h >> 29;
+    h *= 0x9E3779B97F4A7C15ULL;
+    uint16_t mark = (uint16_t)(h >> 48);
+    if (!mark) mark = 1;
+    for (uint64_t i = h & g_mask; g_entries[i].mark; i = (i + 1) & g_mask) if (g_entries[i].mark == mark) return &g_entries[i];
+    return NULL;
+}
+
+static unsigned char plain(unsigned char c) { return isDigit(c) ? '0' : isUpper(c) ? c + 32 : c; }
+
+// How likely a capital or small letter is, from the letters before it
+static float caseScore(const char *before, int length, unsigned char c) {
+    if (!isLetter(c)) return 0.0f;
+    unsigned char last = length > 0 ? (unsigned char)before[length - 1] : ' ', other = length > 1 ? (unsigned char)before[length - 2] : ' ';
+    float capital = !isLetter(last) ? 0.25f : !isUpper(last) ? 0.01f : isLetter(other) && isUpper(other) ? 0.95f : 0.2f;
+    return logf(isUpper(c) ? capital : 1.0f - capital);
+}
+
+float languageScore(const char *before, int length, char c) {
+    if (!g_entries) return 0.0f;
+    uint64_t key = 0;
+    int known = 0;
+    for (int i = length > g_before ? length - g_before : 0; i < length; i++, known++) key = key << 8 | plain((unsigned char)before[i]);
+    if (known < g_before) key |= (uint64_t)' ' << (8 * known++);   // a line starts like a word
+    float score = caseScore(before, length, (unsigned char)c) + (isDigit((unsigned char)c) ? DIGIT : 0.0f);
+    for (; known >= 0; known--) {
+        key &= ((uint64_t)1 << (8 * known)) - 1;
+        const Entry *e = find(key << 8 | plain((unsigned char)c));
+        if (e) return score - SCALE * e->log;
+        const Entry *context = known ? find(key) : NULL;
+        if (context) score -= SCALE * context->rest;
+    }
+    return score + UNKNOWN;
+}
+
+// ---- Search ----
+
+static float addLogs(float a, float b) {
+    if (a < b) { float t = a; a = b; b = t; }
+    return b <= NEVER / 2 ? a : a + log1pf(expf(b - a));
+}
+
+// Texts share their beginnings: each node is one more character
+typedef struct { int parent, class, column, length; } Node;
+typedef struct { int node; float blank, letter, extra; } Beam;   // log probabilities, by how the last column ended
+
+static float worth(const Beam *b) { return addLogs(b->blank, b->letter) + b->extra; }
+
+// The beam for the text of `parent` and one more character, if there is one
+static Beam* findBeam(Beam *beams, int count, const Node *nodes, int parent, int class) {
+    for (int i = 0; i < count; i++)
+        if (beams[i].node >= 0 && nodes[beams[i].node].parent == parent && nodes[beams[i].node].class == class) return &beams[i];
+    return NULL;
+}
+
+int languageRead(const float *scores, const BaseModel *model, int columns, int *text, float *confidence, int *start) {
+    int classes = model->outputSize, blank = classes - 1, used = 0, room = 1024, count = 1;
+    Node *nodes = malloc((size_t)room * sizeof(Node));
+    float *logs = malloc((size_t)classes * columns * sizeof(float));
+    Beam now[BEAMS] = {{ -1, 0.0f, NEVER, 0.0f }};
+    enum { MOST = BEAMS * 40 };
+    Beam *next = malloc(MOST * sizeof(Beam));
+    if (!nodes || !logs || !next) { free(nodes); free(logs); free(next); return -1; }
+
+    for (int t = 0; t < columns; t++) {
+        int tried[32], candidates = 0, found = 0;
+        float top = scores[t], sum = 0.0f;
+        for (int k = 1; k < classes; k++) top = fmaxf(top, scores[k * columns + t]);
+        for (int k = 0; k < classes; k++) sum += expf(scores[k * columns + t] - top);
+        for (int k = 0; k < classes; k++) {
+            float log = logs[k * columns + t] = scores[k * columns + t] - top - logf(sum);
+            if (k != blank && log > CANDIDATE && candidates < 32) tried[candidates++] = k;
+        }
+        float empty = logs[blank * columns + t];
+        for (int b = 0; b < count; b++) {   // nothing new
+            Beam *to = &next[found++];
+            float same = now[b].node >= 0 ? logs[nodes[now[b].node].class * columns + t] : NEVER;
+            *to = (Beam){ now[b].node, addLogs(now[b].blank, now[b].letter) + empty, now[b].letter + same, now[b].extra };
+        }
+        for (int b = 0; b < count; b++) {
+            char before[MOST_BEFORE];
+            int length = 0, node = now[b].node;
+            if (candidates)
+                for (int n = node; n >= 0 && length < MOST_BEFORE; n = nodes[n].parent) before[MOST_BEFORE - 1 - length++] = model->charMap[nodes[n].class];
+            for (int i = 0; i < candidates; i++) {
+                int k = tried[i];
+                float from = node >= 0 && nodes[node].class == k ? now[b].blank : addLogs(now[b].blank, now[b].letter);
+                if (from <= NEVER / 2) continue;
+                float score = from + logs[k * columns + t];
+                Beam *to = findBeam(next, found, nodes, node, k);
+                if (to) { to->letter = addLogs(to->letter, score); continue; }
+                if (found == MOST) continue;
+                if (used == room) {
+                    Node *more = realloc(nodes, (size_t)(room *= 2) * sizeof(Node));
+                    if (!more) { free(nodes); free(logs); free(next); return -1; }
+                    nodes = more;
+                }
+                nodes[used] = (Node){ node, k, t, node >= 0 ? nodes[node].length + 1 : 1 };
+                next[found++] = (Beam){ used++, NEVER, score, now[b].extra + CHARACTER_BONUS +
+                                        LANGUAGE_WEIGHT * languageScore(before + MOST_BEFORE - length, length, model->charMap[k]) };
+            }
+        }
+        count = 0;
+        for (int i = 0; i < found; i++) {   // keep the best
+            float value = worth(&next[i]);
+            int at = count < BEAMS ? count++ : BEAMS;
+            for (; at > 0 && value > worth(&now[at - 1]); at--) if (at < BEAMS) now[at] = now[at - 1];
+            if (at < BEAMS) now[at] = next[i];
+        }
+    }
+
+    int length = now[0].node >= 0 ? nodes[now[0].node].length : 0;
+    for (int n = now[0].node, i = length - 1; n >= 0; n = nodes[n].parent, i--) {
+        text[i] = nodes[n].class;
+        start[i] = nodes[n].column;
+    }
+    for (int i = 0; i < length; i++) {
+        int end = i + 1 < length ? start[i + 1] : columns;
+        float best = NEVER;
+        for (int t = start[i]; t < end; t++) {
+            if (t > start[i] && logs[text[i] * columns + t] < CANDIDATE) break;
+            best = fmaxf(best, logs[text[i] * columns + t]);
+        }
+        confidence[i] = expf(best);
+    }
+    free(nodes);
+    free(logs);
+    free(next);
+    return length;
+}

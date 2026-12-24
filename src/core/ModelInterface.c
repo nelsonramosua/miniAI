@@ -1,3 +1,5 @@
+#include <stdlib.h>
+#include <string.h>
 #include "../../headers/core/ModelInterface.h"
 #include <stdio.h>
 
@@ -28,4 +30,14 @@ const char* modelTypeName(ModelType type) {
         case MODEL_LINE: return "Line reader";
         default: return "Unknown";
     }
+}
+
+char* pathBeside(const char *modelPath, const char *name) {
+    const char *slash = strrchr(modelPath, '/');
+    size_t folder = slash ? (size_t)(slash - modelPath) + 1 : 0, length = strlen(name) + 1;
+    char *path = malloc(folder + length);
+    if (!path) return NULL;
+    memcpy(path, modelPath, folder);
+    memcpy(path + folder, name, length);
+    return path;
 }

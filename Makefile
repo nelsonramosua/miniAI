@@ -271,6 +271,10 @@ lines:
 words:
 	$(PYTHON) tools/makeWords.py --output $(IODIR)/models/words.txt
 
+# How likely letters are after others; used if it is beside the line reader. Downloads 120 MB of text
+language:
+	$(PYTHON) tools/makeLanguage.py --output $(IODIR)/models/language.bin
+
 # The README's images, from the text in diagrams.md (needs Playwright)
 diagrams:
 	$(PYTHON) tools/drawDiagrams.py
@@ -391,7 +395,7 @@ help:
 	@echo "  ./miniAI recognize --model IO/models/alpha_brain_png.bin --image phrase.png"
 	@echo ""
 
-.PHONY: fonts lines words diagrams train-lines all clean clean-models clean-configs clean-all rebuild run unit-tests version \
+.PHONY: fonts lines words language diagrams train-lines all clean clean-models clean-configs clean-all rebuild run unit-tests version \
 	train train-static-digits train-static train-png train-png-digits \
 	train-resume-static train-resume-static-digits train-resume-png train-resume-png-digits \
 	test test-static test-static-digits test-png test-png-digits test-image test-image-digits \
@@ -410,7 +414,7 @@ web:
 	emcc -O3 -msimd128 -ffast-math -fno-finite-math-only -I./IO/external $(WEB_SRCS) -o $(WEB_OUT) \
 		-sMODULARIZE -sEXPORT_NAME=createMiniAI -sSINGLE_FILE -sENVIRONMENT=web,worker,node \
 		-sALLOW_MEMORY_GROWTH -sMAXIMUM_MEMORY=2GB -sSTACK_SIZE=1MB \
-		-sEXPORTED_FUNCTIONS=_webOpenModel,_webLoadWords,_webRead,_webNameLetter,_malloc,_free \
+		-sEXPORTED_FUNCTIONS=_webOpenModel,_webLoadWords,_webLoadLanguage,_webRead,_webNameLetter,_malloc,_free \
 		-sEXPORTED_RUNTIME_METHODS=FS,ccall,UTF8ToString,HEAPU8
 	@echo "Browser version in $(WEB_OUT)"
 

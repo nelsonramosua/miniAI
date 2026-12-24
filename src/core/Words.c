@@ -72,13 +72,8 @@ int wordsLoad(const char *path) {
 }
 
 void wordsLoadBeside(const char *modelPath) {
-    const char *slash = strrchr(modelPath, '/');
-    size_t folder = slash ? (size_t)(slash - modelPath) + 1 : 0;
-    char *path = malloc(folder + sizeof("words.txt"));
-    if (!path) return;
-    memcpy(path, modelPath, folder);
-    memcpy(path + folder, "words.txt", sizeof("words.txt"));
-    wordsLoad(path);
+    char *path = pathBeside(modelPath, "words.txt");
+    if (path) wordsLoad(path);
     free(path);
 }
 
@@ -200,7 +195,7 @@ static int isBest(const float *logs, int classes, int columns, int column, int c
     return 1;
 }
 
-int wordsRepair(const float *scores, const BaseModel *model, int columns, char **text, float **sure) {
+int wordsRepair(const float *scores, const BaseModel *model, int columns, char **text, float **sure, const int *starts) {
     int length = (int)strlen(*text), classes = model->outputSize, blank = classes - 1, letters = 0;
     if (!g_words || length == 0) return 0;
     float *logs = malloc((size_t)classes * columns * sizeof(float)), *outSure = malloc(((size_t)length * 2 + 1) * sizeof(float));
@@ -218,6 +213,8 @@ int wordsRepair(const float *scores, const BaseModel *model, int columns, char *
         if (best != blank && best != previous) start[letters++] = c;   // as ctcRead()
         previous = best;
     }
+
+    if (starts) { memcpy(start, starts, (size_t)length * sizeof(int)); letters = length; }
 
     int used = 0;
     for (int i = 0, end; i < length; i = end) {

@@ -1,3 +1,4 @@
+#include "../../headers/core/Language.h"
 #include "../../headers/core/Words.h"
 #include "../../headers/core/ModelInterface.h"
 #include "../../headers/core/models/LineReader.h"
@@ -40,6 +41,9 @@ int webLoadWords(const char *path) {
     int count = wordsLoad(path);
     return count > 0 ? count : 0;
 }
+
+// What helps to choose between readings that look alike (tools/makeLanguage.py). Returns 1 on success.
+int webLoadLanguage(const char *path) { return languageLoad(path) == 0; }
 
 // The text as JSON, with the box each letter was cut out in
 static char* readLetters(RawImage *img) {
