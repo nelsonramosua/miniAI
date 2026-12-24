@@ -278,8 +278,9 @@ static int layOut(Layout *l, GlyphBox area) {
     // A title above columns hides the gap between them: look above and below the largest gap
     int widest = 0, cut = -1;
     for (int i = 0; i + 1 < n; i++) {
-        int gap = bands[i + 1].y0 - bands[i].y1 - 1;
-        if (gap > widest) { widest = gap; cut = (bands[i].y1 + bands[i + 1].y0) / 2; }
+        int gap = bands[i + 1].y0 - bands[i].y1 - 1, at = (bands[i].y1 + bands[i + 1].y0) / 2;
+        // Of equal gaps the one nearest the middle, or a long page would be cut one line at a time
+        if (gap > widest || (gap == widest && cut >= 0 && abs(2 * at - area.y0 - area.y1) < abs(2 * cut - area.y0 - area.y1))) { widest = gap; cut = at; }
     }
     if (cut >= 0 && widest * 2 >= usual) {
         columns = layOut(l, (GlyphBox){ area.x0, area.y0, area.x1, cut });

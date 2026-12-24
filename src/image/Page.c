@@ -14,6 +14,7 @@
 #define PALE_INK 228         ///< The same on faded prints, where the limit goes up to this
 #define RULE_PALER 30        ///< Printed rules are often paler than writing, by up to this
 #define MAX_COMPONENTS 20000  ///< Most connected shapes looked at on a page
+#define SPECK 6                ///< Smaller shapes, in pixels, are left out once there are very many
 #define SAME_SHEET 0.06f      ///< How much light and colour may change from one block of paper to the next
 #define FAINTEST 30           ///< Ink at least this much darker than paper is made darker still on faded sheets
 #define FULL_INK 130.0f       ///< Faint ink is made darker until it is this much darker than paper
@@ -290,7 +291,9 @@ static void strokesFree(Strokes *s) {
  */
 static int findStrokes(const uint8_t *gray, int width, int height, int ruleInk, int minLength, int maxThickness, Strokes *found) {
     *found = (Strokes){0};
-    int *open = malloc((size_t)height * sizeof(int)), openCount = 0, ok = open != NULL;
+    int *open = malloc((size_t)height * sizeof(int)), openCount = 0;
+    int *first = malloc((size_t)height * sizeof(int)), *after = malloc((size_t)height * sizeof(int));   // open strokes by row
+    int ok = open && first && after;
     for (int x = 0; ok && x <= width; x++) {
         // Close strokes that ended more than two columns ago
         for (int i = 0; i < openCount; ) {
@@ -299,6 +302,12 @@ static int findStrokes(const uint8_t *gray, int width, int height, int ruleInk, 
             open[i] = open[--openCount];
         }
         if (x == width) break;
+        for (int y = 0; y < height; y++) first[y] = -1;
+        for (int i = openCount - 1; i >= 0; i--) {
+            int row = (int)found->items[open[i]].yEnd;
+            after[i] = first[row];
+            first[row] = i;
+        }
         for (int y = 0; ok && y < height; ) {
             if (gray[(size_t)y * width + x] >= ruleInk) { y++; continue; }
             int y0 = y;
@@ -306,10 +315,13 @@ static int findStrokes(const uint8_t *gray, int width, int height, int ruleInk, 
             if (y - y0 > maxThickness) continue;
             float centre = (float)(y0 + y - 1) / 2.0f;
             Stroke *s = NULL;
-            for (int i = 0; i < openCount; i++) {
-                Stroke *o = &found->items[open[i]];
-                if (o->x1 < x && fabsf(o->yEnd - centre) <= 1.5f && (!s || fabsf(o->yEnd - centre) < fabsf(s->yEnd - centre))) s = o;
-            }
+            int chosen = -1;
+            for (int row = maxI(0, (int)centre - 2); row <= minI(height - 1, (int)centre + 2); row++)
+                for (int i = first[row]; i >= 0; i = after[i]) {
+                    Stroke *o = &found->items[open[i]];
+                    float off = fabsf(o->yEnd - centre), least = s ? fabsf(s->yEnd - centre) : 1.5f;
+                    if (o->x1 < x && (off < least || (off == least && (!s || i < chosen)))) { s = o; chosen = i; }
+                }
             if (!s) {
                 if (openCount == height) continue;
                 if (found->count == found->capacity) {
@@ -341,6 +353,8 @@ static int findStrokes(const uint8_t *gray, int width, int height, int ruleInk, 
         }
     }
     free(open);
+    free(first);
+    free(after);
 
     int kept = 0;
     for (int i = 0; ok && i < found->count; i++) {
@@ -672,21 +686,34 @@ static int eraseRules(uint8_t *gray, int width, int height, int side, int ruleIn
     if (!before || findStrokes(gray, width, height, ruleInk, maxI(5, side / 200), maxThickness, &s) != 0) { free(before); return -1; }
     memcpy(before, gray, (size_t)width * height);
 
-    // Strokes come ordered by where they start, so a continuation always comes later
+    // Strokes come ordered by where they start, so a continuation always comes later. They are looked up by the
+    // row in which they start.
+    int *first = malloc((size_t)height * sizeof(int)), *after = malloc(((size_t)s.count + 1) * sizeof(int));
+    if (!first || !after) { free(first); free(after); strokesFree(&s); free(before); return -1; }
+    for (int y = 0; y < height; y++) first[y] = -1;
+    for (int k = s.count - 1; k >= 0; k--) {
+        int row = (int)s.items[k].y[0];
+        after[k] = first[row];
+        first[row] = k;
+    }
     for (int i = 0; i < s.count; i++) {
         Stroke *a = &s.items[i];
         int n = a->x1 - a->x0 + 1, back = minI(n - 1, 60), best = -1;
         float slope = n > 20 ? (a->y[n - 1] - a->y[n - 1 - back]) / (float)back : 0.0f, cost = 1e9f;
         if (fabsf(slope) > 0.05f) slope = 0.0f;
-        for (int k = i + 1; k < s.count && s.items[k].x0 <= a->x1 + reach; k++) {
-            Stroke *b = &s.items[k];
-            int gap = b->x0 - a->x1;
-            if (b->linked || gap < 1) continue;
-            float off = fabsf(b->y[0] - (a->y[n - 1] + slope * (float)gap));
-            if (off <= 2.5f && (float)gap + 8 * off < cost) { cost = (float)gap + 8 * off; best = k; }
-        }
+        int end = (int)a->y[n - 1], away = 4 + (int)(fabsf(slope) * (float)reach);
+        for (int row = maxI(0, end - away); row <= minI(height - 1, end + away); row++)
+            for (int k = first[row]; k >= 0 && s.items[k].x0 <= a->x1 + reach; k = after[k]) {
+                Stroke *b = &s.items[k];
+                int gap = b->x0 - a->x1;
+                if (k <= i || b->linked || gap < 1) continue;
+                float off = fabsf(b->y[0] - (a->y[n - 1] + slope * (float)gap)), price = (float)gap + 8 * off;
+                if (off <= 2.5f && (price < cost || (price == cost && k < best))) { cost = price; best = k; }
+            }
         if (best >= 0) { a->next = best; s.items[best].linked = 1; }
     }
+    free(first);
+    free(after);
     for (int i = 0; i < s.count; i++) {
         if (s.items[i].linked) continue;
         int inked = 0, last = i, longest = 0;
@@ -1071,6 +1098,12 @@ PageText* pageFindText(const Page *page, int *count) {
                     if (!label[to] && page->gray[to] < page->ink) { label[to] = n + 1; stack[top++] = to; }
                 }
         }
+        if (n >= MAX_COMPONENTS / 2 && b.area < SPECK) {   // a noisy page: keep the room for letters
+            for (int y = b.box.y0; y <= b.box.y1; y++)
+                for (int x = b.box.x0; x <= b.box.x1; x++)
+                    if (label[(size_t)y * width + x] == n + 1) label[(size_t)y * width + x] = MAX_COMPONENTS + 1;
+            continue;
+        }
         blobs[n++] = b;
     }
 
@@ -1083,10 +1116,10 @@ PageText* pageFindText(const Page *page, int *count) {
     if (letters == 0) { texts = calloc(1, sizeof(PageText)); goto cleanup; }
     qsort(heights, (size_t)letters, sizeof(int), compareInts);
     int usual = heights[letters * 3 / 5];
-    slot = malloc((MAX_COMPONENTS + 1) * sizeof(int));
+    slot = malloc((MAX_COMPONENTS + 2) * sizeof(int));
     if (!slot) goto cleanup;
     int kept = 0;
-    slot[0] = -1;
+    slot[0] = slot[MAX_COMPONENTS + 1] = -1;
     for (int i = 0; i < n; i++) {
         int h = blobs[i].box.y1 - blobs[i].box.y0 + 1;
         int good = blobs[i].area * 40 >= usual * usual / 2 && h <= 4 * usual;

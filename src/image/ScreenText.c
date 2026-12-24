@@ -12,6 +12,7 @@
 #define PANEL_AREA 4096      ///< Wide or high plain areas this large, in pixels, are background
 #define INK_CONTRAST 40      ///< Difference from the background that makes a letter
 #define MARK_LEVEL 160       ///< On photographs, letters are lighter than this, or as dark
+#define BAND 32              ///< Rows in each of the Bands
 #define MAX_LETTER 160       ///< Height of the tallest letter; taller things are pictures
 
 /** The smaller of two numbers. */
@@ -255,24 +256,80 @@ static int isBlock(const Group *g, int usual) {
     return high > 3 * usual && (wide * 2 > high * 3 || (wide * 2 > high && g->area * 10 > wide * high * 9));
 }
 
+/** Which groups touch each band of rows, so that only near ones are compared. */
+typedef struct {
+    int *first,   /**< Where the list of each band starts in `item`; one more entry at the end */ *item;  ///< Groups, by band, then in their order
+    int count;    ///< Bands
+} Bands;
+
+/** The band of a row. */
+static int bandOf(const Bands *bands, int y) { return maxI(0, minI(bands->count - 1, y / BAND)); }
+
+/** Frees the lists. */
+static void bandsFree(Bands *bands) { free(bands->first); free(bands->item); }
+
+/**
+ * Lists the groups of each band.
+ * @param[out] bands  Free with bandsFree(), also after a failure.
+ * @param groups,n  Groups.
+ * @param reach  A group also counts for the rows this many tenths of its height above and below it.
+ * @return 0, or -1 if out of memory.
+ */
+static int bandsFill(Bands *bands, const Group *groups, int n, int reach) {
+    int last = 0;
+    for (int i = 0; i < n; i++) last = maxI(last, groups[i].box.y1);
+    *bands = (Bands){ .count = last / BAND + 1 };
+    bands->first = calloc((size_t)bands->count + 2, sizeof(int));
+    if (!bands->first) return -1;
+    for (int pass = 0; pass < 2; pass++) {   // count, then fill
+        for (int i = 0; i < n; i++) {
+            GlyphBox b = groups[i].box;
+            int more = heightOf(b) * reach / 10 + (reach > 0);
+            for (int k = bandOf(bands, b.y0 - more); k <= bandOf(bands, b.y1 + more); k++) {
+                if (pass) bands->item[bands->first[k + 1]++] = i;
+                else bands->first[k + 2]++;
+            }
+        }
+        if (pass) break;
+        for (int k = 1; k <= bands->count + 1; k++) bands->first[k] += bands->first[k - 1];
+        bands->item = malloc(((size_t)bands->first[bands->count + 1] + 1) * sizeof(int));
+        if (!bands->item) return -1;
+    }
+    return 0;
+}
+
 /**
  * The letter a mark belongs to: the nearest, so that pieces of an underline do not tie two lines together.
- * @param groups,n  Groups, sorted by their left side.
+ * @param groups  Groups, sorted by their left side.
+ * @param bands  Their bands, four tenths of a letter wider.
  * @param mark  The mark, one of them.
  * @param usual  Usual height of a letter.
  * @return Its number, or -1 if there is none.
  */
-static int letterOf(const Group *groups, int n, int mark, int usual) {
+static int letterOf(const Group *groups, const Bands *bands, int mark, int usual) {
     GlyphBox m = groups[mark].box;
-    int best = -1, nearest = 0;
-    for (int i = 0; i < n && groups[i].box.x0 - m.x1 <= MAX_LETTER; i++) {
+    int best = -1, nearest = 0, band = bandOf(bands, (m.y0 + m.y1) / 2);
+    for (int at = bands->first[band]; at < bands->first[band + 1]; at++) {
+        int i = bands->item[at];
         GlyphBox b = groups[i].box;
+        if (b.x0 - m.x1 > MAX_LETTER) break;
         int aside = maxI(0, maxI(b.x0 - m.x1, m.x0 - b.x1)), above = maxI(0, maxI(b.y0 - m.y1, m.y0 - b.y1));
         if (i == mark || isPicture(&groups[i], usual) || aside * 2 > maxI(heightOf(b), usual) * 3 || !isMarkOf(m, b)) continue;
         int distance = aside + 2 * above;
         if (best < 0 || distance < nearest) { best = i; nearest = distance; }
     }
     return best;
+}
+
+/** Whether two groups belong together. `a` starts no further right than `b`. Not for JOIN_MARKS. */
+static int belong(const Group *a, const Group *b, int usual, Join how) {
+    if (a->isBlock || b->isBlock) return 0;
+    if (how == JOIN_INSIDE) return isInside(a->box, b->box) && !isPicture(a, usual) && !isPicture(b, usual);
+    int gap = b->box.x0 - a->box.x1, high = maxI(heightOf(a->box), heightOf(b->box));
+    // Words may be further apart, above all in code, where a space is as wide as a letter. What stands
+    // above or below is not beside.
+    int most = how == JOIN_WORDS ? 2 * maxI(high, usual) : high;
+    return gap * 4 >= -high && gap <= most && sideBySide(a->box, b->box);
 }
 
 /**
@@ -282,31 +339,23 @@ static int letterOf(const Group *groups, int n, int mark, int usual) {
  * @param parent  Room for n numbers.
  * @param usual  Usual height of a letter.
  * @param how  Which ones to join.
- * @return How many are left.
+ * @return How many are left, or -1 if out of memory.
  */
 static int joinGroups(Group *groups, int n, int *parent, int usual, Join how) {
+    Bands bands;
+    if (bandsFill(&bands, groups, n, how == JOIN_MARKS ? 4 : 0) != 0) { bandsFree(&bands); return -1; }
     for (int i = 0; i < n; i++) parent[i] = i;
-    for (int i = 0; i < n; i++) {
-        if (how == JOIN_MARKS) {
-            int letter = letterOf(groups, n, i, usual);
-            if (letter >= 0) unite(parent, i, letter);
-            continue;
-        }
-        GlyphBox a = groups[i].box;
-        for (int k = i + 1; k < n && groups[k].box.x0 - a.x1 <= 2 * MAX_LETTER; k++) {
-            if (groups[i].isBlock || groups[k].isBlock) continue;
-            GlyphBox b = groups[k].box;
-            if (how == JOIN_INSIDE) {
-                if (isInside(a, b) && !isPicture(&groups[i], usual) && !isPicture(&groups[k], usual)) unite(parent, i, k);
-                continue;
-            }
-            int gap = b.x0 - a.x1, high = maxI(heightOf(a), heightOf(b));
-            // Words may be further apart, above all in code, where a space is as wide as a letter. What stands
-            // above or below is not beside.
-            int most = how == JOIN_WORDS ? 2 * maxI(high, usual) : high;
-            if (gap * 4 >= -high && gap <= most && sideBySide(a, b)) unite(parent, i, k);
-        }
+    for (int i = 0; how == JOIN_MARKS && i < n; i++) {
+        int letter = letterOf(groups, &bands, i, usual);
+        if (letter >= 0) unite(parent, i, letter);
     }
+    for (int band = 0; how != JOIN_MARKS && band < bands.count; band++)
+        for (int p = bands.first[band]; p < bands.first[band + 1]; p++) {
+            const Group *a = &groups[bands.item[p]];
+            for (int q = p + 1; q < bands.first[band + 1] && groups[bands.item[q]].box.x0 - a->box.x1 <= 2 * MAX_LETTER; q++)
+                if (belong(a, &groups[bands.item[q]], usual, how)) unite(parent, bands.item[p], bands.item[q]);
+        }
+    bandsFree(&bands);
     for (int i = 0; i < n; i++) {
         int root = rootOf(parent, i);
         if (root == i) continue;
@@ -383,10 +432,10 @@ TextPiece* findTextPieces(const uint8_t *flat, int width, int height, int *count
     qsort(groups, (size_t)letters, sizeof(Group), byLeft);
     int usual = usualHeight(groups, letters);
     for (int i = 0; i < letters; i++) groups[i].isBlock = isBlock(&groups[i], usual);
-    letters = joinGroups(groups, letters, parent, usual, JOIN_LETTERS);
-    letters = joinGroups(groups, letters, parent, usual, JOIN_MARKS);
-    letters = joinGroups(groups, letters, parent, usual, JOIN_WORDS);
-    letters = joinGroups(groups, letters, parent, usual, JOIN_INSIDE);
+    for (int how = JOIN_LETTERS; how <= JOIN_INSIDE; how++) {
+        letters = joinGroups(groups, letters, parent, usual, (Join)how);
+        if (letters < 0) goto failed;
+    }
     for (int i = 0; i < letters; i++)
         if (heightOf(groups[i].box) >= 5) found[pieces++] = (TextPiece){ .box = groups[i].box };   // not lone specks
     free(regions);
