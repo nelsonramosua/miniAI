@@ -11,8 +11,12 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "../../IO/external/stb_image.h"
 
-/** Orientation tag of a JPEG photograph, 1 (upright) to 8; 1 if there is none. */
-static int jpegOrientation(const char *filename) {
+/** The two bytes of `d` at `p` as a number, in the order that `little` says. For Exif data. */
+#define READ2(p) (little ? (size_t)d[p] | (size_t)d[(p) + 1] << 8 : (size_t)d[p] << 8 | d[(p) + 1])
+/** The four bytes of `d` at `p` as a number, in the order that `little` says. For Exif data. */
+#define READ4(p) (little ? READ2(p) | READ2((p) + 2) << 16 : READ2(p) << 16 | READ2((p) + 2))
+
+int imageJpegOrientation(const char *filename) {
     enum { MOST = 1 << 16 };   // the tag stands in the first segments
     unsigned char *d = malloc(MOST);
     FILE *f = d ? fopen(filename, "rb") : NULL;
@@ -24,8 +28,6 @@ static int jpegOrientation(const char *filename) {
         if (length < 2) break;
         if (d[at + 1] == 0xE1 && end <= size && length >= 16 && memcmp(d + at + 4, "Exif\0\0", 6) == 0) {
             int little = d[tiff] == 'I';
-            #define READ2(p) (little ? (size_t)d[p] | (size_t)d[(p) + 1] << 8 : (size_t)d[p] << 8 | d[(p) + 1])
-            #define READ4(p) (little ? READ2(p) | READ2((p) + 2) << 16 : READ2(p) << 16 | READ2((p) + 2))
             size_t list = READ4(tiff + 4);
             if (list > length || tiff + list + 2 > end) break;
             list += tiff;
@@ -35,8 +37,6 @@ static int jpegOrientation(const char *filename) {
                 size_t value = READ2(entry + 8);
                 if (value >= 1 && value <= 8) found = (int)value;
             }
-            #undef READ2
-            #undef READ4
             break;
         }
         at = end;
@@ -90,7 +90,7 @@ RawImage* imageLoad(const char *filename) {
 
     img->data = stbi_load(filename, &img->width, &img->height, &img->channels, 0);   // 0: as many channels as the file has
     if (!img->data) { fprintf(stderr, "Error loading image: %s\n", filename); free(img); return NULL; }
-    int orientation = jpegOrientation(filename);
+    int orientation = imageJpegOrientation(filename);
     if (orientation != 1) {
         RawImage *upright = imageOriented(img, orientation);
         imageFree(img);

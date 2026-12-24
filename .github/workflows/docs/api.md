@@ -147,7 +147,7 @@ Read the text in an image: a phrase, a screenshot or a photographed page.
 
 ```bash
 ./miniAI recognize [--dataset <type>] [--model <path>] --image <path>
-./miniAI recognize --model IO/models/line_reader.bin --image <path> [--photo] [--json]
+./miniAI recognize --model IO/models/line_reader.bin --image <path> [--photo] [--json] [--pdf <file>]
 ```
 
 With a **line reader**, whole lines are read at once: English and Portuguese, with punctuation and accents, on

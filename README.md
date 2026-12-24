@@ -164,7 +164,8 @@ miniAI/
 │   ├── fonts/, lines/         # Fonts (make fonts) and lines of text (make lines), not in git
 │   ├── models/                # Trained models (.bin), language.bin (make language), words.txt (make words)
 │   ├── configs/               # Best settings found by benchmark
-│   └── external/stb_image.h   # PNG decoder
+│   ├── external/stb_image.h         # Image decoder
+│   └── external/stb_image_write.h   # Image encoder, for PDF documents
 │
 ├── tools/                     # Python, only to prepare data and documentation
 │   ├── downloadFonts.py       # Fonts for training, listed in googleFonts.tsv (make fonts)
@@ -552,9 +553,13 @@ The real photographs are from [CORD](https://github.com/clovaai/cord) (Park et a
 says, then:
 
 ```bash
-python3 tools/realLines.py --cord IO/real/cord --textocr IO/real/textocr
+python3 tools/realLines.py --cord IO/real/cord --textocr IO/real/textocr   # see its help for two more collections
 python3 tools/generateLines.py --train 480000 --real IO/lines/real
 ```
+
+`tools/shrinkModel.py` makes the file of a trained line reader four times smaller, about 1 MB, by storing its weights in
+8 bits. On receipts, book pages and web pages it reads as well as before. The demo, the releases and the Docker image use
+such a file; to train further, use the large one.
 
 Character error rate with the language model and the list of known words, in fonts and sites never used for training:
 
@@ -618,6 +623,15 @@ page goes into a file of its own, such as `texts/paper.pdf-002.txt`:
 Pages of PDF documents are drawn with `pdftoppm`, from Poppler (`apt install poppler-utils`, `brew install poppler`).
 With `--json`, each image takes one row that starts with its `file` and `page`. If an image cannot be read, the others
 still are, and the exit code is 1.
+
+**PDF documents that can be searched:** with `--pdf`, the images or pages become one PDF document with the text that was
+read lying on them, invisible, so that it can be searched, selected and copied:
+
+```bash
+./miniAI recognize --model IO/models/line_reader.bin --image scans/ --pdf scans.pdf
+```
+
+JPEG photographs are stored as they are. The text is then not printed; add `--output` or `--json` to have it as well.
 
 **Pages on their side or upside down** are noticed and turned. This takes several times as long, but only for them and
 for images that are hard to read.
@@ -776,6 +790,7 @@ docker run --rm nelsonramosua/miniai help
 --model-type <type> feedforward or cnn (default: cnn for alpha PNG, feedforward otherwise)
 --image <path>...   Image file; recognize with a line reader takes several, folders and PDF documents
 --output <folder>   recognize, line reader: write the text of each image into a file there
+--pdf <file>        recognize, line reader: write a PDF of the images whose text can be searched and copied
 --photo             recognize: treat the image as a photograph of a page (default: decided from the image)
 --json              recognize, line reader: text, places and confidence as JSON
 --split <fonts>     Fonts for test and eval: train, val, test, all (default: val)
@@ -832,7 +847,7 @@ Read the text in an image. The line reader reads much better than the models for
 
 ```bash
 ./miniAI recognize [--dataset <type>] --image <path>
-./miniAI recognize --model IO/models/line_reader.bin --image <path> [--photo] [--json]
+./miniAI recognize --model IO/models/line_reader.bin --image <path> [--photo] [--json] [--pdf <file>]
 ```
 
 #### help
@@ -858,7 +873,7 @@ miniAI includes a standalone unit test binary that verifies the correctness of a
 make unit-tests
 ```
 
-The suite has 402 checks:
+The suite has 417 checks:
 
 | Part | What is tested |
 |---|---|

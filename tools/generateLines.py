@@ -101,6 +101,7 @@ NEIGHBOUR_SHARE = 0.06    # with a slice of the line above or below
 STRUCK_SHARE = 0.02       # as old prices
 PICTURE_SHARE = 0.06      # over a picture
 WORN_SHARE = 0.1          # of the photographed ones, as printed by a worn thermal printer
+GRID_SHARE = 0.25         # of short photographed ones, in the cell of a table
 RARE_SHARE = 0.025        # of the words, chosen for a character that is seldom seen otherwise
 RARE = "ÜÔÂüôÕÀÊâ~£à"
 # Icons that show letters or look like a character
@@ -444,7 +445,7 @@ def formula_text(rng):
 
 
 def random_text(rng):
-    if rng.random() < 0.08:
+    if rng.random() < 0.1:
         return short_text(rng)
     portuguese = rng.random() < 0.45
     words = [random_word(rng, portuguese) for _ in range(rng.choice((1, 1, 2, 2, 3, 3, 4, 5, 6)))]
@@ -582,6 +583,21 @@ def framed(image, size, ink, paper, rng):
     return out
 
 
+def in_cell(mask, size, rng):
+    """Short text with lines of a table around it, some of them only in part."""
+    side = lambda: round(size * rng.uniform(0.25, 1.2))
+    left, above, right, below = side(), max(1, side() // 2), side(), max(1, side() // 2)
+    out = Image.new("L", (mask.width + left + right, mask.height + above + below), 0)
+    out.paste(mask, (left, above))
+    draw, thick, shade = ImageDraw.Draw(out), max(1, round(size * rng.uniform(0.04, 0.12))), rng.randint(120, 255)
+    for upright, at in ((1, 0), (1, out.width - thick), (0, 0), (0, out.height - thick)):
+        if rng.random() < (0.5 if upright else 0.25):
+            length = out.height if upright else out.width
+            part = (0, length) if rng.random() < 0.6 else sorted((rng.randint(0, length), rng.randint(0, length)))
+            draw.rectangle((at, part[0], at + thick - 1, part[1]) if upright else (part[0], at, part[1], at + thick - 1), fill=shade)
+    return out
+
+
 def draw_line(text, font_path, rng, low=frozenset(), icons=None):
     """One line as a grayscale crop.
 
@@ -690,6 +706,8 @@ def draw_line(text, font_path, rng, low=frozenset(), icons=None):
     box = (max(0, int(box[0] - pads[0])), max(0, int(box[1] - pads[1])),
            min(mask.width, int(box[2] + pads[2])), min(mask.height, int(box[3] + pads[3])))
     mask = mask.crop(box)
+    if camera and text and len(text) < 8 and rng.random() < GRID_SHARE:
+        mask = in_cell(mask, size * zoom, rng)
     if zoom > 1:
         stretch = rng.uniform(0.85, 1.15) if rng.random() < 0.3 else 1.0
         mask = mask.resize((max(4, round(mask.width * stretch / zoom)), max(6, round(mask.height / zoom))), Image.BOX)

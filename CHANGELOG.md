@@ -9,6 +9,9 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- `recognize --pdf <file>` writes a PDF document of the images whose text can be searched, selected and copied.
+- `tools/shrinkModel.py` stores the weights of a line reader in 8 bits, in a quarter of the room. The model of the demo, the releases and the Docker image is now 1 MB.
+- `tools/realLines.py` also cuts lines out of WildReceipt (receipts) and BRESSAY (handwritten essays), and `tools/generateLines.py` draws short text in the cells of tables.
 - Demo page: opens PDF documents, page by page (`make web-pdf`).
 - `recognize` reads several images, folders and PDF documents, and `--output` writes the text of each into a file.
 - Pages on their side or upside down are turned by themselves.

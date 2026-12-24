@@ -329,7 +329,7 @@ int testPhotographedPage(void) {
     float sure[] = { 1.0f };
     GlyphBox part = { 1, 2, 30, 14 };
     TextEdges edges = { .x = { 1 }, .top = { 2 }, .lowerX = { 3 }, .bottom = { 14 } };
-    TextLine line = { word, sure, part, &part, 1, &edges };
+    TextLine line = { .text = word, .confidence = sure, .box = part, .parts = &part, .partCount = 1, .edges = &edges };
     char *json = textLinesToJson(&line, 1, 40, 20);
     EXPECT(json && strstr(json, "\"parts\": [[1, 2, 30, 13]], \"edges\": [[[1, 2, 3, 14], [0, 0, 0, 0],") && strstr(json, "[0, 0, 0, 0]]]}\n]}"), "edges of text on a photograph as JSON");
     free(json);

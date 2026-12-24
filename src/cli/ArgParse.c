@@ -37,6 +37,7 @@ void printUsage(const char *progName) {
     printf("  --image <path>      Path to image file (optional for test, required for recognize)\n");
     printf("                      recognize with a line reader takes several, folders and PDF documents too\n");
     printf("  --output <folder>   recognize, line reader: write the text of each image into a file there\n");
+    printf("  --pdf <file>        recognize, line reader: write a PDF of the images whose text can be searched and copied\n");
     printf("  --photo             recognize: treat the image as a photograph of a page; by default, decided from the image\n");
     printf("                      first. Line reader only. Leave it out for screenshots.\n");
     printf("  --split <fonts>     Fonts used by test and eval: train, val, test, all (default: val)\n");
@@ -267,6 +268,8 @@ CommandArgs parseArgs(int argc, char **argv) {
             // recognize takes several; words that older versions took alone keep their meaning
             while (args.command == CMD_RECOGNIZE && i < argc && argv[i][0] != '-' && strcmp(argv[i], "digits") != 0 &&
                    strcmp(argv[i], "alpha") != 0 && strcmp(argv[i], "run") != 0) { args.imageCount++; i++; }
+        } else if (strcmp(argv[i], "--pdf") == 0 && i + 1 < argc) {
+            args.pdfFile = argv[i + 1]; i += 2;
         } else if (strcmp(argv[i], "--output") == 0 && i + 1 < argc) {
             args.outputFolder = argv[++i]; i++;
         } else if (strcmp(argv[i], "--config") == 0 && i + 1 < argc) {
@@ -412,6 +415,10 @@ CommandArgs parseArgs(int argc, char **argv) {
     }
     if (args.outputFolder && args.command != CMD_RECOGNIZE) {
         fprintf(stderr, "Error: --output only applies to recognize\n");
+        args.command = CMD_INVALID;
+    }
+    if (args.pdfFile && args.command != CMD_RECOGNIZE) {
+        fprintf(stderr, "Error: --pdf only applies to recognize\n");
         args.command = CMD_INVALID;
     }
     if (args.command == CMD_RECOGNIZE && !args.imageFile) {

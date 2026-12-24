@@ -24,13 +24,15 @@ typedef enum {
 #define MODEL_MAGIC 0x4D494E49      ///< "MINI" in ASCII
 /** Version of the file format; files of any other are refused. */
 #define MODEL_FILE_VERSION 3
+/** The same with weights of 8 bits, made by tools/shrinkModel.py: a scale for each row of a matrix, then its values. */
+#define MODEL_FILE_SMALL 4
 /** Bytes of a character map, with the zero at its end. */
 #define MODEL_CHARMAP_MAX 256
 
 /** Start of a .bin file. The layers and weights follow, so a file describes itself completely. */
 typedef struct {
     uint32_t magic;                     ///< MODEL_MAGIC
-    int32_t version;                    ///< MODEL_FILE_VERSION
+    int32_t version;                    ///< MODEL_FILE_VERSION or MODEL_FILE_SMALL
     int32_t type;                       ///< ModelType, for display
     int32_t preprocess;                 ///< PREPROCESS_VERSION of the training images, 0 = raw data
     int32_t numLayers;                  ///< How many LayerSpec follow

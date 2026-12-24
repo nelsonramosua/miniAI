@@ -8,6 +8,7 @@
 #include "../../../headers/dataset/Metrics.h"
 #include "../../../headers/dataset/TestUtils.h"
 #include "../../../headers/core/ModelInterface.h"
+#include "../../../headers/core/SearchablePdf.h"
 #include "../../../headers/core/models/LineReader.h"
 #include "../../../headers/utils/TextEncoding.h"
 #include "../../../headers/image/ImageLoader.h"
@@ -27,6 +28,7 @@ typedef struct {
     BaseModel *model;         ///< Line reader
     Arena *scratch;           ///< Working memory
     int many;                 ///< Whether results say which image they are of
+    SearchablePdf *pdf;       ///< Document for --pdf, or NULL
     char **written;           ///< Files written so far, so that none is overwritten by another image
     int writtenCount;         ///< How many
 } Job;
@@ -125,8 +127,17 @@ static int recognizeLines(const Input *input, void *context) {
     TextLine *lines = job->args->photo ? lineReaderReadPhoto(job->model, img, job->scratch, &count)
                                        : lineReaderReadAny(job->model, img, job->scratch, &count);
     if (!lines) { fprintf(stderr, "Error: Could not read %s\n", input->source); imageFree(img); return -1; }
+    // With --pdf, the text goes nowhere else unless asked for
+    if (job->pdf && !job->args->outputFolder && !job->args->json) {
+        int failed = pdfAddPage(job->pdf, img, input->file, input->page ? INPUT_PDF_DPI : 0, lines, count);
+        if (failed) fprintf(stderr, "Error: Could not add %s to the PDF\n", input->source);
+        textLinesFree(lines, count);
+        imageFree(img);
+        return failed;
+    }
     FILE *out = job->args->outputFolder ? openOutput(job, input) : stdout;
     int failed = !out;
+    if (job->pdf && pdfAddPage(job->pdf, img, input->file, input->page ? INPUT_PDF_DPI : 0, lines, count) != 0) failed = 1;
     if (out) {
         failed = (job->args->json ? printJson(job, input, out, lines, count, img) : printText(job, input, out, lines, count)) != 0;
         int lost = out == stdout ? fflush(out) != 0 : (ferror(out) != 0) | (fclose(out) != 0);
@@ -138,6 +149,12 @@ static int recognizeLines(const Input *input, void *context) {
     return failed ? -1 : 0;
 }
 
+/** Whether two names are of the same file, which exists. */
+static int sameFile(const char *a, const char *b) {
+    struct stat x, y;
+    return stat(a, &x) == 0 && stat(b, &y) == 0 && x.st_dev == y.st_dev && x.st_ino == y.st_ino;
+}
+
 /** Reads all images with a line reader. @return 0, or 1 if any could not be read. */
 static int recognizeAll(const CommandArgs *args, BaseModel *model, Arena *scratch) {
     if (args->outputFolder && mkdir(args->outputFolder, 0755) != 0 && errno != EEXIST) {
@@ -145,10 +162,18 @@ static int recognizeAll(const CommandArgs *args, BaseModel *model, Arena *scratc
         return 1;
     }
     Job job = { .args = args, .model = model, .scratch = scratch, .many = inputsAreMany(args->images, args->imageCount) };
+    for (int i = 0; args->pdfFile && i < args->imageCount; i++)
+        if (sameFile(args->pdfFile, args->images[i])) {
+            fprintf(stderr, "Error: --pdf would write over %s, which is to be read\n", args->images[i]);
+            return 1;
+        }
+    if (args->pdfFile && !(job.pdf = pdfCreate(args->pdfFile))) return 1;
     int failed = inputsRead(args->images, args->imageCount, recognizeLines, &job);
     if (failed && job.many) fprintf(stderr, "Error: %d could not be read\n", failed);
     for (int i = 0; i < job.writtenCount; i++) free(job.written[i]);
     free(job.written);
+    if (job.pdf && pdfClose(job.pdf) != 0) failed = 1;
+    else if (job.pdf && !args->json) printf("%s\n", args->pdfFile);
     return failed != 0;
 }
 
@@ -187,9 +212,9 @@ int cmdRecognize(const CommandArgs *args) {
         return failed;
     }
     int many = inputsAreMany(args->images, args->imageCount);
-    if (args->json || args->photo || args->outputFolder || many) {
+    if (args->json || args->photo || args->outputFolder || args->pdfFile || many) {
         fprintf(stderr, "Error: %s needs a line reader model (train --lines)\n",
-                args->json ? "--json" : args->photo ? "--photo" : args->outputFolder ? "--output" : "reading several images or a PDF");
+                args->json ? "--json" : args->photo ? "--photo" : args->outputFolder ? "--output" : args->pdfFile ? "--pdf" : "reading several images or a PDF");
         arenaFree(perm);
         arenaFree(scratch);
         return 1;

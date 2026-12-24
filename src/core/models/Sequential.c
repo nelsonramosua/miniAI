@@ -174,7 +174,7 @@ static FILE* openModelFile(const char *filename, ModelHeader *header, LayerSpec 
     if (!f) { fprintf(stderr, "Error: Could not open %s\n", filename); return NULL; }
 
     if (fread(header, sizeof(*header), 1, f) != 1 || header->magic != MODEL_MAGIC ||
-        header->version != MODEL_FILE_VERSION) {
+        (header->version != MODEL_FILE_VERSION && header->version != MODEL_FILE_SMALL)) {
         fprintf(stderr, "Error: %s is not a model of this miniAI version; train it again\n", filename);
     } else if (header->numLayers < 1 || header->numLayers > SEQ_MAX_LAYERS ||
                header->charMap[sizeof(header->charMap) - 1] != '\0' ||
@@ -188,17 +188,39 @@ static FILE* openModelFile(const char *filename, ModelHeader *header, LayerSpec 
 }
 
 /**
+ * Reads a matrix of 8 bit weights: the scale of each row, then the values.
+ * @param[out] t  The matrix.
+ * @param f  File, at the first scale.
+ * @return Whether all could be read.
+ */
+static int readSmall(Tensor *t, FILE *f) {
+    size_t rows = (size_t)t->rows, cols = (size_t)t->cols;
+    float *scale = malloc(rows * sizeof(float));
+    int8_t *row = malloc(cols);
+    int ok = scale && row && fread(scale, sizeof(float), rows, f) == rows;
+    for (size_t r = 0; ok && r < rows; r++) {
+        ok = fread(row, 1, cols, f) == cols;
+        for (size_t c = 0; ok && c < cols; c++) t->data[r * cols + c] = scale[r] * (float)row[c];
+    }
+    free(scale);
+    free(row);
+    return ok;
+}
+
+/**
  * Reads all the weights, checks that nothing follows them, and closes the file.
  * @param m  Model with the layers of the file.
  * @param f  File from openModelFile(). Closed in any case.
+ * @param small  1 if its matrices have 8 bit weights.
  * @param filename  For the message.
  * @return 0 on success, -1 with a message if the file is damaged.
  */
-static int readWeights(SequentialModel *m, FILE *f, const char *filename) {
+static int readWeights(SequentialModel *m, FILE *f, int small, const char *filename) {
     int ok = 1;
     for (int i = 0; ok && i < m->numParams; i++) {
-        size_t n = (size_t)m->params[i].value->rows * (size_t)m->params[i].value->cols;
-        ok = fread(m->params[i].value->data, sizeof(float), n, f) == n;
+        Tensor *t = m->params[i].value;
+        size_t n = (size_t)t->rows * (size_t)t->cols;
+        ok = small && t->rows > 1 && t->cols > 1 ? readSmall(t, f) : fread(t->data, sizeof(float), n, f) == n;
     }
     ok = ok && fgetc(f) == EOF;
     fclose(f);
@@ -221,7 +243,7 @@ static int seqLoad(BaseModel *self, const char *filename) {
         fclose(f);
         return -1;
     }
-    return readWeights(m, f, filename);
+    return readWeights(m, f, header.version == MODEL_FILE_SMALL, filename);
 }
 
 /**
@@ -254,7 +276,7 @@ BaseModel* modelOpen(Arena *arena, const char *filename) {
     }
     model->preprocess = header.preprocess;
     memcpy(model->charMap, header.charMap, sizeof(model->charMap));
-    return readWeights((SequentialModel*)model, f, filename) == 0 ? model : NULL;
+    return readWeights((SequentialModel*)model, f, header.version == MODEL_FILE_SMALL, filename) == 0 ? model : NULL;
 }
 
 // ============================================================================
