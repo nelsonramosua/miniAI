@@ -318,11 +318,11 @@ static uint8_t* transpose(const uint8_t *in, int width, int height) {
 
 // Lines that are parallel on paper meet in one point of the photograph, so their slope depends
 // linearly on their height: slope = base - bend * intercept, measured from the centre.
-static void fitSlopes(const Strokes *strokes, int width, int height, float *base, float *bend) {
+static int fitSlopes(const Strokes *strokes, int width, int height, float *base, float *bend) {
     int n = 0;
     float (*line)[3] = malloc((size_t)(strokes->count + 1) * sizeof(*line));   // slope, intercept, weight
     *base = *bend = 0.0f;
-    if (!line) return;
+    if (!line) return 0;
     for (int i = 0; i < strokes->count; i++) {
         const Stroke *s = &strokes->items[i];
         int length = s->x1 - s->x0 + 1;
@@ -365,6 +365,7 @@ static void fitSlopes(const Strokes *strokes, int width, int height, float *base
     *base = a;
     *bend = b;
     free(line);
+    return n;
 }
 
 // The slope at which the ink falls into the clearest rows, for sheets without rules. Returns `rules`, the
@@ -406,8 +407,7 @@ static int straighten(Page *page, int byText) {
     if (fabsf(text - across) > 0.01f) { across = text; acrossBend = 0.0f; }
     uint8_t *turned = transpose(page->gray, width, height);
     if (!turned || findStrokes(turned, height, width, page->ink + RULE_PALER, maxI(16, side / 15), maxI(4, side / 200), &strokes) != 0) { free(turned); return -1; }
-    fitSlopes(&strokes, height, width, &down, &downBend);
-    int uprights = strokes.count;
+    int uprights = fitSlopes(&strokes, height, width, &down, &downBend);
     strokesFree(&strokes);
     free(turned);
     if (uprights < 2) { down = -across; downBend = 0.0f; }   // assume a plain rotation
@@ -424,7 +424,7 @@ static int straighten(Page *page, int byText) {
         left = fminf(left, X); right = fmaxf(right, X); top = fminf(top, Y); bottom = fmaxf(bottom, Y);
     }
     int outW = (int)(right - left) + 1, outH = (int)(bottom - top) + 1;
-    if (outW > 2 * width || outH > 2 * height) return 0;
+    if ((double)outW * outH > 4.0 * width * height) return 0;
     uint8_t *out = malloc((size_t)outW * (size_t)outH);
     if (!out) return -1;
     #pragma omp parallel for schedule(static)

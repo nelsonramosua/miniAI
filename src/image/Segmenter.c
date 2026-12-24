@@ -564,8 +564,8 @@ static Component* splitWideComponents(Component *comps, int *count, const uint8_
         int py0 = comps[i].y0;
         int py1 = comps[i].y1;
 
+        int leftBound = px0;
         for (int p = 0; p < numParts; p++) {
-            int leftBound = px0 + p * partWidth;
             int rightBound = (p == numParts - 1) ? comps[i].x1 : px0 + (p + 1) * partWidth - 1;
 
             // Find best cut point in the boundary region (look for minimum ink)
@@ -625,9 +625,7 @@ static Component* splitWideComponents(Component *comps, int *count, const uint8_
             }
 
             // Next part starts after cut
-            if (p < numParts - 1) {
-                leftBound = rightBound + 1;
-            }
+            leftBound = rightBound + 1;
         }
     }
 
