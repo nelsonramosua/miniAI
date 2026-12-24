@@ -32,6 +32,9 @@ RawImage* imageLoad(const char *filename);
  */
 RawImage* imageOriented(const RawImage *img, int orientation);
 
+/** How a JPEG photograph lies, as its Exif data says, for imageOriented(); 1 if it does not say or is no JPEG. */
+int imageJpegOrientation(const char *filename);
+
 /** Frees image memory. NULL is allowed. */
 void imageFree(RawImage *img);
 

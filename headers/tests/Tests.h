@@ -42,6 +42,8 @@ int testLineImages(void);
 int testReadLines(void);
 int testTrainLines(void);
 int testTurnedPages(void);
+int testSmallModelFile(void);
+int testSearchablePdf(void);
 
 // LanguageTests.c: known words and the language model
 int testWords(void);

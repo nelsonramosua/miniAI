@@ -15,6 +15,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+/** Environment variables of this program, passed on to pdftoppm. */
 extern char **environ;
 
 /** Whether a name ends in one of the endings, in small or capital letters. The list ends with NULL. */
@@ -24,6 +25,7 @@ static int endsIn(const char *name, const char *const *endings) {
     return 0;
 }
 
+/** Whether a name ends in .pdf. */
 static int isPdf(const char *name) { return endsIn(name, (const char *const[]){ ".pdf", NULL }); }
 
 /** For scandir(): images and PDF documents that are not hidden. */
@@ -32,6 +34,7 @@ static int isReadable(const struct dirent *entry) {
            (isPdf(entry->d_name) || endsIn(entry->d_name, (const char *const[]){ ".png", ".jpg", ".jpeg", ".bmp", ".gif", NULL }));
 }
 
+/** Whether a path is a folder. Links to one count. */
 static int isFolder(const char *path) {
     struct stat s;
     return stat(path, &s) == 0 && S_ISDIR(s.st_mode);
@@ -54,7 +57,9 @@ static int drawPages(const char *pdf, const char *folder) {
     char *prefix = inFolder(folder, "page"), *path = inFolder(".", pdf);
     if (!prefix || !path) { free(prefix); free(path); fprintf(stderr, "Error: Out of memory\n"); return -1; }
     // A name that starts with a dash would be taken for an option
-    char *command[] = { "pdftoppm", "-r", "200", "-png", pdf[0] == '-' ? path : (char*)pdf, prefix, NULL };
+    char dpi[16];
+    snprintf(dpi, sizeof(dpi), "%d", INPUT_PDF_DPI);
+    char *command[] = { "pdftoppm", "-r", dpi, "-png", pdf[0] == '-' ? path : (char*)pdf, prefix, NULL };
     pid_t child;
     int status = 0, failed = posix_spawnp(&child, command[0], NULL, NULL, command, environ);
     if (!failed) while (waitpid(child, &status, 0) < 0 && errno == EINTR) { }
@@ -91,6 +96,7 @@ static int readPdf(const char *pdf, InputReader read, void *context) {
     return failed;
 }
 
+/** Reads an image or all pages of a document. @return How many could not be read. */
 static int readFile(const char *path, InputReader read, void *context) {
     if (isPdf(path)) return readPdf(path, read, context);
     return read(&(Input){ .file = path, .source = path }, context) != 0;

@@ -5,6 +5,8 @@
 #ifndef INPUTS_H
 #define INPUTS_H
 
+#define INPUT_PDF_DPI 200   ///< Pixels per inch that the pages of PDF documents are drawn with
+
 /** An image to read. */
 typedef struct {
     const char *file;    ///< Image file to open

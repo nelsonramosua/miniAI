@@ -79,6 +79,7 @@ typedef struct {
     float *confidence;    ///< one per character
     GlyphBox box;         ///< in pixels, both corners included
     GlyphBox *parts;      ///< the stretches of text in it, such as the columns of a table, left to right
+    int *starts;          ///< where in `text` that of each part starts
     int partCount;        ///< Number of parts
     TextEdges *edges;     ///< of each part, only on photographs; otherwise NULL
 } TextLine;

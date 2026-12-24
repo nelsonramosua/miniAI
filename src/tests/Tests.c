@@ -37,6 +37,8 @@ int runAllTests(void) {
     testLineImages();
     testTrainLines();
     testTurnedPages();
+    testSmallModelFile();
+    testSearchablePdf();
     testFadedSheets();
     testScreenPieces();
     testPhotographedPage();

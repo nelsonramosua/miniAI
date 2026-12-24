@@ -46,6 +46,7 @@ typedef struct {
     char *const *images;       ///< recognize: all that --image names, files and folders
     int imageCount;            ///< How many
     const char *outputFolder;  ///< recognize: write the text of each image into this folder
+    const char *pdfFile;       ///< recognize: write a PDF document of the images whose text can be searched
     const char *configFile;    ///< Path to config file
     
     DatasetSplit split;        ///< Which fonts test/eval measure (default: validation)

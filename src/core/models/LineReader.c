@@ -196,7 +196,8 @@ static float trust(const Candidate *c) {
 /** Pieces of text to read: places on a page, or images of their own. */
 typedef struct {
     const uint8_t *page;      ///< Page, dark on light, or NULL to use `texts`
-    int width, height;        ///< Its size
+    int width;                ///< Of the page, in pixels
+    int height;               ///< Of the page, in pixels
     const GlyphBox *boxes;    ///< The pieces on the page
     PageText *texts;          ///< Images of one piece each. Changed by reading
     int sloping;              ///< 1 if the lines on the page may slope a little
@@ -410,8 +411,12 @@ static TextLine* composeLines(Candidates *all, int width, int height, int *count
         GlyphBox *parts = realloc(line->parts, (size_t)(line->partCount + 1) * sizeof(GlyphBox));
         if (!parts) { all->failed = 1; break; }
         line->parts = parts;
-        line->parts[line->partCount++] = c->box;
+        int *starts = realloc(line->starts, (size_t)(line->partCount + 1) * sizeof(int));
+        if (!starts) { all->failed = 1; break; }
+        line->starts = starts;
+        line->parts[line->partCount] = c->box;
         all->failed = append(line, ' ', c->text, c->sure) != 0;
+        if (!all->failed) line->starts[line->partCount++] = (int)(strlen(line->text) - strlen(c->text));
     }
     for (int i = 0; i < all->count; i++) { free(all->items[i].text); free(all->items[i].sure); }
     free(all->items);
@@ -439,7 +444,7 @@ TextLine* lineReaderReadLines(BaseModel *model, const RawImage *img, Arena *scra
 }
 
 void textLinesFree(TextLine *lines, int count) {
-    for (int i = 0; lines && i < count; i++) { free(lines[i].text); free(lines[i].confidence); free(lines[i].parts); free(lines[i].edges); }
+    for (int i = 0; lines && i < count; i++) { free(lines[i].text); free(lines[i].confidence); free(lines[i].parts); free(lines[i].starts); free(lines[i].edges); }
     free(lines);
 }
 
