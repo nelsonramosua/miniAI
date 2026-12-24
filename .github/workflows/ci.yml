@@ -31,22 +31,17 @@ jobs:
   build-and-test:
     name: Build & Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # GitHub often has no macOS machine free. A failure there shows on the job, but does not fail the pipeline
-    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
         include:
           - os: ubuntu-latest
             cc: gcc
             cxx: g++
-          - os: macos-latest
-            cc: gcc
-            cxx: g++
     
-    steps:
+    steps: &build-steps
     - name: Checkout code
       uses: actions/checkout@v4
     
@@ -153,6 +148,22 @@ jobs:
         echo "Build completed successfully!"
         echo "Executable size: $(ls -lh miniAI | awk '{print $5}')"
         echo "Model count: $(ls -1 IO/models/*.bin 2>/dev/null | wc -l)"
+
+  # The same on macOS, in a job that no other waits for: GitHub often has no such machine free
+  build-macos:
+    name: Build & Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    
+    strategy:
+      matrix:
+        os: [macos-latest]
+        include:
+          - os: macos-latest
+            cc: gcc
+            cxx: g++
+    
+    steps: *build-steps
 
   # Job 2: Code Quality Checks
   code-quality:
