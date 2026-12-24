@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <math.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -164,7 +165,7 @@ static void writePixels(SearchablePdf *pdf, int number, const RawImage *img) {
     Bytes jpeg = {0};
     int length = 0, w = img->width, h = img->height, c = img->channels;
     const char *colours = c == 1 ? "DeviceGray" : "DeviceRGB";
-    unsigned char *png = stbi_write_png_to_mem(img->data, w * c, w, h, c, &length);
+    unsigned char *png = stbi_write_png_to_mem(img->data, (ptrdiff_t)w * c, w, h, c, &length);
     // One IDAT chunk follows the signature (8 bytes) and the header (25); its data is what PDF calls Flate with PNG predictors
     size_t size = png && length > 57 ? (size_t)png[33] << 24 | (size_t)png[34] << 16 | (size_t)png[35] << 8 | png[36] : 0;
     if (!png || size + 57 > (size_t)length) { pdf->failed = 1; STBIW_FREE(png); return; }
