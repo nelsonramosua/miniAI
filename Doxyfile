@@ -1,0 +1,29 @@
+# Reference of the C sources, built by `make docs` in docs/html
+
+PROJECT_NAME           = miniAI
+PROJECT_BRIEF          = "Neural network and OCR engine in pure C"
+OUTPUT_DIRECTORY       = docs
+
+INPUT                  = README.md AIHeader.h miniAI.c headers src
+FILE_PATTERNS          = *.h *.c
+RECURSIVE              = YES
+# Third-party code is in IO, which is not an input. Tests document themselves
+EXCLUDE                = src/tests headers/tests
+# Links and pictures outside the inputs, and a name that looks like a command
+FILTER_PATTERNS        = *.md="sed -e 's|(\.github/|(https://github.com/nelsonramosua/miniAI/blob/main/.github/|' -e 's|\.github/workflows/docs/diagrams/|../../.github/workflows/docs/diagrams/|' -e 's|\[@|[\\@|'"
+USE_MDFILE_AS_MAINPAGE = README.md
+
+OPTIMIZE_OUTPUT_FOR_C  = YES
+JAVADOC_AUTOBRIEF      = YES
+EXTRACT_STATIC         = YES
+
+QUIET                  = YES
+WARNINGS               = YES
+WARN_IF_UNDOCUMENTED   = YES
+WARN_IF_DOC_ERROR      = YES
+WARN_NO_PARAMDOC       = NO
+
+GENERATE_HTML          = YES
+GENERATE_LATEX         = NO
+HTML_TIMESTAMP         = NO
+HAVE_DOT               = NO

@@ -279,6 +279,10 @@ language:
 diagrams:
 	$(PYTHON) tools/drawDiagrams.py
 
+# Reference of the C code, from its comments (needs Doxygen), in docs/html
+docs:
+	doxygen Doxyfile
+
 train-lines: $(TARGET)
 	./$(TARGET) train --lines $(IODIR)/lines
 
@@ -383,6 +387,7 @@ help:
 	@echo ""
 	@echo "Info targets:"
 	@echo "  make structure   - Show directory structure"
+	@echo "  make docs        - Build the code reference in docs/html (needs Doxygen)"
 	@echo "  make loc         - Count lines of code"
 	@echo "  make help        - Show help"
 	@echo ""
@@ -395,7 +400,7 @@ help:
 	@echo "  ./miniAI recognize --model IO/models/alpha_brain_png.bin --image phrase.png"
 	@echo ""
 
-.PHONY: fonts lines words language diagrams train-lines all clean clean-models clean-configs clean-all rebuild run unit-tests version \
+.PHONY: fonts lines words language diagrams docs train-lines all clean clean-models clean-configs clean-all rebuild run unit-tests version \
 	train train-static-digits train-static train-png train-png-digits \
 	train-resume-static train-resume-static-digits train-resume-png train-resume-png-digits \
 	test test-static test-static-digits test-png test-png-digits test-image test-image-digits \

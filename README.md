@@ -234,6 +234,9 @@ make clean-all
 # Complete rebuild
 make rebuild
 
+# Build the code reference in docs/html (needs Doxygen)
+make docs
+
 # View help
 make help
 ```
