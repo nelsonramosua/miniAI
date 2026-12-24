@@ -108,17 +108,18 @@ Oriented Gradients, normalized over blocks of 2×2 cells):
 ./miniAI eval --data --features hog
 ```
 
-Right letters on the test fonts, average of two trainings:
+Averages of six trainings each, on the test fonts:
 
-| | All training letters (6,876) | One in eight |
-|---|---|---|
-| Feedforward, pixels | 83.7% | 78.4% |
-| Feedforward, HOG | 87.2% | 83.1% |
-| CNN, pixels | 86.9% | 80.5% |
+| | Right letters | Ignoring case | Wrong characters in phrases | Right letters, trained on one in eight |
+|---|---|---|---|---|
+| Feedforward, pixels | 85.3% | 91.0% | 12.8% | 79.7% |
+| Feedforward, HOG | 87.2% | 92.9% | 15.9% | 82.1% |
+| CNN, pixels | 85.6% | 91.8% | 13.1% | 80.5% |
 
-So HOG gives a plain network about what a CNN learns by itself, and more when there is little to learn from. The CNN needs
-far fewer weights: 49,790 instead of 935,486. On the built-in digits of 5×5 pixels HOG does not help: there are hardly any
-edges, and noise spoils it.
+So HOG reads single letters better, above all when there is little to learn from, but phrases worse. Use it for letters
+that are already apart; the default stays on pixels. It also makes the network larger: 935,486 weights, against 163,390
+on pixels and 49,790 in the CNN. On the built-in digits of 5×5 pixels it does not help: there are hardly any edges, and
+noise spoils it.
 
 The histograms are the first layer of the network, so the model file says that it uses them, and commands given `--model`
 need no `--features`.

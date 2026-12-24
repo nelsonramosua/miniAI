@@ -104,7 +104,7 @@ void printUsage(const char *progName) {
     printf("Feature Modes:\n");
     printf("  raw           Use raw pixel values (default)\n");
     printf("  hog           Show the network which way edges run (Histogram of Oriented Gradients):\n");
-    printf("                better than raw pixels on fonts never seen, about as good as a CNN\n\n");
+    printf("                better on single letters of fonts never seen, worse on phrases\n\n");
     
     printf("CNN Examples:\n");
     printf("  %s train --model-type cnn --data\n", progName);
