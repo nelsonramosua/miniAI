@@ -314,7 +314,7 @@ int runBenchmark(Dataset *ds, Arena *perm, Arena *scratch, int repetitions, Mode
 
 void bestConfigPath(char *out, size_t size, int isDigits, int isStatic, ModelType modelType) {
     snprintf(out, size, "IO/configs/best_config_%s_%s%s.txt", isDigits ? "digits" : "alpha",
-             isStatic ? "static" : "png", modelType == MODEL_CNN ? "_cnn" : "");
+             isStatic ? "static" : "png", modelType == MODEL_CNN ? "_cnn" : modelType == MODEL_HOG ? "_hog" : "");
 }
 
 void loadBestConfig(const char *configFile) {

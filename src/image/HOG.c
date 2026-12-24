@@ -3,7 +3,6 @@
  * @brief Histogram of Oriented Gradients (HOG) feature extraction.
  */
 #include "../../headers/image/HOG.h"
-#include "../../headers/image/ImagePreprocess.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -25,7 +24,7 @@
  * @param[out] magnitude  One value per pixel.
  * @param[out] orientation  One angle per pixel, in degrees from 0 to 180.
  */
-static void computeGradients(float *image, int width, int height,
+static void computeGradients(const float *image, int width, int height,
                              float *magnitude, float *orientation) {
     for (int y = 0; y < height; y++) {
         for (int x = 0; x < width; x++) {
@@ -157,7 +156,7 @@ int hogFeatureSize(int width, int height, HOGConfig cfg) {
  * @param cfg  Configuration.
  * @return Histograms [cellsY x cellsX x bins], to free(), or NULL if out of memory.
  */
-static float* cellHistograms(float *grayImage, int width, int height, int cellsX, int cellsY, HOGConfig cfg) {
+static float* cellHistograms(const float *grayImage, int width, int height, int cellsX, int cellsY, HOGConfig cfg) {
     size_t pixels = (size_t)width * (size_t)height;
     float *magnitude = malloc(pixels * sizeof(float)), *orientation = malloc(pixels * sizeof(float));
     float *cells = malloc((size_t)cellsX * (size_t)cellsY * (size_t)cfg.numBins * sizeof(float));
@@ -176,7 +175,7 @@ static float* cellHistograms(float *grayImage, int width, int height, int cellsX
     return cells;
 }
 
-HOGDescriptor hogCompute(float *grayImage, int width, int height, HOGConfig cfg) {
+HOGDescriptor hogCompute(const float *grayImage, int width, int height, HOGConfig cfg) {
     int cellsX = width / cfg.cellSize, cellsY = height / cfg.cellSize;
     if (cellsX < cfg.blockSize || cellsY < cfg.blockSize) {
         fprintf(stderr, "Warning: Image too small for HOG config. "
@@ -225,65 +224,4 @@ void hogFree(HOGDescriptor *hog) {
         hog->features = NULL;
         hog->numFeatures = 0;
     }
-}
-
-// ============================================================================
-// Convenience Functions
-// ============================================================================
-
-HOGDescriptor hogFromImage(RawImage *img, HOGConfig cfg) {
-    HOGDescriptor result = {0};
-    
-    // Convert to grayscale
-    uint8_t *gray = convertToGrayscale(img);
-    if (!gray) return result;
-    
-    // Convert to float (0-1 range)
-    int size = img->width * img->height;
-    float *grayFloat = malloc((size_t)size * sizeof(float));
-    if (!grayFloat) {
-        free(gray);
-        return result;
-    }
-    
-    for (int i = 0; i < size; i++) {
-        grayFloat[i] = (float)gray[i] / 255.0f;
-    }
-    free(gray);
-    
-    result = hogCompute(grayFloat, img->width, img->height, cfg);
-    free(grayFloat);
-    
-    return result;
-}
-
-HOGDescriptor hogFromProcessed(float *data, int gridSize, HOGConfig cfg) {
-    return hogCompute(data, gridSize, gridSize, cfg);
-}
-
-float* imageToHOGFeatures(RawImage *img, HOGConfig cfg, int targetSize, int *numFeatures) {
-    // First preprocess the image
-    PreprocessConfig prepCfg = {
-        .targetSize = targetSize,
-        .threshold = 0.5f,
-        .invertColors = -1  // Auto-detect
-    };
-    
-    float *processed = imagePreprocess(img, prepCfg);
-    if (!processed) {
-        *numFeatures = 0;
-        return NULL;
-    }
-    
-    // Compute HOG
-    HOGDescriptor hog = hogFromProcessed(processed, targetSize, cfg);
-    free(processed);
-    
-    if (!hog.features) {
-        *numFeatures = 0;
-        return NULL;
-    }
-    
-    *numFeatures = hog.numFeatures;
-    return hog.features;  // Caller takes ownership
 }

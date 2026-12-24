@@ -15,6 +15,8 @@ BaseModel* createModel(Arena *arena, ModelType type, int inputSize, int hiddenSi
     switch (type) {
         case MODEL_FEEDFORWARD:
             return createFeedForwardModel(arena, inputSize, hiddenSize, outputSize);
+        case MODEL_HOG:
+            return createHogModel(arena, inputSize, hiddenSize, outputSize);
         case MODEL_CNN:
             return createCNNModel(arena, inputSize, outputSize);
         default:
@@ -31,6 +33,7 @@ const char* modelTypeName(ModelType type) {
     switch (type) {
         case MODEL_FEEDFORWARD: return "FeedForward";
         case MODEL_CNN: return "CNN";
+        case MODEL_HOG: return "FeedForward + HOG";
         case MODEL_LINE: return "Line reader";
         default: return "Unknown";
     }

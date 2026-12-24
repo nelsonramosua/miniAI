@@ -18,10 +18,10 @@ int layerAddParam(Layer *layer, Arena *arena, int rows, int cols, int decay) {
 }
 
 int layerInit(Layer *layer, LayerSpec spec, Arena *arena) {
-    static const int argCount[] = { 0, 2, 5, 3, 1, 2, 5, 4, 3 };
+    static const int argCount[] = { 0, 2, 5, 3, 1, 2, 5, 4, 3, 4 };
     *layer = (Layer){ .spec = spec };
 
-    if (spec.kind < LAYER_DENSE || spec.kind > LAYER_RESIDUAL) {
+    if (spec.kind < LAYER_DENSE || spec.kind > LAYER_HOG) {
         fprintf(stderr, "Error: Unknown layer kind %d\n", (int)spec.kind);
         return -1;
     }
@@ -53,6 +53,7 @@ int layerInit(Layer *layer, LayerSpec spec, Arena *arena) {
         case LAYER_DROPOUT: return dropoutInit(layer, arena);
         case LAYER_LINE_CONV: return lineConvInit(layer, arena);
         case LAYER_LINE_POOL: return linePoolInit(layer, arena);
-        default:            return residualInit(layer, arena);
+        case LAYER_RESIDUAL:  return residualInit(layer, arena);
+        default:            return hogInit(layer, arena);
     }
 }

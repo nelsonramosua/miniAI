@@ -43,7 +43,7 @@ miniAI/
 │   │   ├── Language.c         # Settles look-alikes by what usually follows (CTC beam search)
 │   │   ├── Words.c            # Settles words with a list of known ones
 │   │   ├── SearchablePdf.c    # PDF documents with the text that was read
-│   │   ├── layers/            # Dense.c, Conv2D.c, MaxPool.c, Activations.c, LineLayers.c; Layer.c
+│   │   ├── layers/            # Dense.c, Conv2D.c, MaxPool.c, Activations.c, Hog.c, LineLayers.c; Layer.c
 │   │   └── models/
 │   │       ├── Sequential.c   # Training, prediction and model files for any list of layers
 │   │       ├── FeedForward.c  # Layers of the feed-forward network
@@ -64,7 +64,7 @@ miniAI/
 │   │   ├── LineImage.c        # Normalizes lines of text; columns and reading order
 │   │   ├── ScreenText.c       # Finds text among panels, buttons and pictures
 │   │   ├── Page.c             # Photographs of paper; PageLight.c, PageRules.c and PageText.c do the parts
-│   │   └── HOG.c              # Gradient histograms (not connected to any model yet)
+│   │   └── HOG.c              # Gradient histograms, for --features hog
 │   ├── utils/                 # Random.c, TextEncoding.c (UTF-8), Utils.c
 │   ├── web/WebApi.c           # Functions for the browser (make web)
 │   └── tests/                 # One file per area, run by Tests.c (make unit-tests)
@@ -254,12 +254,12 @@ All compile-time defaults live in `AIHeader.h`. Runtime overrides come from `IO/
 
 ## Tests
 
-`make unit-tests` builds and runs 417 checks, one file per area in `src/tests/`:
+`make unit-tests` builds and runs 430 checks, one file per area in `src/tests/`:
 
 | Part | What is tested |
 |---|---|
 | **Arena, Tensor, Grad, Shuffle** | Alignment, overflow, reset; products, softmax and initialization against known values; derivatives |
-| **FeedForward, CNN** | Shapes, finite outputs, falling loss, saving and opening |
+| **FeedForward, CNN, Gradient histograms** | Shapes, finite outputs, falling loss, saving and opening |
 | **Layers, Gradient check, Optimizers** | Each layer's backpropagation against finite differences; AdamW and SGD steps; gradient clipping |
 | **Model file, Training checkpoint** | Exact round trip; damaged, old and mismatched files are refused; the best weights are kept |
 | **Dataset split** | No font is in two of training, validation and test |
