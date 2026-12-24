@@ -1,7 +1,12 @@
+/**
+ * @file
+ * @brief Loading of image files, with stb_image.
+ */
 #include "../../headers/image/ImageLoader.h"
 #include <stdlib.h>
 #include <stdio.h>
 
+/** Makes stb_image.h define its functions here. */
 #define STB_IMAGE_IMPLEMENTATION
 #include "../../IO/external/stb_image.h"
 

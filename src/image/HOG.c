@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Histogram of Oriented Gradients (HOG) feature extraction.
+ */
 #include "../../headers/image/HOG.h"
 #include "../../headers/image/ImagePreprocess.h"
 #include <stdlib.h>
@@ -10,17 +14,24 @@
 // ============================================================================
 
 #ifndef M_PI
+/** For systems whose math.h does not have it. */
 #define M_PI 3.14159265358979323846
 #endif
 
-// Compute gradient magnitude and orientation for each pixel
+/**
+ * Computes gradient magnitude and orientation for each pixel, from the difference between its neighbours.
+ * @param image  Pixels [height x width].
+ * @param width,height  Its size, at least 2x2.
+ * @param[out] magnitude  One value per pixel.
+ * @param[out] orientation  One angle per pixel, in degrees from 0 to 180.
+ */
 static void computeGradients(float *image, int width, int height,
                              float *magnitude, float *orientation) {
     for (int y = 0; y < height; y++) {
         for (int x = 0; x < width; x++) {
             int idx = y * width + x;
             
-            // Sobel-like gradient computation
+            // Gradient from the difference between neighbours
             float gx = 0, gy = 0;
             
             // Gradient in x direction
@@ -56,7 +67,15 @@ static void computeGradients(float *image, int width, int height,
     }
 }
 
-// Compute histogram for a single cell
+/**
+ * Computes the histogram for a single cell. Each pixel is shared between the two bins nearest to its angle.
+ * @param magnitude,orientation  From computeGradients().
+ * @param width,height  Size of the image.
+ * @param cellX,cellY  The cell, counted in cells.
+ * @param cellSize  Its side in pixels.
+ * @param numBins  Bins over 180 degrees.
+ * @param[out] histogram  numBins values.
+ */
 static void computeCellHistogram(float *magnitude, float *orientation,
                                   int width, int height,
                                   int cellX, int cellY, int cellSize,
@@ -82,7 +101,7 @@ static void computeCellHistogram(float *magnitude, float *orientation,
             float mag = magnitude[idx];
             float angle = orientation[idx];
             
-            // Tri-linear interpolation between bins
+            // Linear interpolation between the two nearest bins
             float binPos = angle / binWidth;
             int bin0 = (int)binPos % numBins;
             int bin1 = (bin0 + 1) % numBins;
@@ -95,7 +114,7 @@ static void computeCellHistogram(float *magnitude, float *orientation,
     }
 }
 
-// L2 normalize a block
+/** L2-normalizes the `size` values of a block in place. */
 static void normalizeBlock(float *block, int size) {
     float sum = 0.0f;
     float epsilon = 1e-6f;

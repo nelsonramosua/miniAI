@@ -1,25 +1,40 @@
+/**
+ * @file
+ * @brief Finds the text of a screenshot: flattens its backgrounds, then joins letters to pieces and pieces to
+ * lines.
+ */
 #include "../../headers/image/ScreenText.h"
 #include "../../headers/image/LineImage.h"
 #include <stdlib.h>
 #include <string.h>
 
-#define FLAT_STEP 3          // neighbours that differ by at most this belong to the same background
-#define PANEL_AREA 4096      // wide or high plain areas this large are background
-#define INK_CONTRAST 40      // from the background, to be a letter
-#define MARK_LEVEL 160       // on photographs, letters are lighter than this, or as dark
-#define MAX_LETTER 160       // taller things are pictures
+#define FLAT_STEP 3          ///< Neighbours that differ by at most this belong to the same background
+#define PANEL_AREA 4096      ///< Wide or high plain areas this large, in pixels, are background
+#define INK_CONTRAST 40      ///< Difference from the background that makes a letter
+#define MARK_LEVEL 160       ///< On photographs, letters are lighter than this, or as dark
+#define MAX_LETTER 160       ///< Height of the tallest letter; taller things are pictures
 
+/** The smaller of two numbers. */
 static int minI(int a, int b) { return a < b ? a : b; }
+/** The larger of two numbers. */
 static int maxI(int a, int b) { return a > b ? a : b; }
 
+/** A connected area of an image. */
 typedef struct {
-    GlyphBox box;
-    int area;
-    int left, right, top, bottom;   // pixels on each side of the box
+    GlyphBox box;  ///< Its bounds
+    int area;      ///< Pixels
+    int left, /**< Pixels on the left side of the box */ right, /**< On its right side */ top, /**< On its top side */ bottom;  ///< On its bottom side
 } Region;
 
-// Labels connected pixels: of similar level if step >= 0, else those darker than white by
-// INK_CONTRAST. label is -1 where there is none. Returns the regions (malloc'd).
+/**
+ * Labels connected pixels: of similar level if step >= 0, else those darker than white by INK_CONTRAST.
+ * @param gray  Image [height x width].
+ * @param width,height  Its size.
+ * @param step  Most difference between neighbours, or negative as above.
+ * @param[out] label  Region of each pixel, -1 where there is none.
+ * @param[out] count  Number of regions.
+ * @return The regions (malloc'd), or NULL if out of memory.
+ */
 static Region* findRegions(const uint8_t *gray, int width, int height, int step, int *label, int *count) {
     int total = width * height, n = 0, room = 256;
     int *stack = malloc((size_t)total * sizeof(int));
@@ -70,8 +85,10 @@ static Region* findRegions(const uint8_t *gray, int width, int height, int step,
     return regions;
 }
 
-// Whether a region reaches along the sides of its box, as buttons and frames do and letters do not.
-// The short sides of a wide one may be round.
+/**
+ * Whether a region reaches along the sides of its box, as buttons and frames do and letters do not. The short
+ * sides of a wide one may be round.
+ */
 static int isRectangle(const Region *r) {
     int w = r->box.x1 - r->box.x0 + 1, h = r->box.y1 - r->box.y0 + 1;
     if (w < 10 || h < 10) return 0;
@@ -148,39 +165,43 @@ int isolateMarks(const uint8_t *gray, int width, int height, int light, uint8_t 
 
 // ---- Letters to pieces ----
 
-// Connected shapes that belong together: first letters, in the end pieces of text
+/** Connected shapes that belong together: first letters, in the end pieces of text. */
 typedef struct {
-    GlyphBox box;
-    int shapes;
-    int area;       // in pixels, of a lone shape
-    int isBlock;    // a photograph or a drawing: takes no part in lines of text
+    GlyphBox box;   ///< Around all of them
+    int shapes;     ///< How many there are
+    int area;       ///< In pixels, of a lone shape
+    int isBlock;    ///< A photograph or a drawing: takes no part in lines of text
 } Group;
 
+/** Order of two groups from left to right, for qsort(). */
 static int byLeft(const void *a, const void *b) {
     const GlyphBox *p = &((const Group*)a)->box, *q = &((const Group*)b)->box;
     return p->x0 != q->x0 ? p->x0 - q->x0 : p->y0 - q->y0;
 }
 
+/** Order of two pieces by line, then from left to right, for qsort(). */
 static int byLine(const void *a, const void *b) {
     const TextPiece *p = a, *q = b;
     return p->line != q->line ? p->line - q->line : p->box.x0 - q->box.x0;
 }
 
+/** The group that stands for all those united with group `i`. Shortens the way there. */
 static int rootOf(int *parent, int i) {
     while (parent[i] != i) i = parent[i] = parent[parent[i]];
     return i;
 }
 
+/** Height of a box in pixels. */
 static int heightOf(GlyphBox b) { return b.y1 - b.y0 + 1; }
 
-// Whether two boxes of similar height stand on the same line
+/** Whether two boxes of similar height stand on the same line. */
 static int sideBySide(GlyphBox a, GlyphBox b) {
     int low = minI(heightOf(a), heightOf(b)), high = maxI(heightOf(a), heightOf(b));
     int level = minI(abs(a.y0 - b.y0), abs(a.y1 - b.y1));   // letters share the top or the foot, more or less
     return low * 2 >= high && level * 3 <= high && (minI(a.y1, b.y1) - maxI(a.y0, b.y0) + 1) * 2 >= low;
 }
 
-// Whether a dot, comma, accent or dash belongs to a taller letter
+/** Whether a dot, comma, accent or dash belongs to a taller letter, going by heights alone. */
 static int isMarkOf(GlyphBox mark, GlyphBox letter) {
     int high = heightOf(letter), middle = mark.y0 + mark.y1, slack = high * 6 / 10;
     int wide = mark.x1 - mark.x0 + 1, isDash = heightOf(mark) * 4 <= high;
@@ -188,39 +209,59 @@ static int isMarkOf(GlyphBox mark, GlyphBox letter) {
     return middle >= 2 * letter.y0 - slack && middle <= 2 * letter.y1 + slack;
 }
 
+/** Enlarges box `b` to hold `by` too. */
 static void growBox(GlyphBox *b, GlyphBox by) {
     b->x0 = minI(b->x0, by.x0); b->x1 = maxI(b->x1, by.x1);
     b->y0 = minI(b->y0, by.y0); b->y1 = maxI(b->y1, by.y1);
 }
 
-// Whether most of the smaller box lies within the other
+/** Whether most of the smaller box lies within the other. */
 static int isInside(GlyphBox a, GlyphBox b) {
     int across = minI(a.x1, b.x1) - maxI(a.x0, b.x0) + 1, down = minI(a.y1, b.y1) - maxI(a.y0, b.y0) + 1;
     return across > 0 && down > 0 && across * 10 >= 7 * minI(a.x1 - a.x0 + 1, b.x1 - b.x0 + 1) &&
            down * 10 >= 7 * minI(heightOf(a), heightOf(b));
 }
 
+/**
+ * @var JOIN_LETTERS
+ * Letters to words
+ * @var JOIN_MARKS
+ * Dots, accents and commas to their letters
+ * @var JOIN_WORDS
+ * Words to pieces of text
+ * @var JOIN_INSIDE
+ * What lies within a piece to it
+ */
+/** Steps from letters to pieces of text, for joinGroups(). */
 typedef enum { JOIN_LETTERS, JOIN_MARKS, JOIN_WORDS, JOIN_INSIDE } Join;
 
+/** Joins the groups of `i` and `k`; the lower number stands for both. */
 static void unite(int *parent, int i, int k) {
     int p = rootOf(parent, i), q = rootOf(parent, k);
     parent[maxI(p, q)] = minI(p, q);
 }
 
-// Whether a shape stands alone and is far larger than the letters of the page
+/** Whether a shape stands alone and is far larger than the letters of the page. */
 static int isPicture(const Group *g, int usual) {
     return g->isBlock || (g->shapes == 1 && heightOf(g->box) > 3 * usual);
 }
 
-// Whether a shape is too wide or too full to be a letter of a large title. Photographs in a row would
-// otherwise pass for one, and take the text around them.
+/**
+ * Whether a shape is too wide or too full to be a letter of a large title. Photographs in a row would
+ * otherwise pass for one, and take the text around them.
+ */
 static int isBlock(const Group *g, int usual) {
     int high = heightOf(g->box), wide = g->box.x1 - g->box.x0 + 1;
     return high > 3 * usual && (wide * 2 > high * 3 || (wide * 2 > high && g->area * 10 > wide * high * 9));
 }
 
-// The letter a mark belongs to: the nearest, so that pieces of an underline do not tie two lines
-// together. Returns -1 if there is none.
+/**
+ * The letter a mark belongs to: the nearest, so that pieces of an underline do not tie two lines together.
+ * @param groups,n  Groups, sorted by their left side.
+ * @param mark  The mark, one of them.
+ * @param usual  Usual height of a letter.
+ * @return Its number, or -1 if there is none.
+ */
 static int letterOf(const Group *groups, int n, int mark, int usual) {
     GlyphBox m = groups[mark].box;
     int best = -1, nearest = 0;
@@ -234,7 +275,15 @@ static int letterOf(const Group *groups, int n, int mark, int usual) {
     return best;
 }
 
-// Joins groups, sorted by their left side, that belong together. Returns how many are left.
+/**
+ * Joins groups that belong together.
+ * @param[in,out] groups  Groups, sorted by their left side before and after.
+ * @param n  How many there are.
+ * @param parent  Room for n numbers.
+ * @param usual  Usual height of a letter.
+ * @param how  Which ones to join.
+ * @return How many are left.
+ */
 static int joinGroups(Group *groups, int n, int *parent, int usual, Join how) {
     for (int i = 0; i < n; i++) parent[i] = i;
     for (int i = 0; i < n; i++) {
@@ -270,7 +319,6 @@ static int joinGroups(Group *groups, int n, int *parent, int usual, Join how) {
     return kept;
 }
 
-// Lays out the boxes of the pieces as a page
 int orderPieces(TextPiece *pieces, int n, int width, int height) {
     int count = 0;
     uint8_t *page = malloc((size_t)width * (size_t)height);
@@ -304,7 +352,7 @@ int orderPieces(TextPiece *pieces, int n, int width, int height) {
     return 0;
 }
 
-// The middle height of the shapes that can be letters; specks do not count
+/** The middle height of the shapes that can be letters; specks do not count. */
 static int usualHeight(const Group *groups, int n) {
     int count[MAX_LETTER + 1] = {0}, total = 0, seen = 0, height = 5;
     for (int i = 0; i < n; i++) {
