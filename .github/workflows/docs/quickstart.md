@@ -134,6 +134,7 @@ make fonts          # about 400 free fonts
 make lines          # 480,000 labelled lines (4 GB)
 make train-lines    # saves IO/models/line_reader.bin
 make words          # optional: list of known words, to settle doubtful ones
+make language       # optional: what usually follows in English, Portuguese and code
 ```
 
 ---

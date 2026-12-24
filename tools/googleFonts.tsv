@@ -398,3 +398,10 @@ train	serif	ofl/volkhov/Volkhov-Regular.ttf	f8f49e898a4e9df91ac2f3e0d34deb4912d4
 train	serif	ofl/vollkorn/Vollkorn[wght].ttf	4ebef434f76f80286204840354a84db79a0dc3c87deeeb791e015b70b2ade49d
 train	serif	ofl/youngserif/YoungSerif-Regular.ttf	42bb2602364b28569fdce5eeb6ab3d81cf8090ba81b211f1229ed69f33155523
 train	serif	ofl/zillaslab/ZillaSlab-Regular.ttf	41a4626844da9216b031308d4423045c765fe4231d99862d85d7d74509d37703
+# Icons, from other places: Material Icons (Apache 2.0), Font Awesome Free (OFL 1.1), Bootstrap Icons (MIT)
+train	icons	https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/font/MaterialIcons-Regular.ttf	ef149f08bdd2ff09a4e2c8573476b7b0f3fbb15b623954ade59899e7175bedda
+train	icons	https://raw.githubusercontent.com/google/material-design-icons/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/font/MaterialIconsOutlined-Regular.otf	b63fa9edd75e3c20328e04ad31dcc38ce76411f3f9ea1a1ff87f49e5ba874b05
+train	icons	https://raw.githubusercontent.com/FortAwesome/Font-Awesome/840c215f894f429b26b8c1402a65da835dc5a450/webfonts/fa-solid-900.ttf	af19d135d3a935b3ebfbd80320716ffe1202052c5f68dc2c5f1abc57005ac605
+train	icons	https://raw.githubusercontent.com/FortAwesome/Font-Awesome/840c215f894f429b26b8c1402a65da835dc5a450/webfonts/fa-regular-400.ttf	557e6966ad8dba7352ac6d350c1546b685b13d68db26f09cba45cadd660d45db
+train	icons	https://raw.githubusercontent.com/FortAwesome/Font-Awesome/840c215f894f429b26b8c1402a65da835dc5a450/webfonts/fa-brands-400.ttf	0821aa9ca9cc259fad64b1dc7f1cc5be71faaee46bb945ede763fca0c4166bed
+val	icons	https://raw.githubusercontent.com/twbs/icons/6cfbca3118744b2f112eec7620aaf6fd0ec11465/font/fonts/bootstrap-icons.woff	24929e8a44da027588f833d4e82240ee734bd65bf962b08b0545af58a9ce80fa

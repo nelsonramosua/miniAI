@@ -31,7 +31,7 @@ flowchart TB
 
     subgraph CORE["Networks (src/core)"]
         LR["models/LineReader.c<br/>reads whole lines, pages and photographs"]
-        WO["Ctc.c, Words.c<br/>columns to text, known words"]
+        WO["Ctc.c, Language.c, Words.c<br/>columns to text, language, known words"]
         SE["models/Sequential.c<br/>any list of layers: train, predict, save, open"]
         FC["models/FeedForward.c, CNN.c<br/>lists of layers for single letters"]
         LA["layers/<br/>dense - convolution - pooling - ReLU - dropout - residual"]
@@ -89,7 +89,7 @@ flowchart LR
         LR["LineReader.h"] --> SQ["Sequential.h"]
         SQ --> MI["ModelInterface.h"]
         SQ --> OP["Optim.h"]
-        WO["Words.h"] --> MI
+        WO["Language.h, Words.h"] --> MI
         OP --> LY["Layer.h"]
         LS["Layers.h"] --> LY
         LY --> TE["Tensor.h"]
@@ -249,7 +249,7 @@ flowchart TB
 
     subgraph line["Each line"]
         L1["lineNormalize()<br/>24 rows of ink"] --> L2["lineReaderRead(): the network gives<br/>a score per character for every two columns"]
-        L2 --> L3["ctcRead()<br/>columns to text"]
+        L2 --> L3["languageRead(), or ctcRead() without a language<br/>columns to text"]
         L3 --> L4["fixLookalikes(), wordsRepair()<br/>lookalikes, known words"]
     end
 

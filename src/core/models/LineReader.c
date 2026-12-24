@@ -1,5 +1,6 @@
 #include "../../../headers/core/models/LineReader.h"
 #include "../../../headers/core/Ctc.h"
+#include "../../../headers/core/Language.h"
 #include "../../../headers/core/Words.h"
 #include "../../../headers/image/ImagePreprocess.h"
 #include "../../../headers/image/LineImage.h"
@@ -94,19 +95,26 @@ char* lineReaderRead(BaseModel *model, const uint8_t *line, int width, Arena *sc
     int *classes = malloc((size_t)columns * sizeof(int));
     char *text = malloc((size_t)columns + 1);
     float *sure = malloc((size_t)columns * sizeof(float));
-    if (!classes || !text || !sure) {
-        free(classes); free(text); free(sure);
+    int *start = malloc((size_t)columns * sizeof(int)), byLanguage = languageReady();
+    if (!classes || !text || !sure || !start) {
+        free(classes); free(text); free(sure); free(start);
         return NULL;
     }
     const char *space = strchr(model->charMap, ' ');
     for (int c = 0; space && c < columns; c++) scores->data[(space - model->charMap) * columns + c] += SPACE_ADVANTAGE;
     nameLoneShapes(scores->data, model, line, width, columns);
-    int length = ctcRead(scores->data, model->outputSize, columns, classes, sure);
+    int length = byLanguage ? languageRead(scores->data, model, columns, classes, sure, start) : -1;
+    if (length < 0) {
+        byLanguage = 0;
+        length = ctcRead(scores->data, model->outputSize, columns, classes, sure);
+    }
     for (int i = 0; i < length; i++) text[i] = model->charMap[classes[i]];
     text[length] = '\0';
     free(classes);
     fixLookalikes(text);
-    if (wordsRepair(scores->data, model, columns, &text, &sure) != 0) { free(text); free(sure); return NULL; }
+    int failed = wordsRepair(scores->data, model, columns, &text, &sure, byLanguage ? start : NULL);
+    free(start);
+    if (failed) { free(text); free(sure); return NULL; }
     if (confidences) *confidences = sure;
     else free(sure);
     return text;

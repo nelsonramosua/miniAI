@@ -2,8 +2,9 @@
 """Draw labelled lines of text the way web pages show them, to train the line reader.
 
 Writes IO/lines/train.lines and val.lines (format: headers/dataset/LineDataset.h). Lines are English
-and Portuguese words, numbers, punctuation and bits of code, in many fonts, weights, sizes and
-colours. Fonts held out for validation only appear in val.lines; those held out for testing appear in
+and Portuguese words, numbers, punctuation, lines of code (many from Python's own library) and
+formulas, in many fonts, weights, sizes and colours. Icons and bits of pictures stand beside some
+lines, or alone with an empty label, to teach that they are not text. Fonts held out for validation only appear in val.lines; those held out for testing appear in
 neither. Portuguese words come from the dictionary of LibreOffice, downloaded once to IO/fonts.
 
     python3 tools/downloadFonts.py
@@ -17,6 +18,7 @@ import io
 import multiprocessing
 import os
 import random
+import re
 import struct
 import urllib.request
 
@@ -87,14 +89,32 @@ CHARACTERS = ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 " 
               "—•©®°ªº«»€£×" + ACCENTED)
 ACCENTS = {"a": "áàâã", "e": "éê", "i": "í", "o": "óôõ", "u": "úü", "c": "ç"}
 VARIANTS = "“”‘’–…·"   # drawn at times, but labelled as the plain mark they look like
+CODE_SHARE = 0.2       # of the lines
+FORMULA_SHARE = 0.05
+ICON_BESIDE_SHARE = 0.08
+ICON_ALONE_SHARE = 0.035
+CLUTTER_SHARE = 0.015
+# Icons that show letters or look like a character
+NOT_ICONS = re.compile(r"""\d|(^|[-_ ])(uni.*|letter|text|textsms|abc|alpha|font|hd|hdr|sd|gif|cc|tv|ad|ads|sign|plus|minus|add|remove|
+    equals?|hashtag|percent|percentage|at|asterisk|quote|slash|code|copyright|registered|trademark|title|question|exclamation|
+    info|help|bold|italic|underlined?|type|spellcheck|mark|xmark|times|close|clear|cancel|x|dash|dot|dots|ellipsis|more|
+    period|colon|horizontal|vertical|rule|bar|pipe|tilde|parking|hospital|euro|money|atm|fiber|greater|less|than|
+    (chevron|angle|angles|caret|navigate|arrow|keyboard|double)[-_](arrow[-_])?(left|right|next|before|back|forward).*|
+    translate|language|badge|alphabet|omega|pi|sigma|infinity|lambda|circle|square|stop|one|two|three|four|five|six|
+    seven|eight|nine|zero|new|http|https|lte|mobiledata|vpn|wifi_calling|hdr_.*|raw_.*|deadend|dead_end)$|filetype|mobiledata""", re.VERBOSE)
+BRANDS = set("""github twitter instagram youtube whatsapp apple android windows discord reddit reddit-alien telegram spotify
+tiktok linux docker gitlab git-alt python chrome firefox-browser edge slack dribbble mastodon bluesky twitch facebook google
+linkedin pinterest facebook-messenger steam trello wordpress snapchat soundcloud figma aws bluetooth rust""".split())
 PORTUGUESE = os.path.join(chars.FONT_DIR, "pt_PT.dic")
 PORTUGUESE_URL = ("https://raw.githubusercontent.com/LibreOffice/dictionaries/"
                   "fe49c662796b47cb19732d18114610a58848f5cb/pt_PT/pt_PT.dic")
 PORTUGUESE_SHA = "e29ba2d7aa8a2ad43e9cb46ac6473064b661545c87002aea90e18899d98d3cc9"
 
+CODE_LINES = []
 DICTIONARY_WORDS = []
 DICTIONARY_WORDS_PT = []
 FONTS = {}
+ICONS = {}
 
 
 def load_words():
@@ -115,6 +135,15 @@ def load_portuguese():
     with open(PORTUGUESE, encoding="utf-8") as f:
         words = {line.split("\t")[0].split("/")[0].strip() for line in f}
     return sorted(w for w in words if 1 < len(w) <= 16 and w.replace("-", "").isalpha() and set(w) <= set(CHARACTERS))
+
+
+def load_code():
+    """Lines of the modules that come with Python."""
+    lines = set()
+    for path in sorted(glob.glob(os.path.join(os.path.dirname(os.__file__), "*.py"))):
+        with open(path, encoding="utf-8", errors="replace") as f:
+            lines.update(" ".join(line.split()) for line in f)   # nobody can count the spaces in a picture
+    return sorted(line for line in lines if 2 < len(line) <= 90 and set(line) <= set(CHARACTERS))
 
 
 def drawable(path):
@@ -157,6 +186,22 @@ def find_fonts():
         if split != "test":
             fonts[split].append((path, draws_lower_case(path), drawable(path)))
     return fonts
+
+
+def find_icons():
+    """Pairs (font file, character) for each split."""
+    icons, names = {"train": [], "val": []}, {}
+    for path in sorted(glob.glob(os.path.join(chars.FONT_DIR, "icons", "*")), reverse=True):   # the outlined ones have names
+        with TTFont(path, lazy=True) as f:
+            mapped = f.getBestCmap()
+        for code, name in mapped.items():
+            if name.startswith("uni"):
+                name = names.get(code, name)
+            elif "Material" in path:
+                names[code] = name
+            if code > 0xFF and (name in BRANDS if "brands" in path else not NOT_ICONS.search(name)):
+                icons[os.path.basename(path).split("-")[0]].append((path, chr(code)))
+    return icons
 
 
 def random_word(rng, portuguese=False):
@@ -255,6 +300,107 @@ def short_text(rng):
     ))()
 
 
+def expression(rng, depth=0):
+    """A value as most programming languages write it."""
+    n = rng.randint
+    name = lambda: rng.choice((rng.choice("abcfijklmnpqstuvwxyzABCNTXY"), rng.choice(COMMON).lower()))
+    inner = lambda: expression(rng, depth + 1)
+    if depth > 2 or rng.random() < 0.3:
+        quote = rng.choice("\"\"'")
+        return rng.choice((name, name, lambda: str(n(0, 20)), lambda: quote + name() + quote,
+                           lambda: rng.choice(("True", "False", "None", "null", "true", "[]", "{}", "()", "0", "1", "-1"))))()
+    comma = rng.choice((", ", ", ", ","))
+    pad = " " if rng.random() < 0.15 else ""
+    several = lambda: comma.join(inner() for _ in range(n(1, 3)))
+    space = rng.choice((" ", " ", ""))
+    return rng.choice((
+        lambda: f"{name()}[{rng.choice((str(n(0, 9)), name(), f'{n(0, 3)}:', f':{n(1, 9)}', f'{name()}+1', '-1'))}]",
+        lambda: f"{name()}({pad}{several()}{pad})",
+        lambda: f"{name()}.{name()}({several() if rng.random() < 0.6 else ''})",
+        lambda: f"[{pad}{several()}{pad}]",
+        lambda: f"({pad}{inner()}{comma}{inner()}{pad})",
+        lambda: "{" + pad + f"{inner()}: {inner()}" + pad + "}",
+        lambda: inner() + space + rng.choice("+ - * / % == != < > <= >= && || & | << ^".split()) + space + inner(),
+        lambda: f"[{pad}({several()}){comma}({several()}){pad}]",
+    ))()
+
+
+def code_text(rng):
+    """One line of a program."""
+    if rng.random() < 0.45:
+        line = rng.choice(CODE_LINES)
+        if len(line) > 50:   # long ones would be most of what is drawn
+            line = line[:rng.randint(20, 60)].rstrip()
+        return line
+    n, value = rng.randint, lambda: expression(rng)
+    name = lambda: rng.choice((rng.choice("abcfgijknpqstxyzN"), rng.choice(COMMON).lower(),
+                               f"{rng.choice(COMMON)}_{rng.choice(COMMON)}".lower(),
+                               rng.choice(COMMON).lower() + rng.choice(COMMON).capitalize()))
+    return rng.choice((
+        lambda: f"return {value()}", lambda: f"return {value()};", lambda: f"return [{value()}] + {name()}({name()}[1:],{name()}[1:])",
+        lambda: "return" + rng.choice(("", ";")), lambda: f"def {name()}({name()}{rng.choice((',', ', '))}{name()}):",
+        lambda: f"if {name()}{rng.choice(('==', ' == ', '!=', ' is '))}{value()}:", lambda: f"if ({value()}) {{",
+        lambda: f"if {name()}==[] {rng.choice(('or', 'and'))} {name()}==[]:",
+        lambda: f"for {name()} in {value()}:", lambda: f"for (int i = 0; i < {name()}; i++) {{",
+        lambda: f"while {value()}:", lambda: rng.choice(("else:", "} else {", "}", "});", "];", "try:", "break;", "pass", "None", "True", "False", "[]", "{}", "();")),
+        lambda: f"{name()} = {value()}", lambda: f"{name()} = {value()};", lambda: f"{name()} {rng.choice(('+=', '-=', '*=', '|='))} {value()}",
+        lambda: f"{rng.choice(('int', 'char', 'float', 'const', 'let', 'var', 'static int', 'const char *', 'size_t', 'double'))} {name()} = {value()};",
+        lambda: f"{rng.choice(('void', 'int', 'function', 'fn', 'func', 'float *'))} {name()}({rng.choice(('int', 'const char *', 'float', ''))} {name()}) {{",
+        lambda: f">>> {value()}", lambda: f">>> {name()}({value()}, {value()})", lambda: f">>> {name()} = {value()}",
+        lambda: f"$ {rng.choice(('git', 'cd', 'make', 'pip install', 'npm run', 'sudo apt', 'ls -la', 'cat', 'python3', 'docker'))} {name()}" + rng.choice(("", f" --{name()}", f" -{rng.choice('abcflmnopqrvx')}", f" | {name()}")),
+        lambda: f"#include <{name()}.h>", lambda: f"#define {name().upper()} {n(0, 4096)}", lambda: f"import {name()}", lambda: f"from {name()} import {name()}",
+        lambda: f"SELECT {rng.choice(('*', name()))} FROM {name()} WHERE {name()} = {n(0, 99)};",
+        lambda: f"<{rng.choice(('div', 'a', 'p', 'span', 'li', 'img', 'input'))} {rng.choice(('class', 'id', 'href', 'src'))}=\"{name()}\">" + rng.choice(("", f"{name()}</{rng.choice(('a', 'p', 'li'))}>")),
+        lambda: f"{name().replace('_', '-')}: {n(0, 64)}{rng.choice(('px', 'em', '%', 'rem', 's'))};", lambda: f".{name()} {{ {name()}: #{n(0, 0xFFFFFF):06x}; }}",
+        lambda: f"\"{name()}\": {rng.choice((value(), str(n(0, 9999)), chr(34) + name() + chr(34)))},",
+        lambda: f"{rng.choice(('//', '#', '/*', '--'))} {name()} {name()} {name()}", lambda: value(),
+        lambda: f"print({value()})", lambda: f"console.log({value()});", lambda: f"printf(\"%{rng.choice('dsfxu')}\\n\", {name()});",
+        lambda: f"{name()} => {value()}", lambda: f"lambda {name()}: {value()}", lambda: f"@{name()}", lambda: f"{name()}->{name()} = {value()};",
+    ))()
+
+
+def formula_text(rng):
+    """A formula, and the places of its characters that stand low and small."""
+    out, low = [], set()
+
+    def put(text, lowered=False):
+        if lowered:
+            low.update(range(sum(map(len, out)), sum(map(len, out)) + len(text)))
+        out.append(text)
+
+    letters = rng.choice(("ABCPQRX", "abcxyzuvw", "xyz", "AC", "HCNOS", "pqr", "TVWS"))
+    comma, space = rng.choice((", ", ", ", ",")), rng.choice((" ", " ", ""))
+
+    def term():
+        put(rng.choice(letters))
+        if rng.random() < 0.8:
+            put(rng.choice((str(rng.randint(0, 9)), str(rng.randint(0, 9)), "n", "i", "j", "k", "m", str(rng.randint(10, 40)), "i+1", "n-1")), True)
+
+    kind = rng.random()
+    if kind < 0.35:   # a list: A1, A2, ..., An
+        left, right = rng.choice(("[]", "()", "{}", ("", ""), ("", "")))
+        put(left)
+        for i in range(rng.randint(1, 4)):
+            if i:
+                put(comma + ("..." + comma if rng.random() < 0.3 else ""))
+            term()
+        put(right)
+    else:
+        operators = rng.choice((("^",), ("+", "-"), ("*", "/", "+"), ("=", "+"), ("<", ">", "="), ("^", "=>")))
+        for i in range(rng.randint(1, 4)):
+            if i:
+                put(space + rng.choice(operators) + space)
+            if rng.random() < 0.2:
+                put(str(rng.randint(2, 99)))
+            term()
+        if rng.random() < 0.5:
+            put(space + rng.choice(("=", "=>", "<", ">")) + space)
+            term()
+    if rng.random() < 0.3:
+        put(rng.choice((f" {rng.choice('eao')} ", " em que ", " where ", " and ", " são ", " is ")) + rng.choice(COMMON + COMMON_PT))
+    return "".join(out), frozenset(low)
+
+
 def random_text(rng):
     if rng.random() < 0.08:
         return short_text(rng)
@@ -332,12 +478,47 @@ def photograph(image, size, rng):
     return image
 
 
-def draw_line(text, font_path, rng):
-    """One line as a grayscale crop."""
+def draw_icon(rng, split, size):
+    path, icon = rng.choice(ICONS[split])
+    font = ImageFont.truetype(path, max(6, round(size)))
+    left, top, right, bottom = font.getbbox(icon)
+    mask = Image.new("L", (max(1, right - left), max(1, bottom - top)), 0)
+    ImageDraw.Draw(mask).text((-left, -top), icon, fill=255, font=font)
+    return mask
+
+
+def in_a_row(masks, gaps, rng):
+    """Pictures side by side, with their middles at about the same height."""
+    high = max(m.height for m in masks)
+    row = Image.new("L", (sum(m.width for m in masks) + sum(gaps), high), 0)
+    x = 0
+    for m, gap in zip(masks, gaps + [0]):
+        row.paste(m, (x, round((high - m.height) * rng.uniform(0.4, 0.6))))
+        x += m.width + gap
+    return row
+
+
+def clutter(rng):
+    """A bit of a picture: blots of light and dark."""
+    size = (rng.randint(12, 160), rng.randint(10, 48))
+    cells = (max(2, size[0] // rng.randint(3, 14)), max(2, size[1] // rng.randint(3, 14)))
+    image = Image.frombytes("L", cells, rng.randbytes(cells[0] * cells[1])).resize(size, rng.choice((Image.BICUBIC, Image.BICUBIC, Image.NEAREST)))
+    if rng.random() < 0.3:   # hard edges
+        image = image.point([0 if v < 128 else 255 for v in range(256)]).filter(ImageFilter.GaussianBlur(0.6))
+    low, high = sorted((rng.randint(0, 255), rng.randint(0, 255)))
+    return image.point([round(low + (max(high, low + 30) - low) * v / 255) for v in range(256)])
+
+
+def draw_line(text, font_path, rng, low=frozenset(), icons=None):
+    """One line as a grayscale crop.
+
+    The characters at the places in `low` stand low and small. With `icons`, a split, there are icons
+    from it beside the text, or alone if there is no text."""
     size = rng.choice((rng.uniform(10, 18), rng.uniform(13, 26), rng.uniform(20, 48)))
     # Browsers place letters at fractions of a pixel: draw large, then reduce
     zoom = 1 if rng.random() < 0.3 else rng.choice((3, 4))
-    font = chars.load_font(font_path, max(8, round(size * zoom)), rng.choice((None, 300, 400, 500, 600, 700, 800)))
+    weight = rng.choice((None, 300, 400, 500, 600, 700, 800))
+    font = chars.load_font(font_path, max(8, round(size * zoom)), weight)
     spacing = 0.0
     if rng.random() < (0.5 if text.isupper() else 0.32):   # capitals are often spread out
         spacing = rng.choice((rng.uniform(-0.07, 0), rng.uniform(-0.04, 0), rng.uniform(0, 0.1), rng.uniform(0.1, 0.35))) * size * zoom
@@ -347,20 +528,36 @@ def draw_line(text, font_path, rng):
     if zoom > 1 and rng.random() < 0.12:
         stroke = max(1, round(size * zoom / 40))   # a browser's imitation of bold
 
-    if spacing or between:
+    if low:
+        small = chars.load_font(font_path, max(6, round(size * zoom * rng.uniform(0.55, 0.75))), weight)
+        drop = size * zoom * rng.uniform(0.08, 0.25)   # below the baseline
+        starts, x = [], 0.0
+        for i, c in enumerate(text):
+            starts.append(x)
+            x += (small if i in low else font).getlength(c)
+    elif spacing or between:
         # Kerning included: each letter starts where the text before it ends
         starts = [font.getlength(text[:i + 1]) - font.getlength(text[i]) + i * spacing + text[:i].count(" ") * between
                   for i in range(len(text))]
     else:
         starts = [0]
-    pieces = list(text) if spacing or between else [text]
+    pieces = list(text) if low or spacing or between else [text]
     ascent, descent = font.getmetrics()
     margin = int(size * zoom)
-    width = int(starts[-1] + font.getlength(pieces[-1])) + 2 * margin
+    width = 0 if not text else int(starts[-1] + font.getlength(pieces[-1])) + 2 * margin
+    if not text:
+        masks = [draw_icon(rng, icons, size * zoom * rng.uniform(0.9, 1.6)) for _ in range(rng.choice((1, 1, 1, 2, 3)))]
+        row = in_a_row(masks, [round(size * zoom * rng.uniform(0.3, 1.5)) for _ in masks[1:]], rng)
+        width, ascent, descent = row.width + 2 * margin, row.height, 0
     mask = Image.new("L", (width, ascent + descent + 2 * margin), 0)
+    if not text:
+        mask.paste(row, (margin, margin))
     draw = ImageDraw.Draw(mask)
-    for x, piece in zip(starts, pieces):
-        draw.text((margin + x, margin), piece, fill=255, font=font, stroke_width=stroke)
+    for i, (x, piece) in enumerate(zip(starts, pieces)):
+        if i in low:
+            draw.text((margin + x, margin + ascent + drop), piece, fill=255, font=small, stroke_width=stroke, anchor="ls")
+        else:
+            draw.text((margin + x, margin), piece, fill=255, font=font, stroke_width=stroke)
     if rng.random() < 0.08:   # imitation of italic
         slant = rng.uniform(0.1, 0.25)
         mask = mask.transform(mask.size, Image.AFFINE, (1, slant, -slant * (margin + ascent), 0, 1, 0), Image.BILINEAR)
@@ -368,7 +565,18 @@ def draw_line(text, font_path, rng):
     if not box:
         return None
 
-    underlined = rng.random() < 0.13
+    if icons and text:
+        masks, gaps = [mask.crop(box)], []
+        for place in rng.choice(((0,), (0,), (0,), (1,), (1,), (0, 1))):
+            icon = draw_icon(rng, icons, size * zoom * rng.uniform(0.7, 1.6))
+            masks.insert(0 if place == 0 else len(masks), icon)
+            gaps.insert(0 if place == 0 else len(gaps), round(size * zoom * rng.uniform(0.2, 1.0)))
+        row = in_a_row(masks, gaps, rng)
+        mask = Image.new("L", (row.width + 2 * margin, row.height + 2 * margin), 0)
+        mask.paste(row, (margin, margin))
+        box = mask.getbbox()
+
+    underlined = not icons and rng.random() < 0.13
     if underlined:
         y = margin + ascent + round(size * zoom * rng.uniform(0.05, 0.2))
         thick = max(1, round(size * zoom * rng.uniform(0.04, 0.09)))
@@ -422,17 +630,37 @@ def draw_chunk(job):
     out = []
     while len(out) < count:
         path, has_lower, known = rng.choice(FONTS[split])
-        text = random_text(rng)
+        kind, low, icons = rng.random(), frozenset(), None
+        if ICONS[split] and rng.random() < ICON_BESIDE_SHARE:
+            icons = split
+        empty = rng.random()
+        if kind < CODE_SHARE and has_lower:
+            if rng.random() < 0.6:
+                path, has_lower, known = rng.choice([f for f in FONTS[split] if "mono" in f[0].lower() or "code" in f[0].lower()] or FONTS[split])
+            text = code_text(rng)
+            shown = typeset(text, rng) if rng.random() < 0.1 else text
+        elif kind < CODE_SHARE + FORMULA_SHARE and has_lower:
+            text, low = formula_text(rng)
+            shown = text
+        else:
+            text = random_text(rng)
+            shown = typeset(text, rng)
         if not has_lower:
-            text = text.upper()
-        shown = typeset(text, rng)
+            text, shown = text.upper(), shown.upper()
         if not set(shown) <= known:
             shown = text
         if not set(shown) <= known:   # keep what the font has
-            text = shown = " ".join("".join(c if c in known else " " for c in text).split())
+            text, low = " ".join("".join(c if c in known else " " for c in text).split()), frozenset()
+            shown = text
         if not text:
             continue
-        image = draw_line(shown, path, rng)
+        if empty < ICON_ALONE_SHARE and ICONS[split]:
+            text = shown = ""
+            icons, low = split, frozenset()
+        if empty > 1 - CLUTTER_SHARE:
+            text, image = "", clutter(rng)
+        else:
+            image = draw_line(shown, path, rng, low, icons)
         if image is None or image.width > 2000 or image.width < 3:
             continue
         data = text.encode("cp1252")
@@ -451,8 +679,11 @@ def main():
 
     DICTIONARY_WORDS.extend(load_words())
     DICTIONARY_WORDS_PT.extend(load_portuguese())
+    CODE_LINES.extend(load_code())
     FONTS.update(find_fonts())
+    ICONS.update(find_icons())
     print({split: f"{len(found)} fonts, {sum(not low for _, low, _ in found)} without lower case" for split, found in FONTS.items()})
+    print({split: f"{len(found)} icons" for split, found in ICONS.items()})
     os.makedirs(args.output, exist_ok=True)
     with multiprocessing.get_context("fork").Pool(args.jobs) as pool:
         for split, total in (("val", args.val), ("train", args.train)):

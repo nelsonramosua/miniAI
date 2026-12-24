@@ -76,7 +76,7 @@
 
 #### 4. Line Reader
 - Reads whole lines of text at once, in fonts it has never seen, on screenshots and photographed pages (see [Line Reader](#4-line-reader)).
-- Punctuation, symbols and Portuguese accents; an optional list of known words.
+- Punctuation, symbols and Portuguese accents; an optional language model and list of known words.
 - Also runs in the browser, as WebAssembly.
 
 ### Unified Command-Line Interface
@@ -130,6 +130,7 @@ miniAI/
 │   │   ├── Optim.c            # AdamW, SGD with momentum, gradient clipping
 │   │   ├── ModelInterface.c   # Makes a model by type
 │   │   ├── Ctc.c              # Loss and reading for lines without letter positions
+│   │   ├── Language.c         # Settles look-alikes by what usually follows (CTC beam search)
 │   │   ├── Words.c            # Settles words with a list of known ones
 │   │   ├── layers/            # Dense.c, Conv2D.c, MaxPool.c, Activations.c, LineLayers.c; Layer.c
 │   │   └── models/
@@ -161,7 +162,7 @@ miniAI/
 │   ├── MemoryDatasets.c/.h    # Built-in letters
 │   ├── images/                # digitsPNG/ and alphanumericPNG/ (make dataset, not in git), testPhrases/
 │   ├── fonts/, lines/         # Fonts (make fonts) and lines of text (make lines), not in git
-│   ├── models/                # Trained models (.bin) and words.txt (make words)
+│   ├── models/                # Trained models (.bin), language.bin (make language), words.txt (make words)
 │   ├── configs/               # Best settings found by benchmark
 │   └── external/stb_image.h   # PNG decoder
 │
@@ -170,6 +171,7 @@ miniAI/
 │   ├── generateCharsMultiFont.py # PNG letters (make dataset)
 │   ├── generateLines.py       # Labelled lines for the line reader (make lines)
 │   ├── makeWords.py           # List of known words (make words)
+│   ├── makeLanguage.py        # Language model (make language)
 │   ├── captureScreens.py      # Labelled lines from real web pages, listed in screenPages.tsv
 │   ├── generatePhrases.py     # Test phrases
 │   ├── generateChars.py       # PNG letters in one font
@@ -535,30 +537,51 @@ make train-lines    # about two hours on 16 cores; saves IO/models/line_reader.b
 ./miniAI eval --model IO/models/line_reader.bin                               # phrases, validation fonts
 ```
 
-The demo's model had 6 passes over an earlier set of lines, then 4 more over the present one, a third of which look
-photographed (`train --lines IO/lines --resume --passes 4`; three hours in all on 16 cores). Its weights are the average
-of the model before and after those last passes (`tools/averageModels.py`), which reads screens and photographs better
-than either. Character error rate with the list of known words, in fonts and sites never used for training:
+The demo's model was trained in three rounds, each on newly drawn lines and starting from the model before
+(`train --lines IO/lines --resume`): 6 passes, 4 with a third of the lines looking photographed, and 5 with code,
+formulas and icons as well; four and a half hours in all on 16 cores. The second round was averaged with the first
+(`tools/averageModels.py`). Character error rate with the language model and the list of known words, in fonts and sites never used for training:
 
 | | Validation | Test |
 |---|---|---|
-| Clean phrases | 0.4% | 0.0% |
-| Drawn web-style lines | 2.9% | 4.9% |
-| Lines cut out of real web pages, English | 0.4% | 0.7% |
-| Lines cut out of real web pages, Portuguese | 0.2% | 0.3% |
+| Clean phrases | 0.0% | 0.0% |
+| Drawn web-style lines | 2.5% | 5.1% |
+| Lines cut out of real web pages, English | 0.5% | 1.1% |
+| Lines cut out of real web pages, Portuguese | 0.1% | 0.1% |
 
 The validation sites guided the design, so the test column is the one to trust. Lines from real pages count
 punctuation and accents too.
 
 **Whole pages:** `recognize` also takes a full screenshot. It finds the text among panels, buttons and pictures, and
-reads column by column. On windows of 24 test sites it finds 95% of the words, and 87% of what it prints is right. The
-rest is mostly small text in icons and bits of photographs. Text on photographs is read if it is light or dark
-throughout.
+reads column by column. On windows of 24 test sites it finds 95% of the words, and 90% of what it prints is right.
+Much of the rest is text inside pictures, which the pages' own text, used as the reference, does not have. Icons are
+mostly told apart from text. Text on photographs is read if it is light or dark throughout.
+
+**Compared with Tesseract** (tesseract.js 7.0.0, its best English and Portuguese models), on images not used to tune
+miniAI. Tesseract read screens as they are and enlarged twice; the better result counts:
+
+| | miniAI | Tesseract |
+|---|---|---|
+| 24 web pages: words found | **94.8%** | 85.2% |
+| 24 web pages: printed words that are right | **89.9%** | 77.7% |
+| 10 screens of code: wrong characters | **3.3%** | 4.8% |
+| 12 photographed receipts: words found | **76.5%** | 69.0% |
+| 12 photographed receipts: printed words that are right | **84.7%** | 31.2% |
+| 9 scanned documents: words found | 95.8% | **96.2%** |
+| 9 scanned documents: printed words that are right | 96.6% | **96.9%** |
+
+Receipts and documents were read with `--photo`; without it miniAI finds 70.8% and 93.3% of the words. The sets are
+small, so close results may differ on others.
 
 **In the browser:** the [demo page](https://nelsonramosua.github.io/miniAI/demo/) reads images without sending them anywhere,
 and marks the text it finds. It also shows why cutting text into letters fails, and lets a feed-forward network and a CNN
 name a letter you draw. `make web` compiles miniAI to WebAssembly (needs Emscripten); then serve
 `.github/workflows/website/demo` with any web server.
+
+**Language (optional):** e and c, or one word and two, can look the same. `make language` makes a small model of what
+usually follows in English, Portuguese and code, `IO/models/language.bin` (4 MB; downloads 120 MB of text). If it is
+beside the line reader, each line becomes the text that best fits both the image and the language, so `em quc` is read
+as `em que`. Where the image is clear, it decides. The confidences are those of the image alone.
 
 **Known words (optional):** `make words` makes a list of English and Portuguese words, `IO/models/words.txt`. If it is
 beside the line reader, a word that is not on it becomes a listed one at most two letters away, provided that fits the
@@ -605,9 +628,9 @@ that is surer of more text. `--photo` skips the choice:
 ./miniAI recognize --photo --model IO/models/line_reader.bin --image letter.png
 ```
 
-It evens out the light, removes what surrounds the sheet, straightens it by its ruled lines, erases those lines and
-levels each line of text by its letters (`src/image/Page.c`). The sheet should be clearly brighter than the table. On 12
-photographed receipts (CORD) not used for tuning it finds 75% of the words, and 80% of what it prints is right. Small
+It evens out the light, removes what surrounds the sheet, straightens it by its ruled lines, erases those lines, parts
+lines of text that touch and levels each by its letters (`src/image/Page.c`). The sheet should be clearly brighter than the table. On 12
+photographed receipts (CORD) not used for tuning it finds 77% of the words, and 85% of what it prints is right. Small
 letters out of focus are often misread, and it does not read handwriting.
 
 With `--json`, places are on the photograph as it came. As lines slope and bend there, each part also has `edges`: nine
@@ -617,7 +640,7 @@ points `[x, top, x, bottom]` from left to right.
 
 CTC works with any network that gives scores along the line. To see what the convolutions add, a feed-forward network
 was trained the same way: its fully connected layers look at a window of 31 columns that slides along the line. Both had
-the same 480,000 lines, one pass (the model above had ten) and nearly as many weights. One run each, on the test sites:
+the same 480,000 lines, one pass (the model above had fifteen) and nearly as many weights. One run each, on the test sites:
 
 | | Feed-forward + CTC | CNN + CTC |
 |---|---|---|
@@ -802,7 +825,7 @@ miniAI includes a standalone unit test binary that verifies the correctness of a
 make unit-tests
 ```
 
-The suite has 359 checks:
+The suite has 370 checks:
 
 | Part | What is tested |
 |---|---|
@@ -813,7 +836,7 @@ The suite has 359 checks:
 | **Dataset split** | No font is in two of training, validation and test |
 | **CTC, Line layers** | Loss against adding up every path; gradients; reading |
 | **Image preprocessing, Contrast, Line layout** | Threshold, polarity, normalization; upper and lower case |
-| **Word context, Lookalikes, Known words, Lone shapes, Text encoding** | l/I/1 and O/0; doubtful words and digits inside them; UTF-8 |
+| **Word context, Lookalikes, Language, Known words, Lone shapes, Text encoding** | l/I/1 and O/0; doubtful words and digits inside them; UTF-8 |
 | **Text on screens, Line images, Lines and their places** | Panels, buttons, columns, reading order, JSON |
 | **Photographed pages** | Uneven light, slopes, ruled lines, text cut out without losing thin strokes or commas |
 

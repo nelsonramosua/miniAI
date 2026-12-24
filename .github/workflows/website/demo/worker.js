@@ -2,7 +2,7 @@
 importScripts('miniai.js');
 const ready = createMiniAI();
 const files = {};
-let open = null, words = null;
+let open = null, words = null, language = null;
 
 async function use(ai, model) {
   if (open === model) return;
@@ -28,6 +28,14 @@ async function useWords(ai, lists) {
   words = key;
 }
 
+async function useLanguage(ai) {
+  const answer = await fetch('models/language.bin');
+  if (!answer.ok) return;
+  ai.FS.writeFile('/language', new Uint8Array(await answer.arrayBuffer()));
+  ai.ccall('webLoadLanguage', 'number', ['string'], ['/language']);
+  ai.FS.unlink('/language');
+}
+
 // One request at a time: they share the memory of one miniAI
 let last = Promise.resolve();
 onmessage = ({ data }) => { last = last.then(() => answer(data)); };
@@ -36,6 +44,7 @@ async function answer({ id, model, pixels, width, height, letter, lists }) {
   try {
     const ai = await ready;
     await use(ai, model);
+    if (!letter) await (language ??= useLanguage(ai).catch(() => {}));   // as with words, reading works without it
     if (lists) await useWords(ai, lists).catch(() => {});   // reading works without them
     const input = ai._malloc(width * height * 4);
     ai.HEAPU8.set(new Uint8Array(pixels), input);

@@ -159,7 +159,8 @@ for clean text.
 | `--photo` | Treat the image as a photograph of a page. By default miniAI decides from the image |
 | `--json` | Print only JSON: text, places in pixels and confidence of each line |
 
-If there is a `words.txt` beside the line reader (`make words`), doubtful words are settled with it.
+If there is a `language.bin` (`make language`) or a `words.txt` (`make words`) beside the line reader, they help to settle
+letters and words that look alike.
 
 **Examples:**
 

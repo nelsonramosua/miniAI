@@ -144,6 +144,8 @@ BaseModel* createModel(Arena *arena, ModelType type, int inputSize, int hiddenSi
 // Rebuilds a model from its file alone: layers, weights and character map.
 // Returns NULL with a message if the file is missing, damaged or from another version.
 BaseModel* modelOpen(Arena *arena, const char *filename);
+// The path of another file in the folder of a model, to free(); NULL if out of memory.
+char* pathBeside(const char *modelPath, const char *name);
 
 // Get model type name
 const char* modelTypeName(ModelType type);

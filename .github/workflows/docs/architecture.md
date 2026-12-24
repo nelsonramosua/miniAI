@@ -40,6 +40,7 @@ miniAI/
 │   │   ├── Optim.c            # AdamW, SGD with momentum, gradient clipping
 │   │   ├── ModelInterface.c   # Makes a model by type
 │   │   ├── Ctc.c              # Loss and reading for lines without letter positions
+│   │   ├── Language.c         # Settles look-alikes by what usually follows (CTC beam search)
 │   │   ├── Words.c            # Settles words with a list of known ones
 │   │   ├── layers/            # Dense.c, Conv2D.c, MaxPool.c, Activations.c, LineLayers.c; Layer.c
 │   │   └── models/
@@ -71,7 +72,7 @@ miniAI/
 │   ├── MemoryDatasets.c/.h    # Built-in letters
 │   ├── images/                # digitsPNG/ and alphanumericPNG/ (make dataset, not in git), testPhrases/
 │   ├── fonts/, lines/         # Fonts (make fonts) and lines of text (make lines), not in git
-│   ├── models/                # Trained models (.bin) and words.txt (make words)
+│   ├── models/                # Trained models (.bin), language.bin (make language), words.txt (make words)
 │   ├── configs/               # Best settings found by benchmark
 │   └── external/stb_image.h   # PNG decoder
 │
@@ -80,6 +81,7 @@ miniAI/
 │   ├── generateCharsMultiFont.py # PNG letters (make dataset)
 │   ├── generateLines.py       # Labelled lines for the line reader (make lines)
 │   ├── makeWords.py           # List of known words (make words)
+│   ├── makeLanguage.py        # Language model (make language)
 │   ├── captureScreens.py      # Labelled lines from real web pages, listed in screenPages.tsv
 │   ├── generatePhrases.py     # Test phrases
 │   ├── generateChars.py       # PNG letters in one font
@@ -154,7 +156,9 @@ Runs a list of layers and implements the model interface: training step, predict
 Reads whole lines without cutting them into letters. Convolutions give a score per character for every two columns, and
 `ctcRead()` (`src/core/Ctc.c`) turns the columns into text. The same file reads whole images: `lineReaderReadLines()` for
 screens, `lineReaderReadPhoto()` for photographed pages, and `lineReaderReadAny()`, which decides between them.
-`src/core/Words.c` settles doubtful words with an optional list.
+`src/core/Language.c` searches for the text that best fits both the image and an optional language model
+(`languageRead()`, a beam search with the chance of each character after the five before it). `src/core/Words.c` then
+settles words with an optional list.
 
 ### Optimizers (`src/core/Optim.c`)
 
@@ -218,7 +222,7 @@ Screenshot                              Photograph of a page
   ↓  make panels and buttons plain        ↓  even out the light, straighten
   ↓  find pieces of text, columns         ↓  erase ruled lines, cut out each line
         ↓                                       ↓
-        each line: 24 rows of ink  →  network  →  CTC  →  known words
+        each line: 24 rows of ink  →  network  →  CTC  →  language, known words
         ↓
 Lines in reading order, with places and confidence
 ```

@@ -697,6 +697,93 @@ static int spreadLabels(int *label, int width, int height, int reach) {
     return 0;
 }
 
+// Finds the row that parts two lines read as one stretch of text, or -1. ink holds, per row, the ink
+// of the stretch: between two lines there is far less than in either.
+static int valleyBetweenLines(const int *ink, int rows, int usual) {
+    int best = -1, half = maxI(3, usual * 3 / 5), peak = 0;
+    float least = 0.25f;
+    for (int y = 0; y < rows; y++) peak = maxI(peak, ink[y]);
+    for (int cut = half; cut < rows - half; cut++) {
+        int above = 0, below = 0;
+        for (int y = 0; y < rows; y++) {
+            if (y < cut) above = maxI(above, ink[y]);
+            else if (y > cut) below = maxI(below, ink[y]);
+        }
+        int lower = minI(above, below);
+        if (lower * 5 < peak * 2) continue;
+        float share = (float)ink[cut] / (float)lower;
+        if (share < least) { least = share; best = cut; }
+    }
+    return best;
+}
+
+// Where lines are close together, tails and dots join them. Parts such stretches of text again, and
+// cuts the letters that touch. Labels and blobs may be added; returns -1 if out of memory.
+static int partLines(Blob *blobs, int *kept, int *label, int *labels, int *slot, int width, int height, int usual) {
+    int *ink = malloc((size_t)height * sizeof(int)), *mine = malloc(MAX_COMPONENTS * sizeof(int)), failed = !ink || !mine;
+    for (int root = 0; root < *kept && !failed; root++) {
+        if (blobs[root].group != root) continue;
+        GlyphBox box = { width, height, -1, -1 };
+        for (int i = 0; i < *kept; i++) {
+            if (findRoot(blobs, i) != root) continue;
+            const GlyphBox *b = &blobs[i].box;
+            box = (GlyphBox){ minI(box.x0, b->x0), minI(box.y0, b->y0), maxI(box.x1, b->x1), maxI(box.y1, b->y1) };
+        }
+        int rows = box.y1 - box.y0 + 1;
+        if (rows * 5 < usual * 8) continue;
+        for (int y = 0; y < rows; y++) {
+            ink[y] = 0;
+            for (int x = box.x0; x <= box.x1; x++) {
+                int s = slot[label[(size_t)(box.y0 + y) * width + x]];
+                ink[y] += s >= 0 && findRoot(blobs, s) == root;
+            }
+        }
+        int cut = valleyBetweenLines(ink, rows, usual), above = 0, below = 0, count = *kept;
+        if (cut < 0) continue;
+        cut += box.y0;
+        for (int i = 0; i < count; i++) {
+            const GlyphBox *b = &blobs[i].box;
+            if (findRoot(blobs, i) != root || (b->y1 - b->y0 + 1) * 2 < usual) continue;
+            above += (b->y0 + b->y1) / 2 <= cut;
+            below += (b->y0 + b->y1) / 2 > cut;
+        }
+        if (above < 3 || below < 3) continue;   // a large letter or a sign
+
+        for (int i = 0; i < count; i++) mine[i] = findRoot(blobs, i) == root;
+        int heads[2] = { -1, -1 };
+        for (int i = 0; i < count; i++) {
+            if (!mine[i]) continue;
+            Blob *b = &blobs[i];
+            int side = (b->box.y0 + b->box.y1) / 2 > cut;
+            if (cut - b->box.y0 > usual / 2 && b->box.y1 - cut > usual / 2 && *kept < MAX_COMPONENTS && *labels < MAX_COMPONENTS) {
+                GlyphBox whole = b->box;
+                int added = (*kept)++, name = ++(*labels);
+                slot[name] = added;
+                *b = (Blob){ { width, height, -1, -1 }, 0, i };
+                blobs[added] = (Blob){ { width, height, -1, -1 }, 0, added };
+                for (int y = whole.y0; y <= whole.y1; y++)
+                    for (int x = whole.x0; x <= whole.x1; x++) {
+                        int *at = &label[(size_t)y * width + x];
+                        if (slot[*at] != i) continue;
+                        if (y > cut) *at = name;
+                        Blob *to = &blobs[y > cut ? added : i];
+                        to->area++;
+                        to->box = (GlyphBox){ minI(to->box.x0, x), minI(to->box.y0, y), maxI(to->box.x1, x), maxI(to->box.y1, y) };
+                    }
+                side = 0;
+                if (heads[1] < 0) heads[1] = added;
+                blobs[added].group = heads[1];
+            }
+            if (heads[side] < 0) heads[side] = i;
+            b->group = heads[side];
+        }
+        root = -1;   // look again: there may be a third line
+    }
+    free(ink);
+    free(mine);
+    return failed ? -1 : 0;
+}
+
 PageText* pageFindText(const Page *page, int *count) {
     int width = page->width, height = page->height, n = 0, found = 0;
     size_t total = (size_t)width * height;
@@ -737,7 +824,7 @@ PageText* pageFindText(const Page *page, int *count) {
     if (letters == 0) { texts = calloc(1, sizeof(PageText)); goto cleanup; }
     qsort(heights, (size_t)letters, sizeof(int), compareInts);
     int usual = heights[letters * 3 / 5];
-    slot = malloc((size_t)(n + 1) * sizeof(int));
+    slot = malloc((MAX_COMPONENTS + 1) * sizeof(int));
     if (!slot) goto cleanup;
     int kept = 0;
     slot[0] = -1;
@@ -748,6 +835,7 @@ PageText* pageFindText(const Page *page, int *count) {
         if (good) { blobs[kept] = blobs[i]; blobs[kept].group = kept; kept++; }
     }
     joinBlobs(blobs, kept, usual);
+    if (partLines(blobs, &kept, label, &n, slot, width, height, usual) != 0) goto cleanup;
 
     texts = calloc((size_t)kept + 1, sizeof(PageText));
     if (!texts) goto cleanup;
