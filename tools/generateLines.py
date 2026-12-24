@@ -19,6 +19,7 @@ import multiprocessing
 import os
 import random
 import re
+import shutil
 import struct
 import urllib.request
 
@@ -94,6 +95,7 @@ FORMULA_SHARE = 0.05
 ICON_BESIDE_SHARE = 0.08
 ICON_ALONE_SHARE = 0.035
 CLUTTER_SHARE = 0.015
+FRAME_SHARE = 0.07        # of the shorter lines, in a frame as on buttons and badges
 # Icons that show letters or look like a character
 NOT_ICONS = re.compile(r"""\d|(^|[-_ ])(uni.*|letter|text|textsms|abc|alpha|font|hd|hdr|sd|gif|cc|tv|ad|ads|sign|plus|minus|add|remove|
     equals?|hashtag|percent|percentage|at|asterisk|quote|slash|code|copyright|registered|trademark|title|question|exclamation|
@@ -509,6 +511,23 @@ def clutter(rng):
     return image.point([round(low + (max(high, low + 30) - low) * v / 255) for v in range(256)])
 
 
+def framed(image, size, ink, paper, rng):
+    """The line as the label of a button or badge: in an outline, or on a filled shape on another ground."""
+    side, above = round(size * rng.uniform(0.25, 0.9)), round(size * rng.uniform(0.1, 0.45))
+    ground = paper if rng.random() < 0.6 else tuple(rng.randint(0, 255) for _ in range(3))
+    around = rng.randint(1, 4)
+    out = Image.new("RGB", (image.width + 2 * (side + around), image.height + 2 * (above + around)), ground)
+    edge = tuple(round(p + (i - p) * rng.uniform(0.2, 1)) for i, p in zip(ink, paper))
+    radius = rng.choice((0, 3, 5, out.height // 2))
+    ImageDraw.Draw(out).rounded_rectangle((around, around, out.width - 1 - around, out.height - 1 - around), min(radius, out.height // 2 - around),
+                                          fill=paper, outline=edge if ground == paper or rng.random() < 0.5 else paper, width=1 if size < 24 else rng.choice((1, 2)))
+    out.paste(image, (around + side, around + above))
+    if rng.random() < 0.3:   # cut close to the letters, with the frame half gone
+        cut = rng.randint(0, around + above)
+        out = out.crop((rng.randint(0, around + side), cut, out.width - rng.randint(0, around + side), out.height - cut))
+    return out
+
+
 def draw_line(text, font_path, rng, low=frozenset(), icons=None):
     """One line as a grayscale crop.
 
@@ -613,6 +632,8 @@ def draw_line(text, font_path, rng, low=frozenset(), icons=None):
             shade = Image.frombytes("L", (12, 3), rng.randbytes(36)).resize(mask.size, Image.BICUBIC)
         background = Image.composite(Image.new("RGB", mask.size, other), background, shade)
     image = Image.composite(Image.new("RGB", mask.size, ink), background, mask)
+    if text and len(text) < 40 and rng.random() < FRAME_SHARE:
+        image = framed(image, size, ink, paper, rng)
     if rng.random() < 0.08:
         image = image.filter(ImageFilter.GaussianBlur(rng.uniform(0.2, 0.7)))
     image = image.convert("L")
@@ -673,6 +694,7 @@ def main():
     parser.add_argument("--output", default="IO/lines")
     parser.add_argument("--train", type=int, default=480000, help="number of training lines")
     parser.add_argument("--val", type=int, default=2000, help="number of validation lines")
+    parser.add_argument("--real", help="folder with lines from tools/realLines.py, to add to these")
     parser.add_argument("--jobs", type=int, default=os.cpu_count())
     parser.add_argument("--seed", type=int, default=1)
     args = parser.parse_args()
@@ -692,6 +714,13 @@ def main():
                 f.write(b"LINE" + struct.pack("<i", total))
                 for data in pool.imap(draw_chunk, jobs):
                     f.write(data)
+                if args.real:
+                    with open(os.path.join(args.real, f"{split}.lines"), "rb") as real:
+                        more = struct.unpack("<4xi", real.read(8))[0]
+                        shutil.copyfileobj(real, f)
+                    total += more
+                    f.seek(4)
+                    f.write(struct.pack("<i", total))
             print(f"Wrote {total} lines to {f.name}")
 
 

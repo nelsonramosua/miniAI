@@ -13,7 +13,7 @@
 #define MAX_SIDE 8192
 #define WORKERS 16                 // parts of a batch; fixed, so results do not depend on the thread count
 #define MAX_TRAIN_WIDTH 1000       // wider lines add little and need much memory
-#define WORKER_SCRATCH ((size_t)96 * 1024 * 1024)
+#define WORKER_SCRATCH ((size_t)224 * 1024 * 1024)
 
 LineDataset* lineDatasetLoad(const char *filename) {
     FILE *f = fopen(filename, "rb");
@@ -82,8 +82,12 @@ typedef struct {
 static int workerInit(Worker *w, SequentialModel *master) {
     *w = (Worker){ .memory = arenaInit(MODEL_ARENA), .scratch = arenaInit(WORKER_SCRATCH) };
     if (!w->memory || !w->scratch) return -1;
-    w->model = (SequentialModel*)createLineReader(w->memory);
+    LayerSpec specs[SEQ_MAX_LAYERS];   // a model made larger with tools/growModel.py has other layers
+    for (int i = 0; i < master->numLayers; i++) specs[i] = master->layers[i].spec;
+    w->model = (SequentialModel*)sequentialCreate(w->memory, MODEL_LINE, specs, master->numLayers);
     if (!w->model || w->model->numParams != master->numParams) return -1;
+    memcpy(w->model->base.charMap, master->base.charMap, sizeof(w->model->base.charMap));
+    w->model->base.preprocess = master->base.preprocess;
     for (int i = 0; i < master->numLayers; i++)
         for (int p = 0; p < master->layers[i].numParams; p++)
             w->model->layers[i].params[p].value = master->layers[i].params[p].value;

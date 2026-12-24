@@ -20,6 +20,7 @@
 #include "../../headers/utils/Utils.h"
 #include "../../headers/dataset/Dataset.h"
 #include "../../headers/dataset/Metrics.h"
+#include "../../headers/dataset/LineDataset.h"
 #include "../../headers/dataset/TestUtils.h"
 #include "../../AIHeader.h"
 #include <stdio.h>
@@ -1787,6 +1788,54 @@ int testReadLines(void) {
     return g_failed;
 }
 
+static int writeTrainingLines(const char *path, int count) {
+    enum { W = 40, H = 24 };
+    unsigned char pixels[W * H];
+    FILE *f = fopen(path, "wb");
+    if (!f) return -1;
+    fwrite("LINE", 4, 1, f);
+    fwrite(&count, sizeof(count), 1, f);
+    for (int i = 0; i < count; i++) {
+        unsigned short sizes[3] = { W, H, 2 };
+        memset(pixels, 255, sizeof(pixels));
+        drawWord(pixels, W, 4 + i % 5, 6, 2, 0);
+        fwrite(sizes, sizeof(sizes), 1, f);
+        fwrite("LL", 2, 1, f);
+        fwrite(pixels, sizeof(pixels), 1, f);
+    }
+    return fclose(f);
+}
+
+// Any layers that suit a line can be trained, not only those of createLineReader
+int testTrainLines(void) {
+    suiteBegin("Training a line reader with other layers");
+    enum { H = LINE_HEIGHT, CLASSES = sizeof(CHARMAP_LINES) };
+    const LayerSpec specs[] = {
+        { LAYER_LINE_CONV, { 1, H, 4, H, 3 } }, { LAYER_RELU, { 4 } },
+        { LAYER_LINE_CONV, { 4, 1, CLASSES, 1, 1 } }
+    };
+    char folder[] = "/tmp/miniai-lines-XXXXXX", train[64], val[64], file[64];
+    if (!mkdtemp(folder)) return g_failed;
+    snprintf(train, sizeof(train), "%s/train.lines", folder);
+    snprintf(val, sizeof(val), "%s/val.lines", folder);
+    snprintf(file, sizeof(file), "%s/model.bin", folder);
+    Arena *perm = arenaInit(64 << 20);
+    BaseModel *model = perm ? sequentialCreate(perm, MODEL_LINE, specs, 3) : NULL;
+    if (model && writeTrainingLines(train, 64) == 0 && writeTrainingLines(val, 4) == 0) {
+        snprintf(model->charMap, sizeof(model->charMap), "%s", CHARMAP_LINES);
+        model->preprocess = LINE_PREPROCESS_VERSION;
+        EXPECT(trainLineReader(model, folder, 1, file) >= 0.0f, "it trains and is measured");
+        BaseModel *saved = modelOpen(perm, file);
+        EXPECT(saved && ((SequentialModel*)saved)->numLayers == 3, "and its file has the same layers");
+    }
+    unlink(train);
+    unlink(val);
+    unlink(file);
+    rmdir(folder);
+    arenaFree(perm);
+    return g_failed;
+}
+
 int testScreenPieces(void) {
     suiteBegin("Text on screens");
     enum { W = 400, H = 300 };
@@ -2085,6 +2134,7 @@ int runAllTests(void) {
     testLanguage();
     testLoneShapes();
     testLineImages();
+    testTrainLines();
     testScreenPieces();
     testPhotographedPage();
     testReadLines();

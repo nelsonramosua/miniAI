@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""Cuts lines of text out of real photographs, to train the line reader on beside the drawn ones.
+
+    python3 tools/realLines.py --cord IO/real/cord --textocr IO/real/textocr
+    python3 tools/generateLines.py --real IO/lines/real
+
+Both collections are CC BY 4.0 and have to be downloaded first:
+- CORD v2 (Park et al., 2019), photographed receipts: the train-*.parquet files from
+  https://huggingface.co/datasets/naver-clova-ix/cord-v2. Needs the Python package pyarrow.
+- TextOCR (Singh et al., 2021), words in photographs: TextOCR_0.1_train.json, TextOCR_0.1_val.json and
+  train_val_images.zip from https://textvqa.org/textocr/dataset
+Only the training part of CORD is used, so that the others can serve as tests.
+"""
+
+import argparse
+import glob
+import io
+import json
+import math
+import multiprocessing
+import os
+import random
+import struct
+import zipfile
+
+from PIL import Image
+
+from generateLines import CHARACTERS
+
+KNOWN = set(CHARACTERS)
+SAME = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "–": "-", "—": "-"})
+MAX_HEIGHT = 56        # pixels kept of a line; the reader itself sees 24
+VAL_SHARE = 0.03       # of the receipts
+ARCHIVES = {}
+
+
+def level_crop(image, corners, rng):
+    """The words with the given corners, turned level, with a little paper around them.
+
+    `corners` has for each word its top left, top right, bottom right and bottom left."""
+    left, right = corners[0], corners[-1]
+    ax, ay = ((left[0][i] + left[3][i]) / 2 for i in (0, 1))
+    bx, by = ((right[1][i] + right[2][i]) / 2 for i in (0, 1))
+    angle = math.atan2(by - ay, bx - ax)
+    if abs(angle) > 0.35:
+        return None
+    cos, sin = math.cos(angle), math.sin(angle)
+    along = [((x - ax) * cos + (y - ay) * sin, -(x - ax) * sin + (y - ay) * cos) for c in corners for x, y in c]
+    x0, x1 = min(p[0] for p in along), max(p[0] for p in along)
+    y0, y1 = min(p[1] for p in along), max(p[1] for p in along)
+    high = y1 - y0
+    if high < 9 or x1 - x0 < 4:
+        return None
+    x0, x1 = x0 - high * rng.uniform(0, 0.25), x1 + high * rng.uniform(0, 0.25)
+    y0, y1 = y0 - high * rng.uniform(0, 0.12), y1 + high * rng.uniform(0, 0.12)
+    scale = min(1.0, MAX_HEIGHT / (y1 - y0))
+    size = max(3, round((x1 - x0) * scale)), max(6, round((y1 - y0) * scale))
+    if size[0] > 2000:
+        return None
+
+    def back(u, v):
+        return ax + u * cos - v * sin, ay + u * sin + v * cos
+    quad = [c for u, v in ((x0, y0), (x0, y1), (x1, y1), (x1, y0)) for c in back(u, v)]
+    if scale < 0.6:   # keep thin strokes: draw it larger first, then reduce
+        large = image.transform((size[0] * 2, size[1] * 2), Image.QUAD, quad, Image.BICUBIC)
+        return large.resize(size, Image.BOX)
+    return image.transform(size, Image.QUAD, quad, Image.BICUBIC)
+
+
+def record(image, text):
+    data = text.encode("cp1252")
+    return struct.pack("<HHH", image.width, image.height, len(data)) + data + image.tobytes()
+
+
+def receipt_lines(job):
+    """The lines of one receipt, several times with other margins and breaks."""
+    data, truth, copies, seed = job
+    rng = random.Random(seed)
+    image = Image.open(io.BytesIO(data)).convert("L")
+    rows = {}
+    for part in json.loads(truth)["valid_line"]:
+        for w in part["words"]:
+            q = w["quad"]
+            corners = [(q[f"x{i}"], q[f"y{i}"]) for i in (1, 2, 3, 4)]
+            rows.setdefault(w["row_id"], []).append((corners, w["text"].translate(SAME)))
+    out = []
+    for _ in range(copies):
+        for words in rows.values():
+            words.sort(key=lambda w: w[0][0][0])
+            widest, line = rng.choice((1.2, 3.0)), []
+            for w in words + [None]:
+                if line and (w is None or w[0][0][0] - line[-1][0][1][0] > widest * (w[0][3][1] - w[0][0][1])):
+                    text = " ".join(t for _, t in line)
+                    if text and set(text) <= KNOWN:
+                        crop = level_crop(image, [c for c, _ in line], rng)
+                        if crop:
+                            out.append(record(crop, text))
+                    line = []
+                if w:
+                    line.append(w)
+    return out
+
+
+def photo_words(job):
+    """The words of one photograph."""
+    archive, name, words, most, seed = job
+    rng = random.Random(seed)
+    if archive not in ARCHIVES:   # once for each process: its list of files is long
+        ARCHIVES[archive] = zipfile.ZipFile(archive)
+    image = Image.open(io.BytesIO(ARCHIVES[archive].read(name))).convert("L")
+    rng.shuffle(words)
+    out = []
+    for points, text in words:
+        corners = [(points[i], points[i + 1]) for i in range(0, 8, 2)]
+        high = math.dist(corners[0], corners[3])
+        if high * 0.22 * len(text) > math.dist(corners[0], corners[1]):   # upright, or not whole
+            continue
+        crop = level_crop(image, [corners], rng)
+        if crop:
+            out.append(record(crop, text))
+        if len(out) == most:
+            break
+    return out
+
+
+def receipts(folder, copies):
+    import pyarrow.parquet
+    for path in sorted(glob.glob(os.path.join(folder, "train-*.parquet"))):
+        for batch in pyarrow.parquet.ParquetFile(path).iter_batches(batch_size=16):
+            for i, row in enumerate(batch.to_pylist()):
+                yield row["image"]["bytes"], row["ground_truth"], copies, f"{os.path.basename(path)}-{i}-{len(row['ground_truth'])}"
+
+
+def photographs(folder, split, most):
+    archive = os.path.join(folder, "train_val_images.zip")
+    with zipfile.ZipFile(archive) as z:
+        names = {os.path.basename(n): n for n in z.namelist()}
+    with open(os.path.join(folder, f"TextOCR_0.1_{split}.json"), encoding="utf-8") as f:
+        data = json.load(f)
+    for key, ids in data["imgToAnns"].items():
+        words = [(a["points"], a["utf8_string"].translate(SAME)) for a in map(data["anns"].get, map(str, ids)) if len(a["points"]) == 8]
+        words = [w for w in words if w[1] != "." and set(w[1]) <= KNOWN and w[1].strip()]
+        name = names.get(os.path.basename(data["imgs"][key]["file_name"]))
+        if words and name:
+            yield archive, name, words, most, key
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--cord", help="folder with the receipts")
+    parser.add_argument("--textocr", help="folder with the photographs")
+    parser.add_argument("--output", default="IO/lines/real")
+    parser.add_argument("--copies", type=int, default=3, help="times each receipt is cut")
+    parser.add_argument("--most", type=int, default=8, help="words taken from one photograph")
+    parser.add_argument("--jobs", type=int, default=os.cpu_count())
+    args = parser.parse_args()
+    if not args.cord and not args.textocr:
+        parser.error("give --cord, --textocr or both")
+
+    os.makedirs(args.output, exist_ok=True)
+    found = {"train": [], "val": []}
+    with multiprocessing.get_context("fork").Pool(args.jobs) as pool:
+        if args.cord:
+            every = round(1 / VAL_SHARE)
+            for i, lines in enumerate(pool.imap(receipt_lines, receipts(args.cord, args.copies), 4)):
+                found["train" if i % every else "val"] += lines if i % every else lines[:len(lines) // args.copies]
+            print(f"Receipts: {len(found['train'])} lines, {len(found['val'])} to watch")
+        if args.textocr:
+            for split, most in (("train", args.most), ("val", 1)):
+                before = len(found[split])
+                for lines in pool.imap(photo_words, photographs(args.textocr, split, most), 16):
+                    found[split] += lines
+                    if split == "val" and len(found[split]) - before >= 500:
+                        break
+                print(f"Photographs: {len(found[split]) - before} words for {split}")
+    for split, lines in found.items():
+        with open(os.path.join(args.output, f"{split}.lines"), "wb") as f:
+            f.write(b"LINE" + struct.pack("<i", len(lines)))
+            f.writelines(lines)
+
+
+if __name__ == "__main__":
+    main()
