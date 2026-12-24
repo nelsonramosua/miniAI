@@ -26,6 +26,7 @@ int testTrainingCheckpoint(void);
 
 // ImageTests.c: from an image to separate letters
 int testImagePreprocess(void);
+int testImageLoading(void);
 int testLineLayout(void);
 int testContrast(void);
 int testScreenText(void);

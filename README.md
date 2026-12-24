@@ -825,7 +825,7 @@ miniAI includes a standalone unit test binary that verifies the correctness of a
 make unit-tests
 ```
 
-The suite has 370 checks:
+The suite has 379 checks:
 
 | Part | What is tested |
 |---|---|
@@ -835,7 +835,7 @@ The suite has 370 checks:
 | **Model file, Training checkpoint** | Exact round trip; damaged, old and mismatched files are refused; the best weights are kept |
 | **Dataset split** | No font is in two of training, validation and test |
 | **CTC, Line layers** | Loss against adding up every path; gradients; reading |
-| **Image preprocessing, Contrast, Line layout** | Threshold, polarity, normalization; upper and lower case |
+| **Image loading, Image preprocessing, Contrast, Line layout** | Transparent images; threshold, polarity, normalization; upper and lower case |
 | **Word context, Lookalikes, Language, Known words, Lone shapes, Text encoding** | l/I/1 and O/0; doubtful words and digits inside them; UTF-8 |
 | **Text on screens, Line images, Lines and their places** | Panels, buttons, columns, reading order, JSON |
 | **Photographed pages** | Uneven light, slopes, ruled lines, text cut out without losing thin strokes or commas |

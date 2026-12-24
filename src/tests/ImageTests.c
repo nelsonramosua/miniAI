@@ -2,6 +2,8 @@
 
 #include "../../headers/tests/Tests.h"
 #include "../../headers/tests/TestFramework.h"
+#include "../../headers/image/ImageLoader.h"
+#include <unistd.h>
 #include "../../headers/core/ModelInterface.h"
 #include "../../headers/image/LineLayout.h"
 #include "../../headers/image/WordContext.h"
@@ -141,7 +143,7 @@ static void rescoreText(const char *text, float share, char *out) {
     static const char map[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
     int n = (int)strlen(text), classes = (int)strlen(map);
     float probs[16 * 52] = {0};
-    GlyphBox boxes[16];
+    GlyphBox boxes[16] = {{0}};
     for (int i = 0; i < n; i++) {
         char c = text[i];
         int lower = c >= 'a', index = (int)(strchr(map, c) - map);
@@ -282,5 +284,46 @@ int testWordContext(void) {
     year[1 * C + 9] = 0.3f;
     wordContextRescore(year, yearStarts, 4, map);
     EXPECT(year[1 * C + 9] > 0.99f, "O between digits becomes 0");
+    return g_failed;
+}
+
+// Writes a small image as a TGA, which needs no compression
+static int writeTga(const char *path, int width, int height, int channels, const unsigned char *pixels) {
+    unsigned char head[18] = { 0, 0, channels < 3 ? 3 : 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                               (unsigned char)width, 0, (unsigned char)height, 0, (unsigned char)(channels * 8), 0x28 };
+    FILE *f = fopen(path, "wb");
+    if (!f) return -1;
+    size_t size = (size_t)width * height * channels;
+    int ok = fwrite(head, 1, 18, f) == 18 && fwrite(pixels, 1, size, f) == size;
+    return fclose(f) == 0 && ok ? 0 : -1;
+}
+
+int testImageLoading(void) {
+    suiteBegin("Image loading");
+    const char *path = "miniAI_test_image.tga";
+
+    // Black letters on nothing, as in many logos: the file calls the empty part black as well
+    unsigned char dark[] = { 0,0,0,255, 0,0,0,0, 0,0,0,0, 0,0,0,255 };
+    EXPECT(writeTga(path, 2, 2, 4, dark) == 0, "a transparent image is written");
+    RawImage *img = imageLoad(path);
+    uint8_t *gray = img ? convertToGrayscale(img) : NULL;
+    EXPECT(gray && gray[0] < 10 && gray[1] > 245 && gray[2] > 245 && gray[3] < 10, "dark letters on nothing get white paper");
+    free(gray);
+    imageFree(img);
+
+    unsigned char light[] = { 255,255,255,255, 255,255,255,0, 255,255,255,0, 255,255,255,255 };
+    writeTga(path, 2, 2, 4, light);
+    img = imageLoad(path);
+    gray = img ? convertToGrayscale(img) : NULL;
+    EXPECT(gray && gray[0] > 245 && gray[1] < 10 && gray[2] < 10 && gray[3] > 245, "light letters on nothing get black paper");
+    free(gray);
+    imageFree(img);
+
+    unsigned char two[] = { 10,255, 200,255, 90,255, 30,255 };
+    RawImage pair = { .data = two, .width = 2, .height = 2, .channels = 2 };
+    gray = convertToGrayscale(&pair);
+    EXPECT(gray && gray[0] == 10 && gray[1] == 200 && gray[2] == 90 && gray[3] == 30, "gray with transparency keeps its gray");
+    free(gray);
+    unlink(path);
     return g_failed;
 }

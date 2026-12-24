@@ -25,6 +25,8 @@ uint8_t* convertToGrayscale(RawImage *img) {
             int idx = i * img->channels;
             gray[i] = rgbToGray( img->data[idx], img->data[idx + 1], img->data[idx + 2]);
         }
+    } else {
+        for (int i = 0; i < totalPixels; i++) gray[i] = img->data[(size_t)i * img->channels];   // gray and alpha
     }
 
     return gray;

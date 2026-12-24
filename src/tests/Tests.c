@@ -16,6 +16,7 @@ int runAllTests(void) {
     testCNNModel();
     testCNNInterface();
     testImagePreprocess();
+    testImageLoading();
     testDatasetSplit();
     testTrainingCheckpoint();
     testGradientCheck();
