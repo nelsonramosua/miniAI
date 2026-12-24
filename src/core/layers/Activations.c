@@ -1,8 +1,14 @@
+/**
+ * @file
+ * @brief Layers that work value by value: ReLU, and Dropout, which zeroes random units while training and
+ * scales up the rest, so prediction needs no correction.
+ */
 #include "../../../headers/core/layers/Layers.h"
 #include <stdlib.h>
 
 // ---- ReLU ----
 
+/** ReLU: keeps positive values and makes the others 0. See LayerVTable::forward. */
 static Tensor* reluForward(Layer *self, Tensor *in, Arena *scratch, int training) {
     (void)training;
     Tensor *out = tensorAlloc(scratch, in->rows, in->cols);
@@ -12,6 +18,7 @@ static Tensor* reluForward(Layer *self, Tensor *in, Arena *scratch, int training
     return out;
 }
 
+/** Passes on the gradient where the output was positive. See LayerVTable::backward. */
 static Tensor* reluBackward(Layer *self, Tensor *dOut, Arena *scratch, int needInputGrad) {
     if (!needInputGrad) return dOut;
     Tensor *dIn = tensorAlloc(scratch, dOut->rows, dOut->cols);
@@ -21,6 +28,7 @@ static Tensor* reluBackward(Layer *self, Tensor *dOut, Arena *scratch, int needI
     return dIn;
 }
 
+/** Operations of a ReLU layer. */
 static const LayerVTable reluVTable = { "ReLU", reluForward, reluBackward };
 
 int reluInit(Layer *layer, Arena *arena) {
@@ -33,6 +41,10 @@ int reluInit(Layer *layer, Arena *arena) {
 // ---- Dropout ----
 // Zeroes random units while training and scales up the rest, so prediction needs no correction.
 
+/**
+ * Zeroes random units and keeps the mask in `workspace`. When not training, or with a rate of 0, returns the
+ * input itself. See LayerVTable::forward.
+ */
 static Tensor* dropoutForward(Layer *self, Tensor *in, Arena *scratch, int training) {
     self->workspace = NULL;
     if (!training || self->spec.args[1] == 0) return in;
@@ -49,6 +61,7 @@ static Tensor* dropoutForward(Layer *self, Tensor *in, Arena *scratch, int train
     return out;
 }
 
+/** Applies the mask of the forward pass to the gradient. See LayerVTable::backward. */
 static Tensor* dropoutBackward(Layer *self, Tensor *dOut, Arena *scratch, int needInputGrad) {
     if (!needInputGrad || !self->workspace) return dOut;
     Tensor *dIn = tensorAlloc(scratch, dOut->rows, dOut->cols);
@@ -57,6 +70,7 @@ static Tensor* dropoutBackward(Layer *self, Tensor *dOut, Arena *scratch, int ne
     return dIn;
 }
 
+/** Operations of a dropout layer. */
 static const LayerVTable dropoutVTable = { "Dropout", dropoutForward, dropoutBackward };
 
 int dropoutInit(Layer *layer, Arena *arena) {

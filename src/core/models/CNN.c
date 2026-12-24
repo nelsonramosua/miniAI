@@ -1,10 +1,23 @@
+/**
+ * @file
+ * @brief The layers of the convolutional network.
+ */
 #include "../../../headers/core/models/Sequential.h"
 #include <math.h>
 #include <stdio.h>
 
+/** Side of every kernel. */
 #define KERNEL 3
 
-// Appends convolution + ReLU + 2x2 pooling, and updates the image shape to its output
+/**
+ * Appends convolution + ReLU + 2x2 pooling, and updates the image shape to its output.
+ * @param[out] specs  Layers so far; needs room for three more.
+ * @param n  How many there are.
+ * @param[in,out] channels  Channels of the image.
+ * @param[in,out] side  Side of the image.
+ * @param filters  Channels of the output.
+ * @return The new number of layers.
+ */
 static int addConvBlock(LayerSpec *specs, int n, int *channels, int *side, int filters) {
     int out = *side - KERNEL + 1;
     specs[n++] = (LayerSpec){ LAYER_CONV2D,  { *channels, *side, *side, filters, KERNEL } };
@@ -15,8 +28,6 @@ static int addConvBlock(LayerSpec *specs, int n, int *channels, int *side, int f
     return n;
 }
 
-// Up to 8x8:   conv(8)  -> dense(64)  -> classes
-// Larger:      conv(16) -> conv(32)   -> dense(128) -> classes
 BaseModel* createCNNModel(Arena *arena, int inputSize, int outputSize) {
     int side = (int)lroundf(sqrtf((float)inputSize));
     if (side * side != inputSize || side < KERNEL) {

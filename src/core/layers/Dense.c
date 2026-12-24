@@ -1,7 +1,10 @@
+/**
+ * @file
+ * @brief Fully connected layer: out = in * W + b, with W [inputs x outputs] and b [1 x outputs].
+ */
 #include "../../../headers/core/layers/Layers.h"
 
-// out = in * W + b, with W [inputs x outputs] and b [1 x outputs]
-
+/** Multiplies the batch by the weights and keeps it for the backward pass. See LayerVTable::forward. */
 static Tensor* denseForward(Layer *self, Tensor *in, Arena *scratch, int training) {
     (void)training;
     Tensor *w = self->params[0].value, *b = self->params[1].value;
@@ -20,6 +23,7 @@ static Tensor* denseForward(Layer *self, Tensor *in, Arena *scratch, int trainin
     return out;
 }
 
+/** Gradients of a fully connected layer. See LayerVTable::backward. */
 static Tensor* denseBackward(Layer *self, Tensor *dOut, Arena *scratch, int needInputGrad) {
     Tensor *w = self->params[0].value;
     Tensor *gw = self->params[0].grad, *gb = self->params[1].grad;
@@ -48,6 +52,7 @@ static Tensor* denseBackward(Layer *self, Tensor *dOut, Arena *scratch, int need
     return dIn;
 }
 
+/** Operations of a dense layer. */
 static const LayerVTable denseVTable = { "Dense", denseForward, denseBackward };
 
 int denseInit(Layer *layer, Arena *arena) {

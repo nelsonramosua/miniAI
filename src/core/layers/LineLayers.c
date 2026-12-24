@@ -1,18 +1,28 @@
+/**
+ * @file
+ * @brief Layers for text lines of any width.
+ *
+ * A sample is [channels x height x width] with the width taken from the tensor, so sizes in the spec count
+ * values per column. One line at a time: rows must be 1.
+ */
 #include "../../../headers/core/layers/Layers.h"
 #include <string.h>
 
-// Layers for text lines of any width. A sample is [channels x height x width] with the width taken
-// from the tensor, so sizes in the spec count values per column. One line at a time: rows must be 1.
-
+/** Rows added per loop in addScaled(). */
 #define UNROLL 8
 
+/** Sizes of a convolution along a line. */
 typedef struct {
-    int channels, height, filters, kernelH, kernelW, dilation;
-    int padH, padW;      // zeros around the image; none vertically when the kernel spans the height
-    int outH;
-    int weights;         // per filter
+    int channels, /**< Of the input */ height, /**< Of the input */ filters, /**< Channels of the output */ kernelH, /**< Rows of the kernel */ kernelW, /**< Columns of the kernel */ dilation;  ///< Columns from one weight to the next
+    int padH, /**< Rows of zeros above and below the image; none when the kernel spans the height */ padW;  ///< Columns of zeros on each side
+    int outH;            ///< Height of the output; its width is that of the input
+    int weights;         ///< Weights per filter
 } ConvShape;
 
+/**
+ * Works out the padding and the output height. A kernel as high as the image gives one row; any other keeps
+ * the height.
+ */
 static ConvShape makeShape(int channels, int height, int filters, int kernelH, int kernelW, int dilation) {
     ConvShape s = { channels, height, filters, kernelH, kernelW, dilation, 0, dilation * (kernelW - 1) / 2, 1,
                     channels * kernelH * kernelW };
@@ -20,9 +30,18 @@ static ConvShape makeShape(int channels, int height, int filters, int kernelH, i
     return s;
 }
 
+/** Height of the image with its padding. */
 static int paddedH(const ConvShape *s) { return s->height + 2 * s->padH; }
 
-// y += sum of w[i * stride] * x[i]
+/**
+ * y += sum of w[i * stride] * x[i].
+ * @param[in,out] y  Row of n values.
+ * @param x  `count` rows of n values.
+ * @param w  Weights.
+ * @param stride  Distance from one weight to the next.
+ * @param count  Number of rows.
+ * @param n  Values per row.
+ */
 static void addScaled(float *restrict y, float *const *x, const float *w, int stride, int count, int n) {
     int i = 0;
     for (; i + UNROLL <= count; i += UNROLL) {
@@ -38,7 +57,14 @@ static void addScaled(float *restrict y, float *const *x, const float *w, int st
     for (; i < count; i++) vecAxpy(y, w[(size_t)i * stride], x[i], n);
 }
 
-// Where weight r of a filter reads its inputs for output row y
+/**
+ * Where weight r of a filter reads its inputs for output row y.
+ * @param s  Sizes.
+ * @param padded  Image with its padding.
+ * @param rowSize  Width of a padded row.
+ * @param y  Output row.
+ * @param[out] rows  One pointer into `padded` per weight.
+ */
 static void inputRows(const ConvShape *s, float *padded, int rowSize, int y, float **rows) {
     for (int c = 0; c < s->channels; c++)
         for (int ky = 0; ky < s->kernelH; ky++)
@@ -46,7 +72,18 @@ static void inputRows(const ConvShape *s, float *padded, int rowSize, int y, flo
                 *rows++ = padded + (size_t)(c * paddedH(s) + y + ky) * rowSize + kx * s->dilation;
 }
 
-// Adds the convolution of `in` to `out`. *padded keeps the input for the backward pass.
+/**
+ * Adds the convolution of `in` to `out`.
+ * @param s  Sizes.
+ * @param w  Weights [filters x weights].
+ * @param b  One bias per filter.
+ * @param in  Input [channels x height x width].
+ * @param width  Columns of the line.
+ * @param[in,out] out  Output [filters x outH x width].
+ * @param[out] padded  Keeps the input for the backward pass; lives in scratch.
+ * @param scratch  Working memory.
+ * @return 0 on success, -1 if scratch is full.
+ */
 static int convolve(const ConvShape *s, const float *w, const float *b, const float *in, int width,
                     float *out, float **padded, Arena *scratch) {
     int rowSize = width + 2 * s->padW;
@@ -69,7 +106,19 @@ static int convolve(const ConvShape *s, const float *w, const float *b, const fl
     return 0;
 }
 
-// Adds to the weight gradients and, unless dIn is NULL, to the input gradient
+/**
+ * Adds to the weight gradients and, unless dIn is NULL, to the input gradient.
+ * @param s  Sizes.
+ * @param w  Weights [filters x weights].
+ * @param[in,out] gw  Gradient of the weights.
+ * @param[in,out] gb  Gradient of the biases.
+ * @param dOut  Gradient of the output [filters x outH x width].
+ * @param width  Columns of the line.
+ * @param[in,out] dIn  Gradient of the input [channels x height x width], or NULL.
+ * @param padded  Input kept by convolve().
+ * @param scratch  Working memory.
+ * @return 0 on success, -1 if scratch is full.
+ */
 static int convolveBack(const ConvShape *s, const float *w, float *gw, float *gb, float *dOut, int width,
                         float *dIn, float *padded, Arena *scratch) {
     int rowSize = width + 2 * s->padW;
@@ -108,18 +157,24 @@ static int convolveBack(const ConvShape *s, const float *w, float *gw, float *gb
     return 0;
 }
 
-// Width of the line in a tensor, or 0 if it does not fit the layer
+/**
+ * Width of the line in a tensor, or 0 if it does not fit the layer.
+ * @param t  Tensor [1 x perColumn * width].
+ * @param perColumn  Values per column.
+ */
 static int widthOf(const Tensor *t, int perColumn) {
     return t->rows == 1 && t->cols % perColumn == 0 ? t->cols / perColumn : 0;
 }
 
 // ---- Convolution: args channels, height, filters, kernel height, kernel width ----
 
+/** Sizes of a LAYER_LINE_CONV layer. */
 static ConvShape convShape(const Layer *self) {
     const int32_t *a = self->spec.args;
     return makeShape(a[0], a[1], a[2], a[3], a[4], 1);
 }
 
+/** Convolves one line. Also returns NULL if the input does not fit the layer. See LayerVTable::forward. */
 static Tensor* lineConvForward(Layer *self, Tensor *in, Arena *scratch, int training) {
     (void)training;
     ConvShape s = convShape(self);
@@ -130,6 +185,7 @@ static Tensor* lineConvForward(Layer *self, Tensor *in, Arena *scratch, int trai
     return out;
 }
 
+/** Gradients of a line convolution. See LayerVTable::backward. */
 static Tensor* lineConvBackward(Layer *self, Tensor *dOut, Arena *scratch, int needInputGrad) {
     ConvShape s = convShape(self);
     int width = widthOf(dOut, self->outputSize);
@@ -141,11 +197,16 @@ static Tensor* lineConvBackward(Layer *self, Tensor *dOut, Arena *scratch, int n
 
 // ---- Residual block along the line: out = in + conv(relu(in)). args channels, kernel, dilation ----
 
+/** Sizes of a LAYER_RESIDUAL layer: one row, as many filters as channels. */
 static ConvShape residualShape(const Layer *self) {
     const int32_t *a = self->spec.args;
     return makeShape(a[0], 1, a[0], 1, a[1], a[2]);
 }
 
+/**
+ * Adds conv(relu(in)) to the input. Also returns NULL if the input does not fit the layer. See
+ * LayerVTable::forward.
+ */
 static Tensor* residualForward(Layer *self, Tensor *in, Arena *scratch, int training) {
     (void)training;
     ConvShape s = residualShape(self);
@@ -161,6 +222,7 @@ static Tensor* residualForward(Layer *self, Tensor *in, Arena *scratch, int trai
     return out;
 }
 
+/** Gradients of a residual block. See LayerVTable::backward. */
 static Tensor* residualBackward(Layer *self, Tensor *dOut, Arena *scratch, int needInputGrad) {
     ConvShape s = residualShape(self);
     Tensor *dIn = needInputGrad ? tensorAlloc(scratch, 1, dOut->cols) : dOut;
@@ -175,8 +237,13 @@ static Tensor* residualBackward(Layer *self, Tensor *dOut, Arena *scratch, int n
 
 // ---- Max pooling: args channels, height, window height, window width (partial windows kept) ----
 
+/** a / b, rounded up. */
 static int ceilDiv(int a, int b) { return (a + b - 1) / b; }
 
+/**
+ * Takes the largest value of each window and keeps its place in `indices`. Also returns NULL if the input
+ * does not fit the layer. See LayerVTable::forward.
+ */
 static Tensor* linePoolForward(Layer *self, Tensor *in, Arena *scratch, int training) {
     (void)training;
     const int32_t *a = self->spec.args;
@@ -200,6 +267,7 @@ static Tensor* linePoolForward(Layer *self, Tensor *in, Arena *scratch, int trai
     return out;
 }
 
+/** Sends each gradient to the value that was the largest. See LayerVTable::backward. */
 static Tensor* linePoolBackward(Layer *self, Tensor *dOut, Arena *scratch, int needInputGrad) {
     if (!needInputGrad) return dOut;
     Tensor *dIn = tensorAlloc(scratch, 1, self->input->cols);
@@ -210,10 +278,17 @@ static Tensor* linePoolBackward(Layer *self, Tensor *dOut, Arena *scratch, int n
 
 // ---- Construction ----
 
+/** Operations of a line convolution. */
 static const LayerVTable lineConvVTable = { "LineConv", lineConvForward, lineConvBackward };
+/** Operations of a residual block. */
 static const LayerVTable residualVTable = { "Residual", residualForward, residualBackward };
+/** Operations of max pooling along a line. */
 static const LayerVTable linePoolVTable = { "LinePool", linePoolForward, linePoolBackward };
 
+/**
+ * Adds the weights, at random, and the biases, 0, of a convolution.
+ * @return 0 on success, -1 if there are too many weights or the arena is full.
+ */
 static int addWeights(Layer *layer, Arena *arena, const ConvShape *s) {
     if ((int64_t)s->filters * s->weights > INT32_MAX) return -1;
     if (layerAddParam(layer, arena, s->filters, s->weights, 1) != 0 ||

@@ -1,7 +1,11 @@
+/**
+ * @file
+ * @brief Checks layer specs and builds the layers.
+ */
 #include "../../../headers/core/layers/Layers.h"
 #include <stdio.h>
 
-#define MAX_SIDE 4096   // generous bound that keeps size products inside an int
+#define MAX_SIDE 4096   ///< Largest size argument: a generous bound that keeps size products inside an int
 
 int layerAddParam(Layer *layer, Arena *arena, int rows, int cols, int decay) {
     Param *p = &layer->params[layer->numParams];

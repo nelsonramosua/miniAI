@@ -1,3 +1,9 @@
+/**
+ * @file
+ * @brief Models made of a chain of layers: running, training, and their files.
+ *
+ * A model file is a ModelHeader, then one LayerSpec per layer, then every parameter as raw floats.
+ */
 #include "../../../headers/core/models/Sequential.h"
 #include "../../../headers/core/layers/Layers.h"
 #include "../../../AIHeader.h"
@@ -13,7 +19,6 @@
 // Forward and backward
 // ============================================================================
 
-// in: [batch x inputSize], returns scores [batch x classes]
 Tensor* sequentialForward(SequentialModel *m, Tensor *in, Arena *scratch, int training) {
     for (int i = 0; in && i < m->numLayers; i++)
         in = m->layers[i].vtable->forward(&m->layers[i], in, scratch, training);
@@ -28,14 +33,17 @@ int sequentialBackward(SequentialModel *m, Tensor *dOut, Arena *scratch) {
     return 0;
 }
 
-// Softmax of one row of scores
+/** Softmax of one row of n scores. */
 static void softmaxRow(const float *scores, float *probs, int n) {
     Tensor in = { .rows = n, .cols = 1, .data = (float*)scores };
     Tensor out = { .rows = n, .cols = 1, .data = probs };
     tensorSoftmax(&out, &in);
 }
 
-// Column vector in, column vector out, as ModelInterface defines it
+/**
+ * Scores of one sample: column vector in, column vector out, as ModelInterface.h defines it. See
+ * modelForward().
+ */
 static Tensor* seqForward(BaseModel *self, Tensor *input, Arena *scratch) {
     Tensor *row = arenaAlloc(scratch, sizeof(Tensor));
     if (!row) return NULL;
@@ -47,6 +55,9 @@ static Tensor* seqForward(BaseModel *self, Tensor *input, Arena *scratch) {
     return scores;
 }
 
+/**
+ * Runs a batch forward and backward, with softmax and cross-entropy at the end. See modelAccumulateBatch().
+ */
 static int seqAccumulateBatch(BaseModel *self, float **samples, const int *labels, int batchSize,
                               float noiseLevel, Arena *scratch) {
     SequentialModel *m = (SequentialModel*)self;
@@ -74,10 +85,12 @@ static int seqAccumulateBatch(BaseModel *self, float **samples, const int *label
     return sequentialBackward(m, d, scratch);
 }
 
+/** One step of the model's optimizer. See modelUpdateWeights(). */
 static void seqUpdateWeights(BaseModel *self, float lr, int batchSize) {
     optimizerStep(&((SequentialModel*)self)->optimizer, lr, batchSize);
 }
 
+/** Most likely class of one sample. See modelPredict(). */
 static int seqPredict(BaseModel *self, Tensor *input, Arena *scratch, float *outConfidence) {
     size_t start = scratch->used;
     int guess = -1;
@@ -94,6 +107,7 @@ static int seqPredict(BaseModel *self, Tensor *input, Arena *scratch, float *out
     return guess;
 }
 
+/** Cross-entropy of one output. See modelComputeLoss(). */
 static float seqComputeLoss(BaseModel *self, Tensor *scores, int label, Arena *scratch) {
     (void)self;
     Tensor *probs = tensorAlloc(scratch, scores->rows, 1);
@@ -108,6 +122,7 @@ static float seqComputeLoss(BaseModel *self, Tensor *scores, int label, Arena *s
 //
 // ModelHeader, then one LayerSpec per layer, then every parameter as raw floats.
 
+/** Writes the model file. See modelSaveBase(). */
 static int seqSave(BaseModel *self, const char *filename) {
     SequentialModel *m = (SequentialModel*)self;
     int fd = open(filename, O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -135,7 +150,13 @@ static int seqSave(BaseModel *self, const char *filename) {
     return ok ? 0 : -1;
 }
 
-// Reads and checks everything before the weights. Returns the open file, or NULL with a message.
+/**
+ * Reads and checks everything before the weights.
+ * @param filename  Model file.
+ * @param[out] header  Its header.
+ * @param[out] specs  Its layers; needs room for SEQ_MAX_LAYERS.
+ * @return The open file, at the first weight and to be closed by the caller, or NULL with a message.
+ */
 static FILE* openModelFile(const char *filename, ModelHeader *header, LayerSpec *specs) {
     FILE *f = fopen(filename, "rb");
     if (!f) { fprintf(stderr, "Error: Could not open %s\n", filename); return NULL; }
@@ -154,6 +175,13 @@ static FILE* openModelFile(const char *filename, ModelHeader *header, LayerSpec 
     return NULL;
 }
 
+/**
+ * Reads all the weights, checks that nothing follows them, and closes the file.
+ * @param m  Model with the layers of the file.
+ * @param f  File from openModelFile(). Closed in any case.
+ * @param filename  For the message.
+ * @return 0 on success, -1 with a message if the file is damaged.
+ */
 static int readWeights(SequentialModel *m, FILE *f, const char *filename) {
     int ok = 1;
     for (int i = 0; ok && i < m->numParams; i++) {
@@ -166,6 +194,7 @@ static int readWeights(SequentialModel *m, FILE *f, const char *filename) {
     return ok ? 0 : -1;
 }
 
+/** Reads the weights of a file with the same layers. See modelLoadBase(). */
 static int seqLoad(BaseModel *self, const char *filename) {
     SequentialModel *m = (SequentialModel*)self;
     ModelHeader header;
@@ -200,6 +229,7 @@ BaseModel* modelOpen(Arena *arena, const char *filename) {
 // Info
 // ============================================================================
 
+/** Prints the layers and their parameters. See modelPrintSummary(). */
 static void seqPrintSummary(BaseModel *self) {
     SequentialModel *m = (SequentialModel*)self;
     int total = 0;
@@ -216,13 +246,16 @@ static void seqPrintSummary(BaseModel *self) {
     printf("  Total: %d parameters\n", total);
 }
 
+/** Name of the kind of model. See modelGetName(). */
 static const char* seqGetName(BaseModel *self) { return modelTypeName(self->type); }
+/** Kind of model. See modelGetType(). */
 static ModelType seqGetType(BaseModel *self)   { return self->type; }
 
 // ============================================================================
 // Construction
 // ============================================================================
 
+/** Operations of every model. */
 static const ModelVTable sequentialVTable = {
     .forward = seqForward,
     .accumulateBatch = seqAccumulateBatch,

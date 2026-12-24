@@ -1,3 +1,7 @@
+/**
+ * @file
+ * @brief Derivatives of the activation functions.
+ */
 #include "../../headers/core/Grad.h"
 #include <math.h>
 

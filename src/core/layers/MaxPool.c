@@ -1,5 +1,10 @@
+/**
+ * @file
+ * @brief 2x2 max pooling over images of a fixed size.
+ */
 #include "../../../headers/core/layers/Layers.h"
 
+/** Takes the largest value of each window and keeps its place in `indices`. See LayerVTable::forward. */
 static Tensor* poolForward(Layer *self, Tensor *in, Arena *scratch, int training) {
     (void)training;
     int channels = self->spec.args[0], h = self->spec.args[1], w = self->spec.args[2];
@@ -27,6 +32,7 @@ static Tensor* poolForward(Layer *self, Tensor *in, Arena *scratch, int training
     return out;
 }
 
+/** Sends each gradient to the pixel that was the largest. See LayerVTable::backward. */
 static Tensor* poolBackward(Layer *self, Tensor *dOut, Arena *scratch, int needInputGrad) {
     if (!needInputGrad) return dOut;
     Tensor *dIn = tensorAlloc(scratch, dOut->rows, self->inputSize);
@@ -39,6 +45,7 @@ static Tensor* poolBackward(Layer *self, Tensor *dOut, Arena *scratch, int needI
     return dIn;
 }
 
+/** Operations of a MaxPool layer. */
 static const LayerVTable poolVTable = { "MaxPool", poolForward, poolBackward };
 
 int maxPoolInit(Layer *layer, Arena *arena) {
