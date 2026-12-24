@@ -71,6 +71,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `trainModel` progress output now includes total passes (`Pass 500/3000`).
 
 ### Fixed
+- A closing bracket at the end of a line was sometimes left out because the language model did not expect it.
 - Phone photographs stored sideways are turned upright, and transparent images get a background.
 - Training further no longer replaces a model with a worse one, and a failed save keeps the old file.
 - Model files with unfit layers are refused; some could write outside memory.
