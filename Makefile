@@ -77,6 +77,13 @@ $(OBJDIR):
 	mkdir -p $(OBJDIR)/utils
 	mkdir -p $(OBJDIR)/tests
 
+# Everything is built again when the compiler or its flags change: files built without
+# -fsanitize would otherwise be linked into a check for memory errors that checks nothing
+$(OBJDIR)/flags: FORCE | $(OBJDIR)
+	@echo '$(CC) $(CFLAGS)' | cmp -s - $@ || echo '$(CC) $(CFLAGS)' > $@
+FORCE:
+$(OBJ_ALL): $(OBJDIR)/flags
+
 # Compile root source file
 $(OBJDIR)/miniAI.o: miniAI.c | $(OBJDIR)
 	$(CC) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
@@ -200,14 +207,14 @@ test-png-digits: $(TARGET)
 
 test-image: $(TARGET)
 	@if [ -z "$(IMG)" ]; then \
-		echo "Usage: make test-image IMG=<image.png>"; \
+		echo "Usage: make test-image IMG=<image.png>"; exit 1; \
 	else \
 		./$(TARGET) test --image $(IMG); \
 	fi
 
 test-image-digits: $(TARGET)
 	@if [ -z "$(IMG)" ]; then \
-		echo "Usage: make test-image IMG=<image.png>"; \
+		echo "Usage: make test-image-digits IMG=<image.png>"; exit 1; \
 	else \
 		./$(TARGET) test --image $(IMG) --dataset digits; \
 	fi
@@ -237,10 +244,10 @@ benchmark-png-digits: $(TARGET)
 	@./$(TARGET) benchmark --dataset digits --data --reps $(or $(REPS),3)
 
 recognize: $(TARGET)
-	@echo "Usage: make recognize-phrase IMG=phrase.png [MODEL=IO/models/alpha_brain_png.bin]"
+	@echo "Usage: make recognize-phrase IMG=phrase.png [MODEL=IO/models/alpha_cnn_png.bin]"
 
 recognize-phrase: $(TARGET)
-	@./$(TARGET) recognize --model $(or $(MODEL),IO/models/alpha_brain_png.bin) --image $(IMG)
+	@./$(TARGET) recognize --model $(or $(MODEL),IO/models/alpha_cnn_png.bin) --image $(IMG)
 
 # PNG datasets are not tracked in git: generate them, or download a release archive.
 # Generated images depend on the fonts installed; see manifest.json in each folder.
@@ -394,7 +401,7 @@ help:
 	@echo "  ./miniAI recognize --model IO/models/alpha_brain_png.bin --image phrase.png"
 	@echo ""
 
-.PHONY: fonts lines words language diagrams train-lines all clean clean-models clean-configs clean-all rebuild run unit-tests version \
+.PHONY: FORCE fonts lines words language diagrams train-lines all clean clean-models clean-configs clean-all rebuild run unit-tests version \
 	train train-static-digits train-static train-png train-png-digits \
 	train-resume-static train-resume-static-digits train-resume-png train-resume-png-digits \
 	test test-static test-static-digits test-png test-png-digits test-image test-image-digits \
