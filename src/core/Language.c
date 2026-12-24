@@ -4,6 +4,7 @@
  */
 #include "../../headers/core/Language.h"
 #include <math.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -191,17 +192,17 @@ static int placeLetters(const float *logs, int blank, int columns, const int *te
             int step = 0;
             if (t && s > 0 && now[s - 1] > best) { best = now[s - 1]; step = 1; }
             if (t && s > 1 && s % 2 && text[s / 2] != text[s / 2 - 1] && now[s - 2] > best) { best = now[s - 2]; step = 2; }
-            now[s] = best + logs[(size_t)(s % 2 ? text[s / 2] : blank) * columns + t];
-            back[(size_t)t * states + s] = (unsigned char)step;
+            now[s] = best + logs[(ptrdiff_t)(s % 2 ? text[s / 2] : blank) * columns + t];
+            back[(ptrdiff_t)t * states + s] = (unsigned char)step;
         }
     for (int i = 0; i < length; i++) { confidence[i] = 0.0f; start[i] = 0; }
     int s = length && now[states - 2] > now[states - 1] ? states - 2 : states - 1;
     for (int t = columns - 1; t >= 0; t--) {
         if (s % 2) {
             start[s / 2] = t;
-            confidence[s / 2] = fmaxf(confidence[s / 2], expf(logs[(size_t)text[s / 2] * columns + t]));
+            confidence[s / 2] = fmaxf(confidence[s / 2], expf(logs[(ptrdiff_t)text[s / 2] * columns + t]));
         }
-        s -= back[(size_t)t * states + s];
+        s -= back[(ptrdiff_t)t * states + s];
     }
     free(now);
     free(back);
@@ -211,7 +212,7 @@ static int placeLetters(const float *logs, int blank, int columns, const int *te
 int languageRead(const float *scores, const BaseModel *model, int columns, int *text, float *confidence, int *start) {
     int classes = model->outputSize, blank = classes - 1, used = 0, room = 1024, count = 1;
     Node *nodes = malloc((size_t)room * sizeof(Node));
-    float *logs = malloc((size_t)classes * columns * sizeof(float));
+    float *logs = malloc((size_t)classes * (size_t)columns * sizeof(float));
     Beam now[BEAMS] = {{ -1, 0.0f, NEVER, 0.0f }};
     enum { MOST = BEAMS * 40 };
     Beam *next = malloc(MOST * sizeof(Beam));

@@ -177,136 +177,81 @@ static int recognizeAll(const CommandArgs *args, BaseModel *model, Arena *scratc
     return failed != 0;
 }
 
-int cmdRecognize(const CommandArgs *args) {
-    if (!args->json) printf("=== PHRASE RECOGNITION MODE ===\n\n");
-    
-    if (!args->imageFile) {
-        fprintf(stderr, "Error: recognize command requires --image option\n");
-        return 1;
-    }
-    
-    if (!args->modelFile) {
-        fprintf(stderr, "Error: recognize command requires --model option\n");
-        return 1;
-    }
-    
-    // Create arenas
-    Arena *perm = arenaInit(MODEL_ARENA);
-    Arena *scratch = arenaInit(READ_ARENA);
-    
-    if (!perm || !scratch) {
-        fprintf(stderr, "Error: Could not allocate memory\n");
-        return 1;
-    }
-    
-    BaseModel *model = openTrainedModel(args, perm);
-    if (!model) {
-        arenaFree(perm);
-        arenaFree(scratch);
-        return 1;
-    }
-    if (model->type == MODEL_LINE) {
-        int failed = recognizeAll(args, model, scratch);
-        arenaFree(perm);
-        arenaFree(scratch);
-        return failed;
-    }
-    int many = inputsAreMany(args->images, args->imageCount);
-    if (args->json || args->photo || args->outputFolder || args->pdfFile || many) {
-        fprintf(stderr, "Error: %s needs a line reader model (train --lines)\n",
-                args->json ? "--json" : args->photo ? "--photo" : args->outputFolder ? "--output" : args->pdfFile ? "--pdf" : "reading several images or a PDF");
-        arenaFree(perm);
-        arenaFree(scratch);
-        return 1;
-    }
-
-    const char *charMap = charMapFor(args);
-    int inputSize = args->gridSize * args->gridSize;
-    
-    // Create phrase dataset (segments the image)
-    printf("Loading and segmenting phrase from: %s\n", args->imageFile);
-    Dataset *ds = datasetCreatePhrase(args->imageFile, args->gridSize, args->modelFile, charMap);
-    
-    if (!ds) {
-        fprintf(stderr, "Error: Could not load or segment phrase\n");
-        arenaFree(perm);
-        arenaFree(scratch);
-        return 1;
-    }
-    
-    printf("Grid: %dx%d (%d inputs per character)\n", args->gridSize, args->gridSize, inputSize);
-    printf("\n");
-
-    // Recognize each character
-    float *confidences = (float*)malloc(ds->phrase.sequence->count * sizeof(float));
-    char *phrase = confidences ? recognizeSequence(model, ds->phrase.sequence, charMap, scratch, confidences) : NULL;
-    
-    if (!phrase || !confidences) {
-        fprintf(stderr, "Error: Could not recognize phrase\n");
-        free(phrase);
-        free(confidences);
-        datasetFree(ds);
-        arenaFree(perm);
-        arenaFree(scratch);
-        return 1;
-    }
-
-    // Debug: print first few characters if verbose
-    if (args->verbose && ds->phrase.sequence->count > 0) {
-        printf("\n--- Debug: First 5 extracted characters ---\n");
-        for (int dbgIdx = 0; dbgIdx < 5 && dbgIdx < ds->phrase.sequence->count; dbgIdx++) {
-            if (charSequenceIsSpace(ds->phrase.sequence, dbgIdx)) {
-                printf("Char %d: [SPACE]\n", dbgIdx);
-                continue;
-            }
-            if (charSequenceIsNewline(ds->phrase.sequence, dbgIdx)) {
-                printf("Char %d: [NEWLINE]\n", dbgIdx);
-                continue;
-            }
-            printf("Char %d:\n", dbgIdx);
-            float *charData = ds->phrase.sequence->chars[dbgIdx];
-            for (int y = 0; y < args->gridSize; y++) {
-                printf("  ");
-                for (int x = 0; x < args->gridSize; x++) {
-                    float v = charData[y * args->gridSize + x];
-                    printf("%c", v > 0.5f ? '#' : '.');
-                }
-                printf("\n");
-            }
+/** Draws the first characters of a phrase as the network sees them. */
+static void printFirstLetters(const CharSequence *seq, int gridSize) {
+    printf("\n--- Debug: First 5 extracted characters ---\n");
+    for (int i = 0; i < 5 && i < seq->count; i++) {
+        if (charSequenceIsSpace(seq, i)) { printf("Char %d: [SPACE]\n", i); continue; }
+        if (charSequenceIsNewline(seq, i)) { printf("Char %d: [NEWLINE]\n", i); continue; }
+        printf("Char %d:\n", i);
+        for (int y = 0; y < gridSize; y++) {
+            printf("  ");
+            for (int x = 0; x < gridSize; x++) putchar(seq->chars[i][y * gridSize + x] > 0.5f ? '#' : '.');
             printf("\n");
         }
+        printf("\n");
     }
-    
+}
+
+/** Prints a phrase, then each of its characters with its confidence. */
+static void printPhrase(const CharSequence *seq, const char *phrase, const float *confidences) {
     printf("\n========================================\n");
     printf("         RECOGNIZED PHRASE\n");
     printf("========================================\n\n");
-    
-    // Display result
     printf("  \"%s\"\n\n", phrase);
-    
-    // Show character details
     printf("--- Character Details ---\n");
     printf("Pos | Char | Confidence\n");
     printf("----|------|------------\n");
-    
-    for (int i = 0; i < ds->phrase.sequence->count; i++) {
-        if (charSequenceIsSpace(ds->phrase.sequence, i)) {
-            printf("%3d |      | (space)\n", i);
-        } else if (charSequenceIsNewline(ds->phrase.sequence, i)) {
-            printf("%3d |  \\n  | (newline)\n", i);
-        } else {
-            printf("%3d |  %c   |   %.2f%%\n", i, phrase[i], confidences[i] * 100);
-        }
+    for (int i = 0; i < seq->count; i++) {
+        if (charSequenceIsSpace(seq, i)) printf("%3d |      | (space)\n", i);
+        else if (charSequenceIsNewline(seq, i)) printf("%3d |  \\n  | (newline)\n", i);
+        else printf("%3d |  %c   |   %.2f%%\n", i, phrase[i], confidences[i] * 100);
     }
-    
     printf("\n========================================\n");
-    
-    // Cleanup
+}
+
+/** Reads a phrase with a model that knows one character at a time. @return 0, or 1 with a message. */
+static int recognizeLetters(const CommandArgs *args, BaseModel *model, Arena *scratch) {
+    if (args->json || args->photo || args->outputFolder || args->pdfFile || inputsAreMany(args->images, args->imageCount)) {
+        fprintf(stderr, "Error: %s needs a line reader model (train --lines)\n",
+                args->json ? "--json" : args->photo ? "--photo" : args->outputFolder ? "--output" : args->pdfFile ? "--pdf" : "reading several images or a PDF");
+        return 1;
+    }
+    const char *charMap = charMapFor(args);
+    printf("Loading and segmenting phrase from: %s\n", args->imageFile);
+    Dataset *ds = datasetCreatePhrase(args->imageFile, args->gridSize, args->modelFile, charMap);
+    if (!ds) { fprintf(stderr, "Error: Could not load or segment phrase\n"); return 1; }
+    printf("Grid: %dx%d (%d inputs per character)\n\n", args->gridSize, args->gridSize, args->gridSize * args->gridSize);
+
+    CharSequence *seq = ds->phrase.sequence;
+    float *confidences = malloc((size_t)seq->count * sizeof(float));
+    char *phrase = confidences ? recognizeSequence(model, seq, charMap, scratch, confidences) : NULL;
+    if (!phrase) fprintf(stderr, "Error: Could not recognize phrase\n");
+    else {
+        if (args->verbose) printFirstLetters(seq, args->gridSize);
+        printPhrase(seq, phrase, confidences);
+    }
+    int failed = !phrase;
     free(phrase);
     free(confidences);
     datasetFree(ds);
+    return failed;
+}
+
+int cmdRecognize(const CommandArgs *args) {
+    if (!args->json) printf("=== PHRASE RECOGNITION MODE ===\n\n");
+    if (!args->imageFile || !args->modelFile) {
+        fprintf(stderr, "Error: recognize command requires --%s option\n", args->imageFile ? "model" : "image");
+        return 1;
+    }
+    Arena *perm = arenaInit(MODEL_ARENA), *scratch = arenaInit(READ_ARENA);
+    int failed = 1;
+    if (!perm || !scratch) fprintf(stderr, "Error: Could not allocate memory\n");
+    else {
+        BaseModel *model = openTrainedModel(args, perm);
+        if (model) failed = model->type == MODEL_LINE ? recognizeAll(args, model, scratch) : recognizeLetters(args, model, scratch);
+    }
     arenaFree(perm);
     arenaFree(scratch);
-    
-    return 0;
+    return failed;
 }

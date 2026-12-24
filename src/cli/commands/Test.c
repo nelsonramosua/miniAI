@@ -43,108 +43,73 @@ int cmdTest(const CommandArgs *args) {
     return testDataset(args);
 }
 
-static int testSingleImage(const CommandArgs *args) {
-    printf("Testing single image: %s\n\n", args->imageFile);
-
-    // Create arenas
-    Arena *perm = arenaInit(MODEL_ARENA);
-    Arena *scratch = arenaInit(16 * MB);
-    
-    if (!perm || !scratch) {
-        fprintf(stderr, "Error: Could not allocate memory\n");
-        return 1;
-    }
-    
-    const char *charMap = charMapFor(args);
-    int outputSize = (int)strlen(charMap);
-    int inputSize = args->gridSize * args->gridSize;
-    BaseModel *model = openTrainedModel(args, perm);
-    if (!model) {
-        arenaFree(perm);
-        arenaFree(scratch);
-        return 1;
-    }
-
-    // Load and preprocess image
-    printf("Loading image: %s\n", args->imageFile);
-    RawImage *img = imageLoad(args->imageFile);
-    
-    if (!img) {
-        fprintf(stderr, "Error: Could not load image\n");
-        arenaFree(perm);
-        arenaFree(scratch);
-        return 1;
-    }
-    
+/** Loads an image as the network takes it. @return The grid, to free(), or NULL with a message. */
+static float* loadGrid(const char *file, int gridSize) {
+    printf("Loading image: %s\n", file);
+    RawImage *img = imageLoad(file);
+    if (!img) { fprintf(stderr, "Error: Could not load image\n"); return NULL; }
     printf("Image size: %dx%d pixels, %d channels\n", img->width, img->height, img->channels);
-    printf("Preprocessing to %dx%d grid...\n\n", args->gridSize, args->gridSize);
-    
+    printf("Preprocessing to %dx%d grid...\n\n", gridSize, gridSize);
     PreprocessConfig cfg = {
-        .targetSize = args->gridSize,
+        .targetSize = gridSize,
         .threshold = 0.5f,
         .invertColors = -1  // auto-detect; output is always ink = 1
     };
-    
-    float *processed = imagePreprocess(img, cfg);
+    float *grid = imagePreprocess(img, cfg);
     imageFree(img);
-    
-    if (!processed) {
-        fprintf(stderr, "Error: Could not preprocess image\n");
-        arenaFree(perm);
-        arenaFree(scratch);
-        return 1;
+    if (!grid) fprintf(stderr, "Error: Could not preprocess image\n");
+    return grid;
+}
+
+/** Prints the five likeliest characters. Changes `probs`. */
+static void printLikeliest(Tensor *probs, int classes, const char *charMap) {
+    printf("\nTop 5 predictions:\n");
+    for (int rank = 0; rank < 5 && rank < classes; rank++) {
+        int best = 0;
+        for (int i = 1; i < classes; i++) if (probs->data[i] > probs->data[best]) best = i;
+        printf("  %d. '%c' - %.2f%%\n", rank + 1, charMap[best], probs->data[best] * 100);
+        probs->data[best] = -1;   // not again
     }
-    
-    // Display preprocessed image
-    printDigit(processed, args->gridSize);
-    printf("\n");
-    
-    // Run prediction
-    arenaReset(scratch);
-    Tensor *input = tensorAlloc(scratch, inputSize, 1);
+}
+
+/** Says which character a grid is. @return 0, or 1 with a message. */
+static int classifyGrid(BaseModel *model, const float *grid, int inputSize, const char *charMap, Arena *scratch) {
+    int classes = (int)strlen(charMap), prediction = -1;
     float confidence = 0.0f;
-    int prediction = -1;
+    Tensor *input = tensorAlloc(scratch, inputSize, 1);
     if (input) {
-        memcpy(input->data, processed, (size_t)inputSize * sizeof(float));
+        memcpy(input->data, grid, (size_t)inputSize * sizeof(float));
         prediction = modelPredict(model, input, scratch, &confidence);
     }
     Tensor *output = prediction >= 0 ? modelForward(model, input, scratch) : NULL;
-    Tensor *probs = tensorAlloc(scratch, outputSize, 1);
-    if (!output || !probs) {
-        fprintf(stderr, "Error: Prediction failed\n");
-        free(processed);
-        arenaFree(perm);
-        arenaFree(scratch);
-        return 1;
-    }
-    
+    Tensor *probs = tensorAlloc(scratch, classes, 1);
+    if (!output || !probs) { fprintf(stderr, "Error: Prediction failed\n"); return 1; }
     printf("=== PREDICTION ===\n");
     printf("Character: '%c'\n", charMap[prediction]);
     printf("Confidence: %.2f%%\n", confidence * 100);
-    
-    // Show alternative predictions
     tensorSoftmax(probs, output);
-    
-    // Find top 5 predictions
-    printf("\nTop 5 predictions:\n");
-    for (int rank = 0; rank < 5 && rank < outputSize; rank++) {
-        int maxIdx = 0;
-        for (int i = 1; i < outputSize; i++) {
-            if (probs->data[i] > probs->data[maxIdx]) {
-                maxIdx = i;
-            }
+    printLikeliest(probs, classes, charMap);
+    return 0;
+}
+
+static int testSingleImage(const CommandArgs *args) {
+    printf("Testing single image: %s\n\n", args->imageFile);
+    Arena *perm = arenaInit(MODEL_ARENA), *scratch = arenaInit(16 * MB);
+    int failed = 1;
+    if (!perm || !scratch) fprintf(stderr, "Error: Could not allocate memory\n");
+    else {
+        BaseModel *model = openTrainedModel(args, perm);
+        float *grid = model ? loadGrid(args->imageFile, args->gridSize) : NULL;
+        if (grid) {
+            printDigit(grid, args->gridSize);
+            printf("\n");
+            failed = classifyGrid(model, grid, args->gridSize * args->gridSize, charMapFor(args), scratch);
         }
-        
-        printf("  %d. '%c' - %.2f%%\n", rank + 1, charMap[maxIdx], probs->data[maxIdx] * 100);
-        probs->data[maxIdx] = -1; // Remove from consideration
+        free(grid);
     }
-    
-    // Cleanup
-    free(processed);
     arenaFree(perm);
     arenaFree(scratch);
-    
-    return 0;
+    return failed;
 }
 
 static int testDataset(const CommandArgs *args) {

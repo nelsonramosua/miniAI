@@ -149,124 +149,73 @@ int hogFeatureSize(int width, int height, HOGConfig cfg) {
     return numBlocksX * numBlocksY * featuresPerBlock;
 }
 
-HOGDescriptor hogCompute(float *grayImage, int width, int height, HOGConfig cfg) {
-    HOGDescriptor result = {0};
-    
-    // Compute dimensions
-    int numCellsX = width / cfg.cellSize;
-    int numCellsY = height / cfg.cellSize;
-    
-    if (numCellsX < cfg.blockSize || numCellsY < cfg.blockSize) {
-        fprintf(stderr, "Warning: Image too small for HOG config. "
-                "Cells: %dx%d, Block size: %d\n", numCellsX, numCellsY, cfg.blockSize);
-        // Adjust config for small images
-        cfg.cellSize = width / 2;
-        if (cfg.cellSize < 2) cfg.cellSize = 2;
-        numCellsX = width / cfg.cellSize;
-        numCellsY = height / cfg.cellSize;
-        cfg.blockSize = 1;
+/**
+ * Computes the histogram of every cell.
+ * @param grayImage  Pixels [height x width].
+ * @param width,height  Size of the image, at least 2x2.
+ * @param cellsX,cellsY  Number of cells.
+ * @param cfg  Configuration.
+ * @return Histograms [cellsY x cellsX x bins], to free(), or NULL if out of memory.
+ */
+static float* cellHistograms(float *grayImage, int width, int height, int cellsX, int cellsY, HOGConfig cfg) {
+    size_t pixels = (size_t)width * (size_t)height;
+    float *magnitude = malloc(pixels * sizeof(float)), *orientation = malloc(pixels * sizeof(float));
+    float *cells = malloc((size_t)cellsX * (size_t)cellsY * (size_t)cfg.numBins * sizeof(float));
+    if (magnitude && orientation && cells) {
+        computeGradients(grayImage, width, height, magnitude, orientation);
+        for (int cy = 0; cy < cellsY; cy++)
+            for (int cx = 0; cx < cellsX; cx++)
+                computeCellHistogram(magnitude, orientation, width, height, cx, cy, cfg.cellSize, cfg.numBins,
+                                     &cells[(cy * cellsX + cx) * cfg.numBins]);
+    } else {
+        free(cells);
+        cells = NULL;
     }
-    
-    int numBlocksX = (numCellsX - cfg.blockSize) / cfg.blockStride + 1;
-    int numBlocksY = (numCellsY - cfg.blockSize) / cfg.blockStride + 1;
-    
-    if (numBlocksX <= 0) numBlocksX = 1;
-    if (numBlocksY <= 0) numBlocksY = 1;
-    
-    int featuresPerBlock = cfg.blockSize * cfg.blockSize * cfg.numBins;
-    int totalFeatures = numBlocksX * numBlocksY * featuresPerBlock;
-    
-    result.numCellsX = numCellsX;
-    result.numCellsY = numCellsY;
-    result.numBlocksX = numBlocksX;
-    result.numBlocksY = numBlocksY;
-    result.numFeatures = totalFeatures;
-    
-    // Allocate output
-    result.features = (float*)malloc(totalFeatures * sizeof(float));
-    if (!result.features) {
-        fprintf(stderr, "Error: Failed to allocate HOG features\n");
-        return result;
-    }
-    
-    // Allocate temporary arrays
-    int imageSize = width * height;
-    float *magnitude = (float*)malloc(imageSize * sizeof(float));
-    float *orientation = (float*)malloc(imageSize * sizeof(float));
-    
-    if (!magnitude || !orientation) {
-        free(result.features);
-        free(magnitude);
-        free(orientation);
-        result.features = NULL;
-        result.numFeatures = 0;
-        return result;
-    }
-    
-    // Compute gradients
-    computeGradients(grayImage, width, height, magnitude, orientation);
-    
-    // Allocate cell histograms
-    int numCells = numCellsX * numCellsY;
-    float *cellHistograms = (float*)malloc((size_t)numCells * (size_t)cfg.numBins * sizeof(float));
-    if (!cellHistograms) {
-        free(result.features);
-        free(magnitude);
-        free(orientation);
-        result.features = NULL;
-        result.numFeatures = 0;
-        return result;
-    }
-    
-    // Compute histogram for each cell
-    for (int cy = 0; cy < numCellsY; cy++) {
-        for (int cx = 0; cx < numCellsX; cx++) {
-            int cellIdx = cy * numCellsX + cx;
-            computeCellHistogram(magnitude, orientation, width, height,
-                                 cx, cy, cfg.cellSize, cfg.numBins,
-                                 &cellHistograms[cellIdx * cfg.numBins]);
-        }
-    }
-    
-    // Free gradient arrays
     free(magnitude);
     free(orientation);
-    
-    // Collect and normalize blocks
-    int featureIdx = 0;
-    float *block = (float*)malloc(featuresPerBlock * sizeof(float));
-    
-    for (int by = 0; by < numBlocksY; by++) {
-        for (int bx = 0; bx < numBlocksX; bx++) {
-            int blockIdx = 0;
-            
-            // Collect histograms from cells in this block
-            for (int cy = 0; cy < cfg.blockSize; cy++) {
-                for (int cx = 0; cx < cfg.blockSize; cx++) {
-                    int cellY = by * cfg.blockStride + cy;
-                    int cellX = bx * cfg.blockStride + cx;
-                    
-                    if (cellX >= numCellsX || cellY >= numCellsY) continue;
-                    
-                    int cellIdx = cellY * numCellsX + cellX;
-                    memcpy(&block[blockIdx], &cellHistograms[cellIdx * cfg.numBins],
-                           cfg.numBins * sizeof(float));
-                    blockIdx += cfg.numBins;
-                }
-            }
-            
-            // Normalize the block
-            normalizeBlock(block, featuresPerBlock);
-            
-            // Copy to output
-            memcpy(&result.features[featureIdx], block, featuresPerBlock * sizeof(float));
-            featureIdx += featuresPerBlock;
-        }
+    return cells;
+}
+
+HOGDescriptor hogCompute(float *grayImage, int width, int height, HOGConfig cfg) {
+    int cellsX = width / cfg.cellSize, cellsY = height / cfg.cellSize;
+    if (cellsX < cfg.blockSize || cellsY < cfg.blockSize) {
+        fprintf(stderr, "Warning: Image too small for HOG config. "
+                "Cells: %dx%d, Block size: %d\n", cellsX, cellsY, cfg.blockSize);
+        cfg.cellSize = width / 2 < 2 ? 2 : width / 2;
+        cfg.blockSize = 1;
+        cellsX = width / cfg.cellSize;
+        cellsY = height / cfg.cellSize;
     }
-    
-    free(block);
-    free(cellHistograms);
-    
+    int blocksX = (cellsX - cfg.blockSize) / cfg.blockStride + 1, blocksY = (cellsY - cfg.blockSize) / cfg.blockStride + 1;
+    if (blocksX <= 0) blocksX = 1;
+    if (blocksY <= 0) blocksY = 1;
+    int blockFeatures = cfg.blockSize * cfg.blockSize * cfg.numBins;
+    HOGDescriptor result = { .numFeatures = blocksX * blocksY * blockFeatures, .numCellsX = cellsX, .numCellsY = cellsY,
+                             .numBlocksX = blocksX, .numBlocksY = blocksY };
+
+    float *cells = cellHistograms(grayImage, width, height, cellsX, cellsY, cfg);
+    result.features = cells ? calloc((size_t)result.numFeatures, sizeof(float)) : NULL;
+    if (!result.features) {
+        fprintf(stderr, "Error: Failed to allocate HOG features\n");
+        free(cells);
+        result.numFeatures = 0;
+        return result;
+    }
+
+    // Each block has the histograms of its cells, normalized together
+    float *block = result.features;
+    for (int by = 0; by < blocksY; by++)
+        for (int bx = 0; bx < blocksX; bx++, block += blockFeatures) {
+            float *to = block;
+            for (int cy = by * cfg.blockStride; cy < by * cfg.blockStride + cfg.blockSize; cy++)
+                for (int cx = bx * cfg.blockStride; cx < bx * cfg.blockStride + cfg.blockSize; cx++) {
+                    if (cx >= cellsX || cy >= cellsY) continue;
+                    memcpy(to, &cells[(cy * cellsX + cx) * cfg.numBins], (size_t)cfg.numBins * sizeof(float));
+                    to += cfg.numBins;
+                }
+            normalizeBlock(block, blockFeatures);
+        }
+    free(cells);
     return result;
 }
 
@@ -291,7 +240,7 @@ HOGDescriptor hogFromImage(RawImage *img, HOGConfig cfg) {
     
     // Convert to float (0-1 range)
     int size = img->width * img->height;
-    float *grayFloat = (float*)malloc(size * sizeof(float));
+    float *grayFloat = malloc((size_t)size * sizeof(float));
     if (!grayFloat) {
         free(gray);
         return result;

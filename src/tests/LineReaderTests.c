@@ -16,7 +16,12 @@
 #include "../../headers/image/ImageLoader.h"
 #include "../../headers/dataset/Metrics.h"
 #include "../../headers/dataset/LineDataset.h"
+// Not our code: its conversions are its own business
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wconversion"
+#pragma GCC diagnostic ignored "-Wsign-conversion"
 #include "../../IO/external/stb_image_write.h"
+#pragma GCC diagnostic pop
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
@@ -136,7 +141,7 @@ int testLineLayers(void) {
             Tensor *x = tensorAlloc(perm, 1, 2 * 6 * width);
             for (int i = 0; i < x->cols; i++) x->data[i] = (float)rand() / (float)RAND_MAX;
             for (int p = 0; p < m->numParams; p++)
-                memset(m->params[p].grad->data, 0, (size_t)m->params[p].grad->rows * m->params[p].grad->cols * sizeof(float));
+                memset(m->params[p].grad->data, 0, (size_t)m->params[p].grad->rows * (size_t)m->params[p].grad->cols * sizeof(float));
             EXPECT(lineGradientError(m, x, scratch) < 2e-2f, "gradients match at any width");
         }
         Tensor bad = { 1, 2 * 6 * 3 + 1, NULL };
@@ -304,7 +309,7 @@ int testReadLines(void) {
     EXPECT(model != NULL, "a line reader can be built");
     if (model) {
         for (int p = 0; p < m->numParams; p++)
-            memset(m->params[p].value->data, 0, (size_t)m->params[p].value->rows * m->params[p].value->cols * sizeof(float));
+            memset(m->params[p].value->data, 0, (size_t)m->params[p].value->rows * (size_t)m->params[p].value->cols * sizeof(float));
         m->params[m->numParams - 1].value->data[0] = 20.0f;   // the last bias: class 0 is 'A'
         TextLine *lines = lineReaderReadLines(model, &img, scratch, &count);
         EXPECT(lines && count == 2, "two lines are found");
@@ -399,7 +404,7 @@ int testTurnedPages(void) {
     const int lies[] = { 3, 6, 8 }, back[] = { 3, 8, 6 };
     for (int k = 0; k < 3 && text; k++) {
         RawImage *turned = imageOriented(img, lies[k]), *again = turned ? imageOriented(turned, back[k]) : NULL;
-        EXPECT(again && memcmp(again->data, img->data, (size_t)img->width * img->height * img->channels) == 0, "turning and turning back changes nothing");
+        EXPECT(again && memcmp(again->data, img->data, (size_t)img->width * (size_t)img->height * (size_t)img->channels) == 0, "turning and turning back changes nothing");
         int found = 0;
         TextLine *lines = turned ? lineReaderReadAny(model, turned, scratch, &found) : NULL;
         char *read = lines ? textLinesToText(lines, found, NULL) : NULL;

@@ -6,6 +6,7 @@
  * values per column. One line at a time: rows must be 1.
  */
 #include "../../../headers/core/layers/Layers.h"
+#include <stddef.h>
 #include <string.h>
 
 /** Rows added per loop in addScaled(). */
@@ -47,14 +48,14 @@ static void addScaled(float *restrict y, float *const *x, const float *w, int st
     for (; i + UNROLL <= count; i += UNROLL) {
         const float *a = x[i], *b = x[i + 1], *c = x[i + 2], *d = x[i + 3];
         const float *e = x[i + 4], *f = x[i + 5], *g = x[i + 6], *h = x[i + 7];
-        const float *v = w + (size_t)i * stride;
+        const float *v = w + (ptrdiff_t)i * stride;
         float va = v[0], vb = v[stride], vc = v[2 * stride], vd = v[3 * stride];
         float ve = v[4 * stride], vf = v[5 * stride], vg = v[6 * stride], vh = v[7 * stride];
         #pragma omp simd
         for (int k = 0; k < n; k++)
             y[k] += va * a[k] + vb * b[k] + vc * c[k] + vd * d[k] + ve * e[k] + vf * f[k] + vg * g[k] + vh * h[k];
     }
-    for (; i < count; i++) vecAxpy(y, w[(size_t)i * stride], x[i], n);
+    for (; i < count; i++) vecAxpy(y, w[(ptrdiff_t)i * stride], x[i], n);
 }
 
 /**
@@ -69,7 +70,7 @@ static void inputRows(const ConvShape *s, float *padded, int rowSize, int y, flo
     for (int c = 0; c < s->channels; c++)
         for (int ky = 0; ky < s->kernelH; ky++)
             for (int kx = 0; kx < s->kernelW; kx++)
-                *rows++ = padded + (size_t)(c * paddedH(s) + y + ky) * rowSize + kx * s->dilation;
+                *rows++ = padded + (ptrdiff_t)(c * paddedH(s) + y + ky) * rowSize + kx * s->dilation;
 }
 
 /**
@@ -87,20 +88,20 @@ static void inputRows(const ConvShape *s, float *padded, int rowSize, int y, flo
 static int convolve(const ConvShape *s, const float *w, const float *b, const float *in, int width,
                     float *out, float **padded, Arena *scratch) {
     int rowSize = width + 2 * s->padW;
-    *padded = arenaAlloc(scratch, (size_t)s->channels * paddedH(s) * rowSize * sizeof(float));
+    *padded = arenaAlloc(scratch, (size_t)s->channels * (size_t)paddedH(s) * (size_t)rowSize * sizeof(float));
     float **rows = arenaAlloc(scratch, (size_t)s->weights * sizeof(float*));
     if (!*padded || !rows) return -1;
     for (int c = 0; c < s->channels; c++)
         for (int y = 0; y < s->height; y++)
-            memcpy(*padded + (size_t)(c * paddedH(s) + y + s->padH) * rowSize + s->padW,
-                   in + (size_t)(c * s->height + y) * width, (size_t)width * sizeof(float));
+            memcpy(*padded + (ptrdiff_t)(c * paddedH(s) + y + s->padH) * rowSize + s->padW,
+                   in + (ptrdiff_t)(c * s->height + y) * width, (size_t)width * sizeof(float));
 
     for (int y = 0; y < s->outH; y++) {
         inputRows(s, *padded, rowSize, y, rows);
         for (int f = 0; f < s->filters; f++) {
-            float *row = out + (size_t)(f * s->outH + y) * width;
+            float *row = out + (ptrdiff_t)(f * s->outH + y) * width;
             for (int x = 0; x < width; x++) row[x] += b[f];
-            addScaled(row, rows, w + (size_t)f * s->weights, 1, s->weights, width);
+            addScaled(row, rows, w + (ptrdiff_t)f * s->weights, 1, s->weights, width);
         }
     }
     return 0;
@@ -122,18 +123,18 @@ static int convolve(const ConvShape *s, const float *w, const float *b, const fl
 static int convolveBack(const ConvShape *s, const float *w, float *gw, float *gb, float *dOut, int width,
                         float *dIn, float *padded, Arena *scratch) {
     int rowSize = width + 2 * s->padW;
-    size_t paddedSize = (size_t)s->channels * paddedH(s) * rowSize;
+    size_t paddedSize = (size_t)s->channels * (size_t)paddedH(s) * (size_t)rowSize;
     float **rows = arenaAlloc(scratch, (size_t)s->weights * sizeof(float*));
     float **dRows = arenaAlloc(scratch, (size_t)s->filters * sizeof(float*));
     float *dPadded = dIn ? arenaAlloc(scratch, paddedSize * sizeof(float)) : NULL;
     if (!rows || !dRows || (dIn && !dPadded)) return -1;
 
     for (int y = 0; y < s->outH; y++) {
-        for (int f = 0; f < s->filters; f++) dRows[f] = dOut + (size_t)(f * s->outH + y) * width;
+        for (int f = 0; f < s->filters; f++) dRows[f] = dOut + (ptrdiff_t)(f * s->outH + y) * width;
         inputRows(s, padded, rowSize, y, rows);
         for (int f = 0; f < s->filters; f++) {
             const float *d = dRows[f];
-            float *g = gw + (size_t)f * s->weights;
+            float *g = gw + (ptrdiff_t)f * s->weights;
             for (int x = 0; x < width; x++) gb[f] += d[x];
             int r = 0;
             for (; r + 4 <= s->weights; r += 4) {
@@ -152,8 +153,8 @@ static int convolveBack(const ConvShape *s, const float *w, float *gw, float *gb
     if (dIn)
         for (int c = 0; c < s->channels; c++)
             for (int y = 0; y < s->height; y++)
-                vecAxpy(dIn + (size_t)(c * s->height + y) * width, 1.0f,
-                        dPadded + (size_t)(c * paddedH(s) + y + s->padH) * rowSize + s->padW, width);
+                vecAxpy(dIn + (ptrdiff_t)(c * s->height + y) * width, 1.0f,
+                        dPadded + (ptrdiff_t)(c * paddedH(s) + y + s->padH) * rowSize + s->padW, width);
     return 0;
 }
 
@@ -255,7 +256,7 @@ static Tensor* linePoolForward(Layer *self, Tensor *in, Arena *scratch, int trai
     const int32_t *a = self->spec.args;
     int width = widthOf(in, self->inputSize), outW = ceilDiv(width, a[3]), outH = ceilDiv(a[1], a[2]);
     Tensor *out = lineTensor(scratch, self->outputSize, outW);
-    self->indices = arenaAlloc(scratch, (size_t)self->outputSize * outW * sizeof(int));
+    self->indices = arenaAlloc(scratch, (size_t)self->outputSize * (size_t)outW * sizeof(int));
     if (!out || !self->indices) return NULL;
     self->input = in;
     for (int c = 0, o = 0; c < a[0]; c++)

@@ -5,6 +5,7 @@
 #include "../../headers/image/LineImage.h"
 #include "../../headers/image/ImagePreprocess.h"
 #include <math.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -110,7 +111,7 @@ int levelLine(uint8_t *gray, int cols, int rows) {
             for (int y = 0; y < rows + 2 * most + 1; y++) ink[y] = 0.0;
             for (int x = 0; x < cols; x += skip) {
                 int down = most + (int)lroundf((float)drop * ((float)x / (float)cols - 0.5f));
-                for (int y = 0; y < rows; y++) ink[y + down] += 255 - gray[(size_t)y * cols + x];
+                for (int y = 0; y < rows; y++) ink[y + down] += 255 - gray[(ptrdiff_t)y * cols + x];
             }
             for (int y = 0; y < rows + 2 * most + 1; y++) sharp += ink[y] * ink[y];
             if (!pass) sharpest = sharp * LEVEL_ADVANTAGE;
@@ -118,8 +119,8 @@ int levelLine(uint8_t *gray, int cols, int rows) {
         }
     for (int x = 0; best && x < cols; x++) {
         int down = (int)lroundf((float)best * ((float)x / (float)cols - 0.5f));
-        for (int y = 0; y < rows; y++) column[y] = gray[(size_t)y * cols + x];
-        for (int y = 0; y < rows; y++) gray[(size_t)y * cols + x] = y - down >= 0 && y - down < rows ? column[y - down] : 255;
+        for (int y = 0; y < rows; y++) column[y] = gray[(ptrdiff_t)y * cols + x];
+        for (int y = 0; y < rows; y++) gray[(ptrdiff_t)y * cols + x] = y - down >= 0 && y - down < rows ? column[y - down] : 255;
     }
     free(ink);
     free(column);

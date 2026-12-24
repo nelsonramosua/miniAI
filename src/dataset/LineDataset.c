@@ -143,7 +143,7 @@ static void learnLine(Worker *w, const LineSample *line) {
     if (loss < -1.0f) { w->failed = 1; return; }
     if (loss < 0.0f) return;   // more text than columns
     if (sequentialBackward(w->model, grad, w->scratch) != 0) { w->failed = 1; return; }
-    w->loss += loss / (length ? length : 1);
+    w->loss += loss / (float)(length ? length : 1);
     w->lines++;
 }
 

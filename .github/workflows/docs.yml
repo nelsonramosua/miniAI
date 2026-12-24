@@ -68,9 +68,12 @@ jobs:
         cp -f "$DOCS_DIR/api.md"          _site_build/api.md
         cp -f "$DOCS_DIR/architecture.md" _site_build/architecture.md
         cp -f "$DOCS_DIR/diagrams.md"     _site_build/diagrams.md
+        for page in line-reader letters internals; do
+          sed 's|src="diagrams/|src="docs/diagrams/|g' "$DOCS_DIR/$page.md" > "_site_build/$page.md"
+        done
 
         echo -e "---\nlayout: default\ntitle: README\npermalink: /readme.html\n---\n" > _site_build/readme.md
-        sed 's|\.github/workflows/docs/diagrams|docs/diagrams|g' README.md >> _site_build/readme.md
+        sed -e 's|\.github/workflows/docs/diagrams/|docs/diagrams/|g' -e 's|(\.github/workflows/docs/\([a-z-]*\)\.md)|(\1.html)|g' -e 's|(\.github/CONTRIBUTING\.md)|(contributing.html)|g' README.md >> _site_build/readme.md
 
         # 5. Generate CONTRIBUTING page if it exists
         if [ -f .github/CONTRIBUTING.md ]; then

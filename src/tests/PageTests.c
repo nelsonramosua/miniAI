@@ -289,7 +289,7 @@ int testPhotographedPage(void) {
     img = photographSheet(0.0f, 0);
     for (int y = 0; y < img.height; y++)
         for (int x = 0; x < 300; x++)
-            for (int c = 0; c < 3; c++) img.data[3 * (y * img.width + x) + c] = img.data[3 * (y * img.width + x) + c] * 2 / 5;
+            for (int c = 0; c < 3; c++) img.data[3 * (y * img.width + x) + c] = (uint8_t)(img.data[3 * (y * img.width + x) + c] * 2 / 5);
     if (pageFromPhoto(&img, 0, &page) == 0) {
         PageText *texts = pageFindText(&page, &count);
         int left = page.width, right = 0;

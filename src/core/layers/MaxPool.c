@@ -3,6 +3,7 @@
  * @brief 2x2 max pooling over images of a fixed size.
  */
 #include "../../../headers/core/layers/Layers.h"
+#include <stddef.h>
 
 /** Takes the largest value of each window and keeps its place in `indices`. See LayerVTable::forward. */
 static Tensor* poolForward(Layer *self, Tensor *in, Arena *scratch, int training) {
@@ -14,8 +15,8 @@ static Tensor* poolForward(Layer *self, Tensor *in, Arena *scratch, int training
     if (!out || !self->indices) return NULL;
 
     for (int n = 0; n < in->rows; n++) {
-        const float *x = in->data + (size_t)n * in->cols;
-        size_t o = (size_t)n * out->cols;
+        const float *x = in->data + (ptrdiff_t)n * in->cols;
+        ptrdiff_t o = (ptrdiff_t)n * out->cols;
         for (int c = 0; c < channels; c++)
             for (int y = 0; y < outH; y++)
                 for (int col = 0; col < outW; col++, o++) {
@@ -39,8 +40,8 @@ static Tensor* poolBackward(Layer *self, Tensor *dOut, Arena *scratch, int needI
     if (!dIn) return NULL;
     for (int n = 0; n < dOut->rows; n++)
         for (int o = 0; o < dOut->cols; o++) {
-            size_t at = (size_t)n * dOut->cols + o;
-            dIn->data[(size_t)n * dIn->cols + self->indices[at]] += dOut->data[at];
+            ptrdiff_t at = (ptrdiff_t)n * dOut->cols + o;
+            dIn->data[(ptrdiff_t)n * dIn->cols + self->indices[at]] += dOut->data[at];
         }
     return dIn;
 }

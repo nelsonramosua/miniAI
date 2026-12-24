@@ -15,6 +15,7 @@
 #include "../../../headers/image/Page.h"
 #include <math.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -242,7 +243,7 @@ static int readPiece(BaseModel *model, const Pieces *p, int i, Arena *scratch, C
     uint8_t *part = malloc((size_t)rows * (size_t)cols);
     if (!part) return -1;
     for (int y = 0; y < rows; y++)
-        memcpy(part + (size_t)y * cols, p->page + (size_t)(b.y0 + y) * p->width + b.x0, (size_t)cols);
+        memcpy(part + (ptrdiff_t)y * cols, p->page + (ptrdiff_t)(b.y0 + y) * p->width + b.x0, (size_t)cols);
     int found = p->sloping && levelLine(part, cols, rows) != 0 ? -1 : readCrop(model, part, cols, rows, scratch, c);
     free(part);
     return found;

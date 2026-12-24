@@ -83,8 +83,8 @@ float* glyphNormalize(const uint8_t *gray, int imageWidth, GlyphBox box, uint8_t
                 sumY += y + 0.5;
                 count++;
             }
-    float centreX = count ? (float)(sumX / count) : (box.x0 + box.x1 + 1) / 2.0f;
-    float centreY = count ? (float)(sumY / count) : (box.y0 + box.y1 + 1) / 2.0f;
+    float centreX = count ? (float)(sumX / (double)count) : (float)(box.x0 + box.x1 + 1) / 2.0f;
+    float centreY = count ? (float)(sumY / (double)count) : (float)(box.y0 + box.y1 + 1) / 2.0f;
 
     float ink = fullInk(gray, imageWidth, box, threshold);
     if (ink < 0.05f) ink = 0.05f;
@@ -95,8 +95,8 @@ float* glyphNormalize(const uint8_t *gray, int imageWidth, GlyphBox box, uint8_t
 
     for (int y = 0; y < size; y++)
         for (int x = 0; x < size; x++) {
-            float v = averageInk(gray, imageWidth, box, left + x * step, top + y * step,
-                                 left + (x + 1) * step, top + (y + 1) * step) / ink;
+            float v = averageInk(gray, imageWidth, box, left + (float)x * step, top + (float)y * step,
+                                 left + (float)(x + 1) * step, top + (float)(y + 1) * step) / ink;
             // Mild contrast stretch, then a gamma curve for firmer stroke edges
             v = (v - 0.15f) / 0.75f;
             v = v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);

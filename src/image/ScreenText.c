@@ -5,6 +5,7 @@
  */
 #include "../../headers/image/ScreenText.h"
 #include "../../headers/image/LineImage.h"
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -149,7 +150,7 @@ int isolateMarks(const uint8_t *gray, int width, int height, int light, uint8_t 
     int total = width * height, n = 0;
     for (int i = 0; i < total; i++) {
         int level = light ? gray[i] : 255 - gray[i];
-        marks[i] = level <= MARK_LEVEL ? 255 : (uint8_t)(255 - (level - MARK_LEVEL) * 255 / (255 - MARK_LEVEL));
+        marks[i] = (uint8_t)(level <= MARK_LEVEL ? 255 : 255 - (level - MARK_LEVEL) * 255 / (255 - MARK_LEVEL));
     }
     int *label = malloc((size_t)total * sizeof(int));
     Region *regions = label ? findRegions(marks, width, height, -1, label, &n) : NULL;
@@ -373,7 +374,7 @@ int orderPieces(TextPiece *pieces, int n, int width, int height) {
     memset(page, 255, (size_t)width * (size_t)height);
     for (int i = 0; i < n; i++)
         for (int y = pieces[i].box.y0; y <= pieces[i].box.y1; y++)
-            memset(page + (size_t)y * width + pieces[i].box.x0, 0, (size_t)(pieces[i].box.x1 - pieces[i].box.x0 + 1));
+            memset(page + (ptrdiff_t)y * width + pieces[i].box.x0, 0, (size_t)(pieces[i].box.x1 - pieces[i].box.x0 + 1));
     int usual = 0;   // the middle height of the pieces
     for (int i = 0, lower = 0, same = 0; i < n && !usual; i++, lower = same = 0) {
         for (int k = 0; k < n; k++) {

@@ -156,6 +156,9 @@ for clean text.
 
 | Flag | Description |
 |------|-------------|
+| `--image <path>...` | A line reader takes several images, folders and PDF documents |
+| `--output <folder>` | Write the text of each image into a file there |
+| `--pdf <file>` | Write a PDF of the images whose text can be searched and copied |
 | `--photo` | Treat the image as a photograph of a page. By default miniAI decides from the image |
 | `--json` | Print only JSON: text, places in pixels and confidence of each line |
 
@@ -263,4 +266,81 @@ docker run --rm -v $(pwd)/IO:/app/IO nelsonramosua/miniai test --dataset digits 
 
 # Help
 docker run --rm nelsonramosua/miniai help
+```
+
+---
+
+## Troubleshooting
+
+### Model and Dataset Do Not Match
+
+```
+Error: IO/models/digit_brain.bin reads 25 inputs and 10 characters; this command needs 64 inputs and 10 characters.
+Check --dataset, --grid and --static.
+```
+
+**Cause**: a model trained on built-in letters is used with PNG images, or a digits model with `--dataset alpha`.
+
+**Solution**: use the options the model was trained with. `was trained on differently prepared images` and
+`of another miniAI version` mean that the model file is too old: train it again.
+
+### Model Load Fails
+
+```
+Error: Could not open IO/models/alpha_brain_png.bin
+```
+
+**Causes:**
+- Model file doesn't exist.
+- Wrong path (missing `IO/` prefix or something of the kind).
+
+**Solutions:**
+```bash
+# Check model exists
+ls -la IO/models/
+
+# Train model if missing
+./miniAI train --dataset alpha --data
+
+# Use correct path, if passing it
+./miniAI test --model IO/models/alpha_brain_png.bin --image test.png
+```
+
+### Low Accuracy
+
+**Cause**: Suboptimal hyperparameters.
+
+**Solution**: Run benchmark to find optimal configuration.
+```bash
+./miniAI benchmark --dataset digits --data --reps 5
+# Uses found config automatically in subsequent training/testing
+```
+
+### Out of Memory in an Arena
+
+**Cause**: the network or the image needs more than an arena holds.
+
+**Solution**: increase `MODEL_ARENA` (weights) or `READ_ARENA` (reading lines) in `AIHeader.h`.
+
+### NaN in Loss
+
+**Cause**: Exploding gradients.
+
+**Solution**: 
+- Reduce learning rate, or,
+- Lower `GRAD_CLIP_NORM` in `AIHeader.h`.
+
+### Looking Inside a Network
+
+To look inside a network, print what each layer gives, for example in `sequentialForward()`
+(`src/core/models/Sequential.c`):
+
+```c
+// after the call to forward(), which leaves the layer's output in `in`
+float low = in->data[0], high = low;
+for (int k = 0; k < in->rows * in->cols; k++) {
+    low = fminf(low, in->data[k]);
+    high = fmaxf(high, in->data[k]);
+}
+fprintf(stderr, "%s: %.4f to %.4f\n", m->layers[i].vtable->name, low, high);
 ```

@@ -90,7 +90,7 @@ static int evalPhrases(const CommandArgs *args, BaseModel *model, Arena *scratch
     for (int g = 0; g < 3; g++)
         if (chars[g])
             printf("%-5s fonts: CER %.1f%% (ignoring case %.1f%%), %d phrases, %d characters\n", groups[g],
-                   100.0f * edits[g] / chars[g], 100.0f * editsNoCase[g] / chars[g], phrases[g], chars[g]);
+                   100.0f * (float)edits[g] / (float)chars[g], 100.0f * (float)editsNoCase[g] / (float)chars[g], phrases[g], chars[g]);
     return failed;
 }
 

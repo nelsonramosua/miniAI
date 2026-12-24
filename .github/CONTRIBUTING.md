@@ -567,7 +567,7 @@ Contributors are recognized through:
 
 - [README](https://github.com/nelsonramosua/miniAI/blob/main/README.md) - Project overview
 - [Architecture](https://nelsonramosua.github.io/miniAI/architecture.html) - Code structure
-- [Examples](https://github.com/nelsonramosua/miniAI/blob/main/README.md#usage) - Usage examples
+- [Examples](https://github.com/nelsonramosua/miniAI/blob/main/.github/workflows/docs/quickstart.md) - Usage examples
 
 ## Questions?
 

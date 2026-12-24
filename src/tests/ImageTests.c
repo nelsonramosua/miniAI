@@ -37,7 +37,7 @@ int testImagePreprocess(void) {
     // --- calculateOtsuThreshold ---
     // Perfectly bimodal [0, 255]: threshold must be between the two clusters
     int totalPixels = 512;
-    uint8_t *bimodal = (uint8_t*)malloc(totalPixels);
+    uint8_t *bimodal = (uint8_t*)malloc((size_t)totalPixels);
     for (int i = 0; i < totalPixels / 2; i++) bimodal[i] = 0;
     for (int i = totalPixels / 2; i < totalPixels; i++) bimodal[i] = 255;
     uint8_t t1 = calculateOtsuThreshold(bimodal, totalPixels);
@@ -293,7 +293,7 @@ static int writeTga(const char *path, int width, int height, int channels, const
                                (unsigned char)width, 0, (unsigned char)height, 0, (unsigned char)(channels * 8), 0x28 };
     FILE *f = fopen(path, "wb");
     if (!f) return -1;
-    size_t size = (size_t)width * height * channels;
+    size_t size = (size_t)width * (size_t)height * (size_t)channels;
     int ok = fwrite(head, 1, 18, f) == 18 && fwrite(pixels, 1, size, f) == size;
     return fclose(f) == 0 && ok ? 0 : -1;
 }

@@ -3,13 +3,19 @@
  * @brief Loading of image files, with stb_image.
  */
 #include "../../headers/image/ImageLoader.h"
+#include <stddef.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
 /** Makes stb_image.h define its functions here. */
 #define STB_IMAGE_IMPLEMENTATION
+// Not our code: its conversions are its own business
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wconversion"
+#pragma GCC diagnostic ignored "-Wsign-conversion"
 #include "../../IO/external/stb_image.h"
+#pragma GCC diagnostic pop
 
 /** The two bytes of `d` at `p` as a number, in the order that `little` says. For Exif data. */
 #define READ2(p) (little ? (size_t)d[p] | (size_t)d[(p) + 1] << 8 : (size_t)d[p] << 8 | d[(p) + 1])
@@ -56,7 +62,7 @@ RawImage* imageOriented(const RawImage *img, int orientation) {
             int u = swap ? y : x, v = swap ? x : y;   // where it is in the image given
             if (orientation == 2 || orientation == 3 || orientation == 7 || orientation == 8) u = w - 1 - u;
             if (orientation == 3 || orientation == 4 || orientation == 6 || orientation == 7) v = h - 1 - v;
-            memcpy(out + ((size_t)y * outW + x) * c, img->data + ((size_t)v * w + u) * c, (size_t)c);
+            memcpy(out + ((ptrdiff_t)y * outW + x) * c, img->data + ((ptrdiff_t)v * w + u) * c, (size_t)c);
         }
     *turned = (RawImage){ .width = outW, .height = outH, .channels = c, .data = out };
     return turned;
@@ -70,16 +76,16 @@ static void removeTransparency(RawImage *img) {
     double light = 0.0, weight = 0.0;
     int clear = 0;
     for (size_t i = 0; i < total; i++) {
-        const uint8_t *p = img->data + i * c;
+        const uint8_t *p = img->data + i * (size_t)c;
         clear |= p[colours] < 128;
         light += (double)p[colours] * p[colours == 3 ? 1 : 0];
         weight += p[colours];
     }
     int paper = clear && weight > 0.0 && light / weight > 170.0 ? 0 : 255;
     for (size_t i = 0; i < total; i++) {
-        const uint8_t *p = img->data + i * c;
+        const uint8_t *p = img->data + i * (size_t)c;
         int alpha = p[colours];
-        for (int k = 0; k < colours; k++) img->data[i * colours + k] = (uint8_t)((p[k] * alpha + paper * (255 - alpha) + 127) / 255);
+        for (int k = 0; k < colours; k++) img->data[i * (size_t)colours + (size_t)k] = (uint8_t)((p[k] * alpha + paper * (255 - alpha) + 127) / 255);
     }
     img->channels = colours;
 }
