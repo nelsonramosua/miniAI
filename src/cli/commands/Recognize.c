@@ -14,10 +14,12 @@
 #include "../../../headers/image/Segmenter.h"
 #include "../../../AIHeader.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 /** What reading the images needs. */
 typedef struct {
@@ -61,8 +63,14 @@ static FILE* openOutput(Job *job, const Input *input) {
     char **grown = realloc(job->written, ((size_t)job->writtenCount + 1) * sizeof(char*));
     if (grown) job->written = grown;
     char *kept = grown ? malloc((size_t)length + 1) : NULL;
-    FILE *out = kept ? fopen(path, "w") : NULL;
-    if (!out) { fprintf(stderr, "Error: Could not write %s\n", path); free(kept); return NULL; }
+    int file = kept ? open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644) : -1;   // only the owner may change it
+    FILE *out = file >= 0 ? fdopen(file, "w") : NULL;
+    if (!out) {
+        fprintf(stderr, "Error: Could not write %s\n", path);
+        if (file >= 0) close(file);
+        free(kept);
+        return NULL;
+    }
     memcpy(kept, path, (size_t)length + 1);
     job->written[job->writtenCount++] = kept;
     return out;
@@ -132,7 +140,7 @@ static int recognizeLines(const Input *input, void *context) {
 
 /** Reads all images with a line reader. @return 0, or 1 if any could not be read. */
 static int recognizeAll(const CommandArgs *args, BaseModel *model, Arena *scratch) {
-    if (args->outputFolder && mkdir(args->outputFolder, 0777) != 0 && errno != EEXIST) {
+    if (args->outputFolder && mkdir(args->outputFolder, 0755) != 0 && errno != EEXIST) {
         fprintf(stderr, "Error: Could not make the folder %s\n", args->outputFolder);
         return 1;
     }

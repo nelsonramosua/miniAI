@@ -70,13 +70,8 @@ static int drawPages(const char *pdf, const char *folder) {
 
 /** Reads the pages of a document. @return How many failed; 1 if it could not be opened. */
 static int readPdf(const char *pdf, InputReader read, void *context) {
-    const char *base = getenv("TMPDIR");
-    char *folder = inFolder(base && *base ? base : "/tmp", "miniAI-XXXXXX");
-    if (!folder || !mkdtemp(folder)) {
-        fprintf(stderr, "Error: Could not make a temporary folder\n");
-        free(folder);
-        return 1;
-    }
+    char folder[] = "/tmp/miniAI-XXXXXX";
+    if (!mkdtemp(folder)) { fprintf(stderr, "Error: Could not make a temporary folder in /tmp\n"); return 1; }
     struct dirent **pages = NULL;
     int failed = drawPages(pdf, folder) != 0;
     int count = scandir(folder, &pages, isReadable, alphasort);   // numbers are padded with zeros
@@ -93,7 +88,6 @@ static int readPdf(const char *pdf, InputReader read, void *context) {
     }
     free(pages);
     rmdir(folder);
-    free(folder);
     return failed;
 }
 

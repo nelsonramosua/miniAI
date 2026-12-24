@@ -9,6 +9,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- Demo page: opens PDF documents, page by page (`make web-pdf`).
 - `recognize` reads several images, folders and PDF documents, and `--output` writes the text of each into a file.
 - Pages on their side or upside down are turned by themselves.
 - `make docs` builds a reference of all functions with Doxygen.

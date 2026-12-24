@@ -24,6 +24,8 @@ jobs:
       uses: actions/checkout@v4
     - name: Compile to WebAssembly
       run: docker run --rm -v "$PWD:/src" -w /src emscripten/emsdk:7.0.5 make web
+    - name: Get what draws PDF pages
+      run: make web-pdf
 
   # Job 1: Build and Test on multiple platforms
   build-and-test:

@@ -191,14 +191,71 @@
     } catch (error) { if (mine === round) $('status').textContent = error.message; }
   }
 
-  // Takes the image itself, or a function that fetches it. Only the last one asked for is shown.
-  async function open(source, example) {
+  // An error with a message for the visitor
+  const problem = text => Object.assign(new Error(text), { shown: true });
+
+  // PDF documents: pdf.js, which draws their pages, is only downloaded for the first one
+  let paper = null, tries = 0;   // the document on show and its page
+  async function pdfjs() {
+    try {
+      const lib = await import('./pdf/pdf.min.mjs' + (tries ? '?again=' + tries : ''));
+      lib.GlobalWorkerOptions.workerSrc = 'pdf/pdf.worker.min.mjs';
+      return lib;
+    } catch { tries++; throw problem('PDF support could not be loaded. Check your connection'); }
+  }
+  async function openDocument(file) {
+    const lib = await pdfjs(), data = new Uint8Array(await file.arrayBuffer());
+    try { return await lib.getDocument({ data, wasmUrl: 'pdf/wasm/', standardFontDataUrl: 'pdf/standard_fonts/' }).promise; }
+    catch (error) { throw problem(error.name === 'PasswordException' ? 'This PDF needs a password, so it cannot be opened here' : 'This file cannot be opened as a PDF'); }
+  }
+  // A page as printed at 200 dots per inch, or fewer if it is very large
+  async function drawPage(doc, number) {
+    const page = await doc.getPage(number), size = page.getViewport({ scale: 1 }), canvas = el('canvas');
+    const viewport = page.getViewport({ scale: Math.min(200 / 72, Math.sqrt(MAX_PIXELS / (size.width * size.height))) });
+    canvas.width = Math.max(1, Math.floor(viewport.width));
+    canvas.height = Math.max(1, Math.floor(viewport.height));
+    try { await page.render({ canvas, viewport, intent: 'print' }).promise; } catch { throw problem('This page cannot be drawn'); }
+    page.cleanup();
+    return canvas;
+  }
+  function showPages(next) {
+    if (paper && paper.doc !== next?.doc) paper.doc.loadingTask.destroy();
+    paper = next;
+    $('pages').hidden = !paper || paper.doc.numPages < 2;
+    if (!paper) return;
+    $('page').textContent = `Page ${paper.number} of ${paper.doc.numPages}`;
+    $('previous').disabled = paper.number < 2;
+    $('next').disabled = paper.number >= paper.doc.numPages;
+  }
+  const isPdf = file => file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
+  function openPdf(file) {
+    const next = { number: 1 };
+    open(async () => { next.doc = await openDocument(file); return drawPage(next.doc, 1); }, null, next);
+  }
+  function turnTo(number) {
+    if (!paper || number < 1 || number > paper.doc.numPages) return;
+    const { doc } = paper;
+    showPages({ doc, number });   // so that a second click goes on from here
+    open(() => drawPage(doc, number), null, { doc, number });
+  }
+  $('previous').onclick = () => paper && turnTo(paper.number - 1);
+  $('next').onclick = () => paper && turnTo(paper.number + 1);
+
+  // Takes the image itself, or a function that fetches or draws it. Only the last one asked for is shown.
+  // For a page of a document, `next` says which.
+  async function open(source, example, next = null) {
     const mine = ++opening;
     let picture;
+    if (next) { ++round; clearTimeout(settle); settle = 0; $('status').textContent = 'Loading the page'; }
     try {
       const blob = typeof source === 'function' ? await source() : source;
       picture = await createImageBitmap(blob);
-      if (mine !== opening) { picture.close(); return; }
+      if (mine !== opening) {
+        picture.close();
+        if (next && next.doc !== paper?.doc) next.doc.loadingTask.destroy();
+        return;
+      }
+      showPages(next);
       image = pixelsOf(picture, $('canvas'), MAX_PIXELS);
       picture.close();
     } catch (error) {
@@ -206,7 +263,7 @@
       ++round;   // nor may an earlier reading replace the message
       clearTimeout(settle);
       settle = 0;
-      $('status').textContent = typeof source === 'function' ? 'The example could not be loaded. Check your connection' : 'The browser cannot open this file as an image';
+      $('status').textContent = error.shown ? error.message : typeof source === 'function' ? 'The example could not be loaded. Check your connection' : 'The browser cannot open this file as an image';
       return;
     }
     document.querySelector('.stage').classList.toggle('tall', image.height > 1.2 * image.width);
@@ -218,11 +275,11 @@
     if (!answer.ok) throw new Error('The example could not be loaded.');
     return answer.blob();
   };
-  const openFile = file => { if (file) { open(file, null); scrollTo({ top: 0 }); } };
+  const openFile = file => { if (file) { isPdf(file) ? openPdf(file) : open(file, null); scrollTo({ top: 0 }); } };
 
   $('file').onchange = e => { openFile(e.target.files[0]); e.target.value = ''; };
   $('copy').onclick = () => copy(found.map(l => l.text).join('\n'), 'All text copied');
-  addEventListener('paste', e => openFile([...e.clipboardData.files].find(f => f.type.startsWith('image/'))));
+  addEventListener('paste', e => openFile([...e.clipboardData.files].find(f => f.type.startsWith('image/') || isPdf(f))));
   addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drop'); });
   addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drop'); });
   addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drop'); openFile(e.dataTransfer.files[0]); });

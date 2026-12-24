@@ -575,10 +575,10 @@ miniAI. Tesseract read screens as they are and enlarged twice; the better result
 Receipts and documents were read with `--photo`; without it miniAI finds 70.8% and 93.3% of the words. The sets are
 small, so close results may differ on others.
 
-**In the browser:** the [demo page](https://nelsonramosua.github.io/miniAI/demo/) reads images without sending them anywhere,
+**In the browser:** the [demo page](https://nelsonramosua.github.io/miniAI/demo/) reads images and PDF pages without sending them anywhere,
 and marks the text it finds. It also shows why cutting text into letters fails, and lets a feed-forward network and a CNN
-name a letter you draw. `make web` compiles miniAI to WebAssembly (needs Emscripten); then serve
-`.github/workflows/website/demo` with any web server.
+name a letter you draw. `make web` compiles miniAI to WebAssembly (needs Emscripten) and `make web-pdf` downloads pdf.js,
+which draws PDF pages; then serve `.github/workflows/website/demo` with any web server.
 
 **Language (optional):** e and c, or one word and two, can look the same. `make language` makes a small model of what
 usually follows in English, Portuguese and code, `IO/models/language.bin` (4 MB; downloads 120 MB of text). If it is
