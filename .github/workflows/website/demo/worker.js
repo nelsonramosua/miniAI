@@ -21,7 +21,12 @@ async function use(ai, model) {
 async function useWords(ai, lists) {
   const key = lists.map(l => l.name).join('|');
   if (words === key) return;
-  const texts = await Promise.all(lists.map(async l => l.text ?? (await fetch(l.name)).text()));
+  const texts = await Promise.all(lists.map(async l => {
+    if (l.text != null) return l.text;
+    const answer = await fetch(l.name);
+    if (!answer.ok) throw new Error('A list of words could not be loaded.');
+    return answer.text();
+  }));
   ai.FS.writeFile('/words', texts.join('\n'));
   ai.ccall('webLoadWords', 'number', ['string'], ['/words']);
   ai.FS.unlink('/words');
@@ -30,32 +35,41 @@ async function useWords(ai, lists) {
 
 async function useLanguage(ai) {
   const answer = await fetch('models/language.bin');
-  if (!answer.ok) return;
+  if (!answer.ok) throw new Error('The language could not be loaded.');
   ai.FS.writeFile('/language', new Uint8Array(await answer.arrayBuffer()));
   ai.ccall('webLoadLanguage', 'number', ['string'], ['/language']);
   ai.FS.unlink('/language');
 }
 
 // One request at a time: they share the memory of one miniAI
-let last = Promise.resolve();
-onmessage = ({ data }) => { last = last.then(() => answer(data)); };
+let last = Promise.resolve(), newest = 0;
+onmessage = ({ data }) => {
+  if (data.lists) newest = data.id;   // a reading for the page: only the last one asked for matters
+  last = last.then(() => new Promise(next => setTimeout(next))).then(() => answer(data));   // hears newer requests first
+};
 
 async function answer({ id, model, pixels, width, height, letter, lists }) {
+  let running = false;
   try {
+    if (lists && id < newest) throw new Error('A newer image took its place.');
     const ai = await ready;
     await use(ai, model);
-    if (!letter) await (language ??= useLanguage(ai).catch(() => {}));   // as with words, reading works without it
+    if (!letter) await (language ??= useLanguage(ai)).catch(() => { language = null; });   // as with words, reading works without it; tried again next time
     if (lists) await useWords(ai, lists).catch(() => {});   // reading works without them
     const input = ai._malloc(width * height * 4);
+    if (!input) throw new Error('This image is too large for this device.');
+    postMessage({ id, started: true });
+    running = true;
     ai.HEAPU8.set(new Uint8Array(pixels), input);
     const started = performance.now();
     const output = letter ? ai._webNameLetter(input, width, height) : ai._webRead(input, width, height);
     const time = performance.now() - started, result = output ? JSON.parse(ai.UTF8ToString(output)) : null;
     ai._free(output);
     ai._free(input);
+    running = false;
     if (!result) throw new Error('miniAI could not read this image.');
     postMessage({ id, result, time });
   } catch (error) {
-    postMessage({ id, error: error.message || 'miniAI stopped. The image may be too large for this device.' });
+    postMessage({ id, error: running || !error.message ? 'miniAI stopped. The image may be too large for this device.' : error.message, broken: running });
   }
 }
