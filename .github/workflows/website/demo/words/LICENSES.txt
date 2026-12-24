@@ -1,4 +1,11 @@
-Word lists in this folder. They are not covered by the MIT licence of miniAI.
+Word lists in this folder, and models/language.bin. They are not covered by the MIT licence of miniAI.
+
+models/language.bin: how often letters follow each other in English, Portuguese and Python code
+  Counted by tools/makeLanguage.py in part of the articles of Wikipedia (https://en.wikipedia.org and
+  https://pt.wikipedia.org, by their contributors, CC BY-SA 4.0), in sentences from Tatoeba
+  (https://tatoeba.org, by its contributors, CC BY 2.0 France) and in the modules that come with Python
+  (PSF licence). It holds no text, only counts. It is distributed under CC BY-SA 4.0:
+  https://creativecommons.org/licenses/by-sa/4.0/
 
 pt.txt: Portuguese
   Copyright (C) 2006-2012 José João de Almeida, Rui Vilela and Alberto Simões

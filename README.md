@@ -76,7 +76,7 @@
 
 #### 4. Line Reader
 - Reads whole lines of text at once, in fonts it has never seen, on screenshots and photographed pages (see [Line Reader](#4-line-reader)).
-- Punctuation, symbols and Portuguese accents; an optional list of known words.
+- Punctuation, symbols and Portuguese accents; an optional language model and list of known words.
 - Also runs in the browser, as WebAssembly.
 
 ### Unified Command-Line Interface
@@ -130,6 +130,7 @@ miniAI/
 │   │   ├── Optim.c            # AdamW, SGD with momentum, gradient clipping
 │   │   ├── ModelInterface.c   # Makes a model by type
 │   │   ├── Ctc.c              # Loss and reading for lines without letter positions
+│   │   ├── Language.c         # Settles look-alikes by what usually follows (CTC beam search)
 │   │   ├── Words.c            # Settles words with a list of known ones
 │   │   ├── layers/            # Dense.c, Conv2D.c, MaxPool.c, Activations.c, LineLayers.c; Layer.c
 │   │   └── models/
@@ -161,7 +162,7 @@ miniAI/
 │   ├── MemoryDatasets.c/.h    # Built-in letters
 │   ├── images/                # digitsPNG/ and alphanumericPNG/ (make dataset, not in git), testPhrases/
 │   ├── fonts/, lines/         # Fonts (make fonts) and lines of text (make lines), not in git
-│   ├── models/                # Trained models (.bin) and words.txt (make words)
+│   ├── models/                # Trained models (.bin), language.bin (make language), words.txt (make words)
 │   ├── configs/               # Best settings found by benchmark
 │   └── external/stb_image.h   # PNG decoder
 │
@@ -170,6 +171,7 @@ miniAI/
 │   ├── generateCharsMultiFont.py # PNG letters (make dataset)
 │   ├── generateLines.py       # Labelled lines for the line reader (make lines)
 │   ├── makeWords.py           # List of known words (make words)
+│   ├── makeLanguage.py        # Language model (make language)
 │   ├── captureScreens.py      # Labelled lines from real web pages, listed in screenPages.tsv
 │   ├── generatePhrases.py     # Test phrases
 │   ├── generateChars.py       # PNG letters in one font
@@ -560,6 +562,11 @@ and marks the text it finds. It also shows why cutting text into letters fails, 
 name a letter you draw. `make web` compiles miniAI to WebAssembly (needs Emscripten); then serve
 `.github/workflows/website/demo` with any web server.
 
+**Language (optional):** e and c, or one word and two, can look the same. `make language` makes a small model of what
+usually follows in English, Portuguese and code, `IO/models/language.bin` (4 MB; downloads 120 MB of text). If it is
+beside the line reader, each line becomes the text that best fits both the image and the language, so `em quc` is read
+as `em que`. Where the image is clear, it decides. The confidences are those of the image alone.
+
 **Known words (optional):** `make words` makes a list of English and Portuguese words, `IO/models/words.txt`. If it is
 beside the line reader, a word that is not on it becomes a listed one at most two letters away, provided that fits the
 image nearly as well: `condicaonadas` is read as `condicionadas`. Other words, such as names, stay as they are. A 0, 1
@@ -605,8 +612,8 @@ that is surer of more text. `--photo` skips the choice:
 ./miniAI recognize --photo --model IO/models/line_reader.bin --image letter.png
 ```
 
-It evens out the light, removes what surrounds the sheet, straightens it by its ruled lines, erases those lines and
-levels each line of text by its letters (`src/image/Page.c`). The sheet should be clearly brighter than the table. On 12
+It evens out the light, removes what surrounds the sheet, straightens it by its ruled lines, erases those lines, parts
+lines of text that touch and levels each by its letters (`src/image/Page.c`). The sheet should be clearly brighter than the table. On 12
 photographed receipts (CORD) not used for tuning it finds 75% of the words, and 80% of what it prints is right. Small
 letters out of focus are often misread, and it does not read handwriting.
 
@@ -813,7 +820,7 @@ The suite has 359 checks:
 | **Dataset split** | No font is in two of training, validation and test |
 | **CTC, Line layers** | Loss against adding up every path; gradients; reading |
 | **Image preprocessing, Contrast, Line layout** | Threshold, polarity, normalization; upper and lower case |
-| **Word context, Lookalikes, Known words, Lone shapes, Text encoding** | l/I/1 and O/0; doubtful words and digits inside them; UTF-8 |
+| **Word context, Lookalikes, Language, Known words, Lone shapes, Text encoding** | l/I/1 and O/0; doubtful words and digits inside them; UTF-8 |
 | **Text on screens, Line images, Lines and their places** | Panels, buttons, columns, reading order, JSON |
 | **Photographed pages** | Uneven light, slopes, ruled lines, text cut out without losing thin strokes or commas |
 
