@@ -23,12 +23,12 @@ import random
 import struct
 import zipfile
 
-from PIL import Image
+from PIL import Image, ImageFilter
 
 from generateLines import CHARACTERS
 
 KNOWN = set(CHARACTERS)
-SAME = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "–": "-", "—": "-"})
+SAME = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "–": "-", "…": "...", "·": "•"})
 MAX_HEIGHT = 56        # pixels kept of a line; the reader itself sees 24
 VAL_SHARE = 0.03       # of the receipts
 ARCHIVES = {}
@@ -67,6 +67,27 @@ def level_crop(image, corners, rng):
     return image.transform(size, Image.QUAD, quad, Image.BICUBIC)
 
 
+def unlabelled(image, before, after):
+    """Whether something is printed between two words: some words of the receipts have no label."""
+    high = before[3][1] - before[0][1]
+    x0, x1 = before[1][0] + 0.25 * high, after[0][0] - 0.25 * high
+    y0, y1 = max(before[1][1], after[0][1]) + 0.1 * high, min(before[2][1], after[3][1]) - 0.1 * high
+    if x1 - x0 < 0.4 * high or y1 - y0 < 4:
+        return False
+    low, paper = image.crop((*map(round, before[0]), *map(round, before[2]))).getextrema() if before[2][0] > before[0][0] else (0, 255)
+    middle = (low + paper) / 2
+    marks = image.crop(tuple(map(round, (x0, y0, x1, y1)))).filter(ImageFilter.MedianFilter(3)).point([255 if v < middle else 0 for v in range(256)]).getbbox()
+    return marks is not None and marks[2] - marks[0] > 0.3 * high
+
+
+def off_line(corners):
+    """Whether a word stands in another row than the first and the last."""
+    middle = [(sum(p[0] for p in c) / 4, sum(p[1] for p in c) / 4) for c in corners]
+    high = min(c[3][1] - c[0][1] for c in corners)
+    (ax, ay), (bx, by) = middle[0], middle[-1]
+    return any(abs(y - ay - (by - ay) * (x - ax) / max(1, bx - ax)) > 0.6 * high for x, y in middle) or abs(by - ay) > 0.35 * abs(bx - ax) + high
+
+
 def record(image, text):
     data = text.encode("cp1252")
     return struct.pack("<HHH", image.width, image.height, len(data)) + data + image.tobytes()
@@ -89,10 +110,11 @@ def receipt_lines(job):
             words.sort(key=lambda w: w[0][0][0])
             widest, line = rng.choice((1.2, 3.0)), []
             for w in words + [None]:
-                if line and (w is None or w[0][0][0] - line[-1][0][1][0] > widest * (w[0][3][1] - w[0][0][1])):
+                if line and (w is None or w[0][0][0] - line[-1][0][1][0] > widest * (w[0][3][1] - w[0][0][1])
+                             or unlabelled(image, line[-1][0], w[0])):
                     text = " ".join(t for _, t in line)
                     if text and set(text) <= KNOWN:
-                        crop = level_crop(image, [c for c, _ in line], rng)
+                        crop = None if off_line([c for c, _ in line]) else level_crop(image, [c for c, _ in line], rng)
                         if crop:
                             out.append(record(crop, text))
                     line = []
@@ -157,6 +179,8 @@ def main():
     if not args.cord and not args.textocr:
         parser.error("give --cord, --textocr or both")
 
+    if args.cord and not glob.glob(os.path.join(args.cord, "train-*.parquet")):
+        parser.error(f"{args.cord} has no train-*.parquet")
     os.makedirs(args.output, exist_ok=True)
     found = {"train": [], "val": []}
     with multiprocessing.get_context("fork").Pool(args.jobs) as pool:

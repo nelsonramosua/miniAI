@@ -20,6 +20,7 @@ import os
 import random
 import re
 import shutil
+import statistics
 import struct
 import urllib.request
 
@@ -96,6 +97,12 @@ ICON_BESIDE_SHARE = 0.08
 ICON_ALONE_SHARE = 0.035
 CLUTTER_SHARE = 0.015
 FRAME_SHARE = 0.07        # of the shorter lines, in a frame as on buttons and badges
+NEIGHBOUR_SHARE = 0.06    # with a slice of the line above or below
+STRUCK_SHARE = 0.02       # as old prices
+PICTURE_SHARE = 0.06      # over a picture
+WORN_SHARE = 0.1          # of the photographed ones, as printed by a worn thermal printer
+RARE_SHARE = 0.025        # of the words, chosen for a character that is seldom seen otherwise
+RARE = "ÜÔÂüôÕÀÊâ~£à"
 # Icons that show letters or look like a character
 NOT_ICONS = re.compile(r"""\d|(^|[-_ ])(uni.*|letter|text|textsms|abc|alpha|font|hd|hdr|sd|gif|cc|tv|ad|ads|sign|plus|minus|add|remove|
     equals?|hashtag|percent|percentage|at|asterisk|quote|slash|code|copyright|registered|trademark|title|question|exclamation|
@@ -103,10 +110,13 @@ NOT_ICONS = re.compile(r"""\d|(^|[-_ ])(uni.*|letter|text|textsms|abc|alpha|font
     period|colon|horizontal|vertical|rule|bar|pipe|tilde|parking|hospital|euro|money|atm|fiber|greater|less|than|
     (chevron|angle|angles|caret|navigate|arrow|keyboard|double)[-_](arrow[-_])?(left|right|next|before|back|forward).*|
     translate|language|badge|alphabet|omega|pi|sigma|infinity|lambda|circle|square|stop|one|two|three|four|five|six|
-    seven|eight|nine|zero|new|http|https|lte|mobiledata|vpn|wifi_calling|hdr_.*|raw_.*|deadend|dead_end)$|filetype|mobiledata""", re.VERBOSE)
+    seven|eight|nine|zero|new|http|https|lte|mobiledata|vpn|wifi_calling|hdr_.*|raw_.*|deadend|dead_end|
+    .*symbol|currency.*|numbers|drag_handle|(more|dots)[-_].*|priority_high|low_priority|terminal|quote.*|heading.*|.*format.*|
+    text_.*|closed_caption.*|.*closed.*caption.*|.*help.*|rtt|equal|.*size.*|.*case.*|.*language.*|.*numeric.*|sterling.*|yen.*|won.*|
+    .*sign|hashtag.*|at_.*|.*parking.*|.*exclamation.*|.*question.*)$|filetype|mobiledata""", re.VERBOSE)
 BRANDS = set("""github twitter instagram youtube whatsapp apple android windows discord reddit reddit-alien telegram spotify
-tiktok linux docker gitlab git-alt python chrome firefox-browser edge slack dribbble mastodon bluesky twitch facebook google
-linkedin pinterest facebook-messenger steam trello wordpress snapchat soundcloud figma aws bluetooth rust""".split())
+tiktok linux docker gitlab git-alt python chrome firefox-browser edge slack dribbble mastodon bluesky twitch
+facebook-messenger steam trello snapchat soundcloud figma bluetooth rust""".split())
 PORTUGUESE = os.path.join(chars.FONT_DIR, "pt_PT.dic")
 PORTUGUESE_URL = ("https://raw.githubusercontent.com/LibreOffice/dictionaries/"
                   "fe49c662796b47cb19732d18114610a58848f5cb/pt_PT/pt_PT.dic")
@@ -115,8 +125,17 @@ PORTUGUESE_SHA = "e29ba2d7aa8a2ad43e9cb46ac6473064b661545c87002aea90e18899d98d3c
 CODE_LINES = []
 DICTIONARY_WORDS = []
 DICTIONARY_WORDS_PT = []
+WITH_RARE = {}   # words of the dictionary by the rare characters in them
 FONTS = {}
 ICONS = {}
+NORMAL = statistics.NormalDist()
+BELL = [NORMAL.inv_cdf((v + 0.5) / 256) for v in range(256)]
+
+
+def grain(size, sigma, rng):
+    """Noise around a middle gray. PIL's own effect_noise is different on every run."""
+    noise = Image.frombytes("L", size, rng.randbytes(size[0] * size[1]))
+    return noise.point([min(255, max(0, round(128 + sigma * b))) for b in BELL])
 
 
 def load_words():
@@ -153,7 +172,14 @@ def drawable(path):
     with TTFont(path, fontNumber=0, lazy=True) as f:
         mapped = f.getBestCmap() or {}
     font = chars.load_font(path, 40)
-    return frozenset(c for c in CHARACTERS + VARIANTS if c == " " or (ord(c) in mapped and font.getmask(c, "L").getbbox()))
+
+    def shape(c):
+        return font.getmask(c, "L").size, bytes(font.getmask(c, "L"))
+    # Some draw the plain letter in place of one that they lack
+    plain = {c: base for base, marked in ACCENTS.items() for c in marked} | {"ª": "a", "º": "o"}
+    plain |= {c.upper(): base.upper() for c, base in plain.items() if c in ACCENTED}
+    return frozenset(c for c in CHARACTERS + VARIANTS if c == " " or (
+        ord(c) in mapped and font.getmask(c, "L").getbbox() and not (c in plain and shape(c) == shape(plain[c]))))
 
 
 def draws_lower_case(path):
@@ -206,7 +232,21 @@ def find_icons():
     return icons
 
 
+def rare_word(rng):
+    """A word with a character that is seldom seen, or that character in a price or a path."""
+    c = rng.choice(RARE)
+    if c == "£":
+        return f"£{rng.randint(1, 999)}" + rng.choice(("", f".{rng.randint(0, 99):02d}"))
+    if c == "~":
+        return rng.choice(("~/", "~", "~")) + rng.choice((rng.choice(COMMON).lower(), str(rng.randint(1, 500))))
+    words = WITH_RARE.get(c.lower())
+    word = rng.choice(words) if words else rng.choice([w for w in rng.sample(DICTIONARY_WORDS, 60) if "u" in w] or ["bilingue"]).replace("u", "ü", 1)
+    return word.upper() if c.isupper() else word
+
+
 def random_word(rng, portuguese=False):
+    if rng.random() < RARE_SHARE:
+        return rare_word(rng)
     kind = rng.random()
     if kind < 0.50:
         return rng.choice(COMMON_PT if portuguese else COMMON)
@@ -471,13 +511,27 @@ def photograph(image, size, rng):
         image = image.filter(ImageFilter.Kernel((5, 5), weights))
     fade = rng.uniform(0.35, 1)   # dim light: ink and paper come closer
     image = image.point([round(paper + (v - paper) * fade) for v in range(256)])
-    noise = Image.effect_noise(image.size, (high - low) * fade * rng.uniform(0.01, 0.1))
+    noise = grain(image.size, (high - low) * fade * rng.uniform(0.01, 0.1), rng)
     image = ImageChops.add(image, noise, 1, -128)
     if rng.random() < 0.7:
         data = io.BytesIO()
         image.save(data, "JPEG", quality=rng.randint(35, 90))
         image = Image.open(data).convert("L")
     return image
+
+
+def worn(mask, size, rng):
+    """Letters as an old thermal printer leaves them: thin lines across or down them hardly printed."""
+    strength = Image.new("L", mask.size, 255)
+    draw = ImageDraw.Draw(strength)
+    down = rng.random() < 0.5   # a dead dot of the head leaves a line along the paper, a slipping roll one across
+    length = mask.width if down else mask.height
+    at = rng.randint(0, round(size))
+    while at < length:
+        thick, left = max(1, round(size * rng.uniform(0.02, 0.07))), rng.randint(0, 150)
+        draw.rectangle((at, 0, at + thick - 1, mask.height) if down else (0, at, mask.width, at + thick - 1), fill=left)
+        at += thick + max(1, round(size * (rng.uniform(0.5, 4) if down else rng.uniform(0.25, 1))))
+    return ImageChops.multiply(mask, strength)
 
 
 def draw_icon(rng, split, size):
@@ -610,6 +664,28 @@ def draw_line(text, font_path, rng, low=frozenset(), icons=None):
             line.rectangle((box[0], y, box[2], y + thick - 1), fill=255)
         box = mask.getbbox()
 
+    if text and not icons and rng.random() < STRUCK_SHARE:
+        y, thick = round(margin + ascent - size * zoom * rng.uniform(0.2, 0.36)), max(1, round(size * zoom * rng.uniform(0.04, 0.08)))
+        over = round(size * zoom * rng.uniform(0, 0.15))
+        ImageDraw.Draw(mask).rectangle((box[0] - over, y, box[2] + over, y + thick - 1), fill=255)
+        box = mask.getbbox()
+    elif text and not icons and rng.random() < NEIGHBOUR_SHARE:
+        # What a crop of a dense page keeps of the next line: too little to read
+        other = Image.new("L", mask.size, 0)
+        ImageDraw.Draw(other).text((margin, margin), " ".join(rng.choice(COMMON) for _ in range(1 + len(text) // 5)), fill=255, font=font)
+        ink = other.crop((box[0], 0, box[2], mask.height)).getbbox()
+        if ink:
+            tall = ink[3] - ink[1]
+            part, gap = max(1, round(tall * rng.uniform(0.08, 0.3))), max(1, round(size * zoom * rng.uniform(0.08, 0.3)))
+            if rng.random() < 0.5 and box[1] - gap - part >= 0:
+                mask.paste(other.crop((box[0], ink[3] - part, box[2], ink[3])), (box[0], box[1] - gap - part))
+            elif box[3] + gap + part <= mask.height:
+                mask.paste(other.crop((box[0], ink[1], box[2], ink[1] + part)), (box[0], box[3] + gap))
+            box = mask.getbbox()
+
+    camera = rng.random() < 0.3
+    if camera and text and rng.random() < WORN_SHARE:
+        mask = worn(mask, size * zoom, rng)
     pads = [rng.uniform(0, 5) * zoom for _ in range(4)]
     box = (max(0, int(box[0] - pads[0])), max(0, int(box[1] - pads[1])),
            min(mask.width, int(box[2] + pads[2])), min(mask.height, int(box[3] + pads[3])))
@@ -619,7 +695,6 @@ def draw_line(text, font_path, rng, low=frozenset(), icons=None):
         mask = mask.resize((max(4, round(mask.width * stretch / zoom)), max(6, round(mask.height / zoom))), Image.BOX)
 
     ink, paper = random_colours(rng)
-    camera = rng.random() < 0.3
     if camera and rng.random() < 0.8:   # mostly dark ink on light paper
         paper = tuple(rng.randint(150, 250) for _ in range(3))
         ink = tuple(rng.randint(0, 80) for _ in range(3))
@@ -631,6 +706,12 @@ def draw_line(text, font_path, rng, low=frozenset(), icons=None):
         else:
             shade = Image.frombytes("L", (12, 3), rng.randbytes(36)).resize(mask.size, Image.BICUBIC)
         background = Image.composite(Image.new("RGB", mask.size, other), background, shade)
+    if not camera and rng.random() < PICTURE_SHARE:
+        cells = (rng.randint(2, max(3, mask.width // 5)), rng.randint(2, max(3, mask.height // 4)))
+        shade = Image.frombytes("L", cells, rng.randbytes(cells[0] * cells[1])).resize(mask.size, Image.BICUBIC)
+        # At most half of the way to the colour of the letters, so that they can still be read
+        near = tuple(round(p + (i - p) * rng.uniform(0.2, 0.55)) for i, p in zip(ink, paper))
+        background = Image.composite(Image.new("RGB", mask.size, near), background, shade)
     image = Image.composite(Image.new("RGB", mask.size, ink), background, mask)
     if text and len(text) < 40 and rng.random() < FRAME_SHARE:
         image = framed(image, size, ink, paper, rng)
@@ -640,8 +721,18 @@ def draw_line(text, font_path, rng, low=frozenset(), icons=None):
     if camera and min(image.size) > 8:
         return photograph(image, size, rng)
     if rng.random() < 0.08:
-        noise = Image.effect_noise(image.size, rng.uniform(4, 16))
+        noise = grain(image.size, rng.uniform(4, 16), rng)
         image = Image.blend(image, noise, 0.12)
+    kind = rng.random()
+    if kind < 0.06 and text and image.height > 14:   # a small picture shown larger
+        less = max(rng.uniform(9, 13) / size, 0.35)
+        if less < 0.9:
+            small = image.resize((max(4, round(image.width * less)), max(6, round(image.height * less))), Image.BOX)
+            image = small.resize(image.size, rng.choice((Image.BILINEAR, Image.BICUBIC, Image.NEAREST)))
+    elif kind < 0.16 and min(image.size) > 8:   # screenshots are often sent as JPEG
+        data = io.BytesIO()
+        image.save(data, "JPEG", quality=rng.randint(15, 80))
+        image = Image.open(data).convert("L")
     return image
 
 
@@ -698,9 +789,14 @@ def main():
     parser.add_argument("--jobs", type=int, default=os.cpu_count())
     parser.add_argument("--seed", type=int, default=1)
     args = parser.parse_args()
+    if not os.path.exists(DICTIONARY):
+        parser.error(f"{DICTIONARY} is missing: install a list of English words (on Ubuntu, the package wamerican)")
+    if args.real and not os.path.exists(os.path.join(args.real, "val.lines")):
+        parser.error(f"{args.real} has no val.lines: make it with tools/realLines.py")
 
     DICTIONARY_WORDS.extend(load_words())
     DICTIONARY_WORDS_PT.extend(load_portuguese())
+    WITH_RARE.update({c: [w for w in DICTIONARY_WORDS_PT if c in w] for c in set(RARE.lower()) if c.isalpha()})
     CODE_LINES.extend(load_code())
     FONTS.update(find_fonts())
     ICONS.update(find_icons())

@@ -68,6 +68,8 @@ def main():
         spec, params = layers[end]
         layers.insert(end + 1, (list(spec), [np.zeros_like(p) for p in params]))
 
+    if len(layers) > 24:
+        raise SystemExit(f"Error: {len(layers)} layers, but miniAI opens models of up to 24 (SEQ_MAX_LAYERS)")
     header[4] = len(layers)
     with open(args.output, "wb") as f:
         f.write(struct.pack("<5i", *header) + data[20:HEADER])
