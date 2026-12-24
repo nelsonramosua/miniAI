@@ -3,7 +3,7 @@
   const $ = id => document.getElementById(id);
   const EXAMPLES = [['shop', 'Web page'], ['noticias', 'Portuguese'], ['touching', 'Tight letters'], ['phrase', 'Plain phrase']];
   const MAX_PIXELS = 12e6, TIME_LIMIT = 90000, MARKER = [255, 228, 92];
-  let worker = null, count = 0, round = 0, opening = 0, image = null, found = [];
+  let worker = null, count = 0, round = 0, opening = 0, image = null, found = [], title = '';
   const waiting = new Map();
   const el = (tag, text) => { const e = document.createElement(tag); if (text != null) e.textContent = text; return e; };
 
@@ -115,8 +115,8 @@
     const total = lines.reduce((n, l) => n + (l.parts || []).length, 0), step = Math.min(0.06, 1.4 / Math.max(1, total));
     let n = 0;
     found = lines;
-    $('copy').disabled = !lines.length;
-    $('status').textContent = lines.length ? `${lines.length} line${lines.length === 1 ? '' : 's'} in ${(time / 1000).toFixed(1)} s` : 'No text found';
+    $('copy').disabled = $('save').disabled = !lines.length;
+    $('status').textContent = lines.length ? `${lines.length} line${lines.length === 1 ? '' : 's'} in ${(time / 1000).toFixed(1)}\u00a0s` : 'No text found';
     list.replaceChildren();
     marks.replaceChildren();
     for (const line of lines) {
@@ -183,12 +183,36 @@
     $('marks').replaceChildren();
     $('marks').className = '';
     $('lines').replaceChildren();
-    $('copy').disabled = true;
+    $('copy').disabled = $('save').disabled = true;
     $('status').textContent = 'Reading';
     try {
       const { result, time } = await request(image, 'ctc', { lists: lists() });
       if (mine === round) show(result.lines || result.text.split('\n').filter(Boolean).map(text => ({ text })), time);
     } catch (error) { if (mine === round) $('status').textContent = error.message; }
+  }
+
+  // The image with its text on it, invisible, as a PDF in which it can be searched and copied
+  async function save() {
+    const mine = round, status = $('status'), before = settle ? status.dataset.before : status.textContent, page = paper && paper.doc.numPages > 1 ? `-page-${paper.number}` : '';
+    clearTimeout(settle);
+    settle = 0;
+    $('save').disabled = true;
+    status.textContent = 'Making the PDF';
+    let said = 'PDF saved';
+    try {
+      const { pdf } = await request(image, 'ctc', { save: { dpi: paper ? paper.dpi : 0 } });
+      if (mine !== round) return;
+      const link = el('a'), url = URL.createObjectURL(new Blob([pdf], { type: 'application/pdf' }));
+      link.href = url;
+      link.download = (title.replace(/\.[^.]*$/, '') || 'image') + page + '.pdf';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (error) { said = error.message; }
+    if (mine !== round) return;   // another image is being read
+    $('save').disabled = false;
+    status.dataset.before = before;
+    status.textContent = said;
+    settle = setTimeout(() => { settle = 0; status.textContent = before; }, 2500);
   }
 
   // An error with a message for the visitor
@@ -209,11 +233,12 @@
     catch (error) { throw problem(error.name === 'PasswordException' ? 'This PDF needs a password, so it cannot be opened here' : 'This file cannot be opened as a PDF'); }
   }
   // A page as printed at 200 dots per inch, or fewer if it is very large
-  async function drawPage(doc, number) {
-    const page = await doc.getPage(number), size = page.getViewport({ scale: 1 }), canvas = el('canvas');
+  async function drawPage(next) {
+    const page = await next.doc.getPage(next.number), size = page.getViewport({ scale: 1 }), canvas = el('canvas');
     const viewport = page.getViewport({ scale: Math.min(200 / 72, Math.sqrt(MAX_PIXELS / (size.width * size.height))) });
     canvas.width = Math.max(1, Math.floor(viewport.width));
     canvas.height = Math.max(1, Math.floor(viewport.height));
+    next.dpi = 72 * viewport.scale;
     try { await page.render({ canvas, viewport, intent: 'print' }).promise; } catch { throw problem('This page cannot be drawn'); }
     page.cleanup();
     return canvas;
@@ -230,20 +255,20 @@
   const isPdf = file => file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
   function openPdf(file) {
     const next = { number: 1 };
-    open(async () => { next.doc = await openDocument(file); return drawPage(next.doc, 1); }, null, next);
+    open(async () => { next.doc = await openDocument(file); return drawPage(next); }, null, next, file.name);
   }
   function turnTo(number) {
     if (!paper || number < 1 || number > paper.doc.numPages) return;
-    const { doc } = paper;
-    showPages({ doc, number });   // so that a second click goes on from here
-    open(() => drawPage(doc, number), null, { doc, number });
+    const next = { doc: paper.doc, number };
+    showPages(next);   // so that a second click goes on from here
+    open(() => drawPage(next), null, next, title);
   }
   $('previous').onclick = () => paper && turnTo(paper.number - 1);
   $('next').onclick = () => paper && turnTo(paper.number + 1);
 
   // Takes the image itself, or a function that fetches or draws it. Only the last one asked for is shown.
   // For a page of a document, `next` says which.
-  async function open(source, example, next = null) {
+  async function open(source, example, next = null, name = '') {
     const mine = ++opening;
     let picture;
     if (next) { ++round; clearTimeout(settle); settle = 0; $('status').textContent = 'Loading the page'; }
@@ -256,6 +281,7 @@
         return;
       }
       showPages(next);
+      title = name;
       image = pixelsOf(picture, $('canvas'), MAX_PIXELS);
       picture.close();
     } catch (error) {
@@ -275,9 +301,10 @@
     if (!answer.ok) throw new Error('The example could not be loaded.');
     return answer.blob();
   };
-  const openFile = file => { if (file) { isPdf(file) ? openPdf(file) : open(file, null); scrollTo({ top: 0 }); } };
+  const openFile = file => { if (file) { isPdf(file) ? openPdf(file) : open(file, null, null, file.name); scrollTo({ top: 0 }); } };
 
   $('file').onchange = e => { openFile(e.target.files[0]); e.target.value = ''; };
+  $('save').onclick = save;
   $('copy').onclick = () => copy(found.map(l => l.text).join('\n'), 'All text copied');
   addEventListener('paste', e => openFile([...e.clipboardData.files].find(f => f.type.startsWith('image/') || isPdf(f))));
   addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drop'); });
@@ -290,7 +317,7 @@
     button.type = 'button';
     button.dataset.id = id;
     button.append(thumb, name);
-    button.onclick = () => open(() => fetchImage(id), id);
+    button.onclick = () => open(() => fetchImage(id), id, null, id);
     $('examples').append(button);
   }
 
@@ -360,7 +387,7 @@
   $('clear').onclick = () => { $('typed').value = ''; wipe(); nameLetter(); };
 
   (async () => {
-    await open(() => fetchImage('shop'), 'shop');
+    await open(() => fetchImage('shop'), 'shop', null, 'shop');
     compareCuts();
     typeLetter();
   })();
