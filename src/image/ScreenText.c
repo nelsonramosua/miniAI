@@ -374,7 +374,15 @@ int orderPieces(TextPiece *pieces, int n, int width, int height) {
     for (int i = 0; i < n; i++)
         for (int y = pieces[i].box.y0; y <= pieces[i].box.y1; y++)
             memset(page + (size_t)y * width + pieces[i].box.x0, 0, (size_t)(pieces[i].box.x1 - pieces[i].box.x0 + 1));
-    GlyphBox *areas = layOutInk(page, width, height, &count);
+    int usual = 0;   // the middle height of the pieces
+    for (int i = 0, lower = 0, same = 0; i < n && !usual; i++, lower = same = 0) {
+        for (int k = 0; k < n; k++) {
+            lower += heightOf(pieces[k].box) < heightOf(pieces[i].box);
+            same += heightOf(pieces[k].box) == heightOf(pieces[i].box);
+        }
+        if (lower <= n / 2 && lower + same > n / 2) usual = heightOf(pieces[i].box);
+    }
+    GlyphBox *areas = layOutInk(page, width, height, usual, &count);
     free(page);
     if (!areas) return -1;
     // Pieces in one area are on the same line if they overlap; an area may hold several lines

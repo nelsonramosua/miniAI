@@ -16,6 +16,8 @@
 #define MAX_COMPONENTS 20000  ///< Most connected shapes looked at on a page
 #define SPECK 6                ///< Smaller shapes, in pixels, are left out once there are very many
 #define SAME_SHEET 0.06f      ///< How much light and colour may change from one block of paper to the next
+#define SHADOW_TINT 0.28      ///< How far the colour of a shadow between the corners of the sheet may be from that of the sheet
+#define PRINTED 50            ///< A printed rule is at least this much darker than the limit for ink; stains are not
 #define FAINTEST 30           ///< Ink at least this much darker than paper is made darker still on faded sheets
 #define FULL_INK 130.0f       ///< Faint ink is made darker until it is this much darker than paper
 #define MOST_GAIN 3.0f        ///< But faint ink is not made darker by more than this factor
@@ -95,6 +97,52 @@ static void growPaper(const uint8_t *light, const uint8_t *strongest, int cols, 
 }
 
 /**
+ * Adds the shadows that cut into the sheet. A sheet has no notches, so between its corners a block may
+ * differ more in colour than outside them; fingers differ more still.
+ * @param light,strongest  Weakest and strongest colour of each block.
+ * @param cols,rows  Number of blocks.
+ * @param label,sheet  Blocks with this label are the well lit part of the sheet, which gives its outline: the others
+ *     may be table.
+ * @param darkest  Weakest colour a shadow must have.
+ * @param tint  Weakest to strongest colour of the sheet.
+ * @param[in,out] paper  1 for the blocks of the sheet, 0 for the others.
+ * @return 0 on success, -1 if out of memory.
+ */
+static int fillNotches(const uint8_t *light, const uint8_t *strongest, int cols, int rows, const int *label, int sheet, double darkest, double tint, uint8_t *paper) {
+    int *corner = malloc(2 * (size_t)rows * sizeof(int)), *end = malloc(2 * (size_t)rows * sizeof(int));
+    if (!corner || !end) { free(corner); free(end); return -1; }
+    for (int y = 0; y < rows; y++) {
+        end[2 * y] = cols;
+        end[2 * y + 1] = -1;
+        for (int x = 0; x < cols; x++) if (label[y * cols + x] == sheet) { end[2 * y] = minI(end[2 * y], x); end[2 * y + 1] = x; }
+    }
+    for (int side = 0; side < 2; side++) {   // the outline of the left, then of the right, pulled tight
+        int count = 0, sign = side ? -1 : 1;
+        for (int y = 0; y < rows; y++) {
+            if (end[2 * y + 1] < 0) continue;
+            while (count > 1) {
+                int a = corner[count - 2], b = corner[count - 1], xa = end[2 * a + side], xb = end[2 * b + side], x = end[2 * y + side];
+                if (sign * ((xb - xa) * (y - a) - (x - xa) * (b - a)) < 0) break;   // b stands out
+                count--;
+            }
+            corner[count++] = y;
+        }
+        for (int i = 1; i < count; i++) {
+            int a = corner[i - 1], b = corner[i], xa = end[2 * a + side], xb = end[2 * b + side];
+            for (int y = a + 1; y < b; y++) end[2 * y + side] = xa + (xb - xa) * (y - a) / (b - a);
+        }
+    }
+    for (int y = 0; y < rows; y++)
+        for (int x = end[2 * y]; x <= end[2 * y + 1]; x++) {
+            int i = y * cols + x;
+            if (light[i] > darkest && fabs((double)light[i] / maxI(1, strongest[i]) / tint - 1.0) < SHADOW_TINT) paper[i] = 1;
+        }
+    free(corner);
+    free(end);
+    return 0;
+}
+
+/**
  * Marks the blocks of the sheet: the largest bright area, if the rest is clearly darker, and its shadows.
  * Leaves every block marked when the paper fills the photograph.
  * @param light,strongest  Weakest and strongest colour of each block.
@@ -152,6 +200,7 @@ static int findPaper(const uint8_t *light, const uint8_t *strongest, int cols, i
                     paper[y * cols + x] = in * 2 > all;
                 }
         }
+        if (fillNotches(light, strongest, cols, rows, label, bestId, bright / 5.0, tint, paper) != 0) { free(label); free(stack); return -1; }
     }
     if (best * 5 > n && faded) growPaper(light, strongest, cols, rows, paper);
     // Blocks at the edge are part table
@@ -623,7 +672,8 @@ static int inkAt(const uint8_t *gray, int width, int height, int x, float y, int
 
 /**
  * Paints one column of a rule white. Where a letter touches or crosses the rule the ink is taller than the
- * rule alone, and stays: a trace of rule under a letter does little harm.
+ * rule alone, and stays: a trace of rule under a letter does little harm. Where a letter is only near, the ink
+ * between them is a pale blur, and the rule goes up to its palest point.
  * @param[in,out] gray  Page to erase from.
  * @param before  The page before any erasing.
  * @param width,height  Its size.
@@ -634,7 +684,20 @@ static int inkAt(const uint8_t *gray, int width, int height, int x, float y, int
  */
 static void eraseColumn(uint8_t *gray, const uint8_t *before, int width, int height, int x, float y, int thickness, int ruleInk) {
     int top, bottom;
-    if (inkAt(before, width, height, x, y, ruleInk, &top, &bottom) > thickness + 1) return;
+    if (inkAt(before, width, height, x, y, ruleInk, &top, &bottom) > thickness + 1) {
+        const uint8_t *column = before + x;
+        int darkest = top;
+        for (int k = maxI(top, (int)lroundf(y) - 1); k <= minI(bottom, (int)lroundf(y) + 1); k++)
+            if (column[(size_t)k * width] < column[(size_t)darkest * width] || darkest < (int)lroundf(y) - 1) darkest = k;
+        int dark = (column[(size_t)darkest * width] + ruleInk) / 2, first = darkest, last = darkest;
+        while (first > 0 && column[(size_t)(first - 1) * width] < dark) first--;
+        while (last + 1 < height && column[(size_t)(last + 1) * width] < dark) last++;
+        if (last - first + 1 > thickness + 1 || column[(size_t)darkest * width] > ruleInk - PRINTED) return;
+        while (first > 0 && column[(size_t)(first - 1) * width] > column[(size_t)first * width]) first--;
+        while (last + 1 < height && column[(size_t)(last + 1) * width] > column[(size_t)last * width]) last++;
+        for (int k = first; k <= last; k++) gray[(size_t)k * width + x] = 255;
+        return;
+    }
     for (int k = maxI(0, top - 2); k <= minI(height - 1, bottom + 2); k++) gray[(size_t)k * width + x] = 255;
 }
 

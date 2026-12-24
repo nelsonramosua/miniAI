@@ -5,6 +5,7 @@
 #include "../../headers/core/ModelInterface.h"
 #include "../../headers/image/ScreenText.h"
 #include "../../headers/image/Page.h"
+#include "../../headers/image/LineImage.h"
 #include "../../headers/core/models/LineReader.h"
 #include "../../headers/image/Glyph.h"
 #include <stdlib.h>
@@ -91,6 +92,16 @@ int testScreenPieces(void) {
     TextPiece shuffled[3] = { { { 60, 10, 90, 20 }, 0, 0 }, { { 10, 40, 90, 50 }, 1, 0 }, { { 10, 10, 40, 20 }, 2, 0 } };
     EXPECT(orderPieces(shuffled, 3, W, H) == 0 && shuffled[0].id == 2 && shuffled[1].id == 0 && shuffled[2].id == 1 &&
            shuffled[0].line == shuffled[1].line && shuffled[1].line != shuffled[2].line, "pieces are put in reading order");
+
+    // Tight lines beside a narrower column of numbers: together they leave no empty row
+    TextPiece columns[52];
+    for (int i = 0; i < 52; i++) {
+        int number = i >= 20, k = number ? i - 20 : i;
+        columns[i] = (TextPiece){ .box = { number ? 250 : 10, number ? 12 + k * 8 : 10 + k * 13, number ? 256 : 210, number ? 17 + k * 8 : 20 + k * 13 }, .id = number };
+    }
+    int mixed = orderPieces(columns, 52, W, H) != 0;
+    for (int i = 0; i < 52; i++) mixed |= columns[i].id != (i >= 20);
+    EXPECT(!mixed, "numbers in a column beside the text are not mixed with its lines");
 
     unsigned seed = 7;
     for (int i = 0; i < W * H; i++) { seed = seed * 1103515245u + 12345u; page[i] = (unsigned char)(seed >> 16); }
@@ -221,6 +232,19 @@ int testPhotographedPage(void) {
         pageFree(&page);
     }
 
+    // A pale blur between a rule and what stands over it
+    img = photographSheet(0.0f, 1);
+    for (int y = 306; y < 320; y++)
+        for (int x = 300; x < 308; x++)
+            for (int c = 0; c < 3; c++) img.data[3 * (y * img.width + x) + c] = (unsigned char)(img.data[3 * (y * img.width + x) + c] * 0.66f);
+    if (pageFromPhoto(&img, 0, &page) == 0) {
+        int darkest = 255;
+        for (int y = 300; y < 330; y++)
+            for (int x = 290; x < 320; x++) if (page.gray[y * page.width + x] < darkest) darkest = page.gray[y * page.width + x];
+        EXPECT(darkest > 120 && darkest < 185, "a rule is erased up to a blur that touches it, the blur stays");
+        pageFree(&page);
+    }
+
     // The tops of a row of letters like z and n line up as a rule does, but are no rule
     img = photographSheet(0.0f, 0);
     for (int letter = 0; letter < 16; letter++)
@@ -273,6 +297,32 @@ int testPhotographedPage(void) {
         EXPECT(count >= 2 && right - left > 290, "text in the shadow is kept");
         pageTextFree(texts, count);
         pageFree(&page);
+    }
+
+    // Nor is a shadow that comes in from the side and is yellower than the sheet
+    img = photographSheet(0.0f, 0);
+    for (int y = 120; y < 260; y++)
+        for (int x = 0; x < 300; x++)
+            for (int c = 0; c < 3; c++) img.data[3 * (y * img.width + x) + c] = (unsigned char)(img.data[3 * (y * img.width + x) + c] * (c == 2 ? 29 : 40) / 100);
+    if (pageFromPhoto(&img, 0, &page) == 0) {
+        PageText *texts = pageFindText(&page, &count);
+        int left = page.width, right = 0;
+        for (int i = 0; i < count; i++) { if (texts[i].box.x0 < left) left = texts[i].box.x0; if (texts[i].box.x1 > right) right = texts[i].box.x1; }
+        EXPECT(count >= 1 && right - left > 290, "text in a shadow of another colour is kept");
+        pageTextFree(texts, count);
+        pageFree(&page);
+    }
+
+    // A line of letters 10 high that drops by 12 from end to end
+    enum { LONG = 300, HIGH = 24 };
+    unsigned char *tilted = malloc(LONG * HIGH);
+    if (tilted) {
+        memset(tilted, 255, LONG * HIGH);
+        for (int x = 0; x < LONG; x++) for (int y = 0; y < 10 && x % 10 < 5; y++) tilted[(y + 1 + x * 12 / LONG) * LONG + x] = 20;
+        int levelled = levelLine(tilted, LONG, HIGH) == 0, first = HIGH, last = -1;
+        for (int i = 0; i < LONG * HIGH; i++) if (tilted[i] < 128) { if (i / LONG < first) first = i / LONG; last = i / LONG; }
+        EXPECT(levelled && last - first < 12 && last - first >= 9, "a sloping line is levelled and its letters stay whole");
+        free(tilted);
     }
 
     char word[] = "a";

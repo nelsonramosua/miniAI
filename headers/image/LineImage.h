@@ -23,6 +23,15 @@
 uint8_t* lineNormalize(uint8_t *gray, int imageWidth, int imageHeight, int *width);
 
 /**
+ * Levels a line that is higher at one end, by moving its columns. Leaves it alone if that does not make its rows
+ * clearly sharper.
+ * @param[in,out] gray  Image [rows x cols] of one line, dark on light.
+ * @param cols,rows  Its size.
+ * @return 0, or -1 if out of memory.
+ */
+int levelLine(uint8_t *gray, int cols, int rows);
+
+/**
  * Splits an image into lines of text, top to bottom and column by column. The cells of a table are read
  * across. Dots, accents and underlines stay with their line.
  * @param gray  Image, either polarity.
@@ -32,7 +41,7 @@ uint8_t* lineNormalize(uint8_t *gray, int imageWidth, int imageHeight, int *widt
  */
 GlyphBox* findTextLines(const uint8_t *gray, int width, int height, int *count);
 
-/** The same as findTextLines() for a page that is already black (0) on white (255). */
-GlyphBox* layOutInk(const uint8_t *page, int width, int height, int *count);
+/** The same as findTextLines() for a page that is already black (0) on white (255), with lines usually `usual` high (0: not known). */
+GlyphBox* layOutInk(const uint8_t *page, int width, int height, int usual, int *count);
 
 #endif // LINEIMAGE_H
