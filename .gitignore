@@ -4,6 +4,7 @@ obj/
 *.bin
 !/.github/workflows/website/demo/models/*.bin
 /.github/workflows/website/demo/miniai.js
+/.github/workflows/website/demo/pdf/
 *.d
 
 # Build outputs

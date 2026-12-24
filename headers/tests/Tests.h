@@ -41,6 +41,7 @@ int testLoneShapes(void);
 int testLineImages(void);
 int testReadLines(void);
 int testTrainLines(void);
+int testTurnedPages(void);
 
 // LanguageTests.c: known words and the language model
 int testWords(void);

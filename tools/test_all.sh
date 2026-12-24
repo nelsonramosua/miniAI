@@ -416,6 +416,7 @@ fi
 print_header "Line Reader"
 DEMO="$PROJECT_ROOT/.github/workflows/website/demo"
 run_cmd_expect_output "Reads the lines of an image" "The quick brown fox" ./miniAI recognize --json --model "$DEMO/models/ctc.bin" --image "$DEMO/examples/phrase.png"
+run_cmd_expect_output "Reads a folder of images" "== .*phrase.png ==" ./miniAI recognize --model "$DEMO/models/ctc.bin" --image "$DEMO/examples"
 
 # ============================================================================
 # 9. Error Handling Tests

@@ -216,7 +216,7 @@ static uint8_t* evenLight(const RawImage *img, int faded) {
     int block = maxI(16, side / 100);   // side of the squares in which light and paper are measured
     int cols = (width + block - 1) / block, rows = (height + block - 1) / block;
     size_t total = (size_t)width * height;
-    uint8_t *gray = convertToGrayscale((RawImage*)img), *weakest = malloc(total);
+    uint8_t *gray = convertToGrayscale(img), *weakest = malloc(total);
     uint8_t *light = NULL, *pale = NULL, *hue = NULL, *strongest = malloc(total), *paper = malloc((size_t)cols * rows);
     int ok = gray && weakest && strongest && paper;
     if (ok) {
@@ -1007,7 +1007,9 @@ static int valleyBetweenLines(const int *ink, int rows, int usual) {
  */
 static int partLines(Blob *blobs, int *kept, int *label, int *labels, int *slot, int width, int height, int usual) {
     int *ink = malloc((size_t)height * sizeof(int)), *mine = malloc(MAX_COMPONENTS * sizeof(int)), failed = !ink || !mine;
-    for (int root = 0; root < *kept && !failed; root++) {
+    int next = 0;
+    while (next < *kept && !failed) {
+        int root = next++;
         if (blobs[root].group != root) continue;
         GlyphBox box = { width, height, -1, -1 };
         for (int i = 0; i < *kept; i++) {
@@ -1063,7 +1065,7 @@ static int partLines(Blob *blobs, int *kept, int *label, int *labels, int *slot,
             if (heads[side] < 0) heads[side] = i;
             b->group = heads[side];
         }
-        root = -1;   // look again: there may be a third line
+        next = 0;   // look again: there may be a third line
     }
     free(ink);
     free(mine);

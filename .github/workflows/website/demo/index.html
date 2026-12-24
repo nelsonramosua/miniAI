@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>miniAI text reader</title>
-<meta name="claude:search" content="A page that reads the text in an image (OCR) with miniAI, a small neural network written in C that runs in the browser. Drop, paste or choose an image: every line found is marked with a yellow highlighter on the picture and written out beside it. Lower down, a feed-forward network and a CNN name a letter you draw.">
+<meta name="claude:search" content="A page that reads the text in an image (OCR) with miniAI, a small neural network written in C that runs in the browser. Drop, paste or choose an image or a PDF: every line found is marked with a yellow highlighter on the picture and written out beside it. Lower down, a feed-forward network and a CNN name a letter you draw.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap">
@@ -20,16 +20,17 @@
   <div class="head">
     <div>
       <h1>Read the text in an image</h1>
-      <p>A neural network written from scratch in C, running on your device. Drop, paste or choose a screenshot or a photo of a page; it is not uploaded.</p>
+      <p>A neural network written from scratch in C, running on your device. Drop, paste or choose a screenshot, a photo of a page or a PDF; it is not uploaded.</p>
     </div>
     <div class="tools">
-      <input id="file" type="file" accept="image/*"><label class="main" for="file">Choose image</label>
+      <input id="file" type="file" accept="image/*,application/pdf,.pdf"><label class="main" for="file">Choose image or PDF</label>
     </div>
   </div>
 
   <div class="desk">
     <section class="well" aria-label="Image">
       <div class="stage"><div id="sheet"><canvas id="canvas"></canvas><div id="marks"></div></div></div>
+      <div class="pages" id="pages" role="group" aria-label="Pages" hidden><button id="previous" type="button">Previous</button><span id="page" role="status"></span><button id="next" type="button">Next</button></div>
       <div class="strip" id="examples" role="group" aria-label="Example images"></div>
     </section>
     <section class="text" aria-label="Text found">
@@ -47,7 +48,7 @@
     </div>
     <p id="words-note">A word that is not listed becomes a listed one if that fits the image nearly as well. Your list can be .txt with one word per line, or .dic, and stays on your device. The network has only learned the letters of English and Portuguese, so words with other letters are skipped.</p>
     <p id="words-status" role="status"></p>
-    <p class="credit">English list: SCOWL, Kevin Atkinson. Portuguese list: José João de Almeida, Rui Vilela and Alberto Simões, Universidade do Minho, under GPL, LGPL or MPL. miniAI also weighs which letters usually follow each other, counted in Wikipedia and Tatoeba. <a href="words/LICENSES.txt">Licences and sources</a></p>
+    <p class="credit">English list: SCOWL, Kevin Atkinson. Portuguese list: José João de Almeida, Rui Vilela and Alberto Simões, Universidade do Minho, under GPL, LGPL or MPL. miniAI also weighs which letters usually follow each other, counted in Wikipedia and Tatoeba. <a href="words/LICENSES.txt">Licences and sources</a>. PDF pages are drawn by pdf.js, Mozilla, under <a href="pdf/LICENSE">Apache 2.0</a>.</p>
   </section>
 
   <section class="why">

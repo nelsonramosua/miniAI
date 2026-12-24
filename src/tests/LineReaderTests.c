@@ -12,6 +12,7 @@
 #include "../../headers/core/models/LineReader.h"
 #include "../../headers/utils/TextEncoding.h"
 #include "../../headers/image/Glyph.h"
+#include "../../headers/image/ImageLoader.h"
 #include "../../headers/dataset/Metrics.h"
 #include "../../headers/dataset/LineDataset.h"
 #include <stdio.h>
@@ -378,5 +379,44 @@ int testTrainLines(void) {
     unlink(file);
     rmdir(folder);
     arenaFree(perm);
+    return g_failed;
+}
+
+// A page on its side or upside down gives the same text, with places on the image as it came
+int testTurnedPages(void) {
+    suiteBegin("Pages on their side and upside down");
+    #define DEMO ".github/workflows/website/demo/"
+    Arena *perm = arenaInit(64 << 20), *scratch = arenaInit(256 << 20);
+    BaseModel *model = perm ? modelOpen(perm, DEMO "models/ctc.bin") : NULL;
+    RawImage *img = imageLoad(DEMO "examples/phrase.png");
+    int count = 0;
+    TextLine *upright = model && scratch && img ? lineReaderReadAny(model, img, scratch, &count) : NULL;
+    char *text = upright ? textLinesToText(upright, count, NULL) : NULL;
+    EXPECT(text && strstr(text, "quick brown"), "the example is read upright");
+    // How the page lies, and the turn that brings a turned page back
+    const int lies[] = { 3, 6, 8 }, back[] = { 3, 8, 6 };
+    for (int k = 0; k < 3 && text; k++) {
+        RawImage *turned = imageOriented(img, lies[k]), *again = turned ? imageOriented(turned, back[k]) : NULL;
+        EXPECT(again && memcmp(again->data, img->data, (size_t)img->width * img->height * img->channels) == 0, "turning and turning back changes nothing");
+        int found = 0;
+        TextLine *lines = turned ? lineReaderReadAny(model, turned, scratch, &found) : NULL;
+        char *read = lines ? textLinesToText(lines, found, NULL) : NULL;
+        EXPECT(read && strcmp(read, text) == 0, "a turned page gives the same text");
+        GlyphBox a = upright[0].box, b = lines && found ? lines[0].box : (GlyphBox){0}, want;
+        int w = img->width - 1, h = img->height - 1;
+        if (lies[k] == 3) want = (GlyphBox){ w - a.x1, h - a.y1, w - a.x0, h - a.y0 };
+        else if (lies[k] == 6) want = (GlyphBox){ h - a.y1, a.x0, h - a.y0, a.x1 };
+        else want = (GlyphBox){ a.y0, w - a.x1, a.y1, w - a.x0 };
+        EXPECT(b.x0 == want.x0 && b.y0 == want.y0 && b.x1 == want.x1 && b.y1 == want.y1, "with its lines where they are on the turned page");
+        free(read);
+        textLinesFree(lines, found);
+        imageFree(again);
+        imageFree(turned);
+    }
+    free(text);
+    textLinesFree(upright, count);
+    imageFree(img);
+    arenaFree(perm);
+    arenaFree(scratch);
     return g_failed;
 }

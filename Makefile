@@ -431,4 +431,17 @@ web:
 		-sEXPORTED_RUNTIME_METHODS=FS,ccall,UTF8ToString,HEAPU8
 	@echo "Browser version in $(WEB_OUT)"
 
-.PHONY: web
+# What the demo page draws PDF pages with: pdf.js by Mozilla, Apache 2.0. The version is fixed and checked.
+PDFJS = pdfjs-dist-6.5.438.tgz
+PDFJS_SHA256 = 7461aefcd27c4ef0dd76f9ca5760f09466eb6b3f934432670c12132e7b3d6faa
+PDFJS_OUT = .github/workflows/website/demo/pdf
+web-pdf:
+	mkdir -p dist/pdfjs $(PDFJS_OUT)/wasm
+	curl -sSfL --retry 3 https://registry.npmjs.org/pdfjs-dist/-/$(PDFJS) -o dist/$(PDFJS)
+	echo "$(PDFJS_SHA256)  dist/$(PDFJS)" | shasum -a 256 -c -
+	tar -xzf dist/$(PDFJS) -C dist/pdfjs
+	cp dist/pdfjs/package/legacy/build/pdf.min.mjs dist/pdfjs/package/legacy/build/pdf.worker.min.mjs dist/pdfjs/package/LICENSE $(PDFJS_OUT)
+	cp $(addprefix dist/pdfjs/package/wasm/,jbig2.wasm openjpeg.wasm qcms_bg.wasm LICENSE_*) $(PDFJS_OUT)/wasm
+	cp -R dist/pdfjs/package/standard_fonts $(PDFJS_OUT)
+
+.PHONY: web web-pdf

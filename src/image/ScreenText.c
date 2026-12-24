@@ -383,13 +383,14 @@ int orderPieces(TextPiece *pieces, int n, int width, int height) {
         int x = (b.x0 + b.x1) / 2, y = (b.y0 + b.y1) / 2, area = 0;
         while (area < count && !(x >= areas[area].x0 && x <= areas[area].x1 && y >= areas[area].y0 && y <= areas[area].y1)) area++;
         int row = y;
-        for (int k = 0; k < n; k++) {   // the leftmost piece at this height names the line
-            GlyphBox o = pieces[k].box;
+        int k = 0;
+        while (k < n) {   // the leftmost piece at this height names the line
+            GlyphBox o = pieces[k++].box;
             int inside = (o.x0 + o.x1) / 2 >= (area < count ? areas[area].x0 : 0) && (o.x0 + o.x1) / 2 <= (area < count ? areas[area].x1 : width);
             if (inside && o.x0 < b.x0 && (minI(o.y1, b.y1) - maxI(o.y0, b.y0) + 1) * 3 >= 2 * minI(o.y1 - o.y0 + 1, b.y1 - b.y0 + 1)) {
                 b = o;
                 row = (o.y0 + o.y1) / 2;
-                k = -1;
+                k = 0;   // look again from there
             }
         }
         pieces[i].line = area * height + row;

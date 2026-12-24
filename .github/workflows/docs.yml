@@ -39,6 +39,9 @@ jobs:
     - name: Build the browser version
       run: docker run --rm -v "$PWD:/src" -w /src emscripten/emsdk:7.0.5 make web
 
+    - name: Get what draws PDF pages
+      run: make web-pdf
+
     - name: Assemble site
       run: |
         mkdir -p _site_build/_layouts

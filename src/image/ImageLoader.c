@@ -45,28 +45,21 @@ static int jpegOrientation(const char *filename) {
     return found;
 }
 
-/**
- * Turns an image upright.
- * @param img  Its pixels are replaced.
- * @param orientation  From jpegOrientation().
- * @return 0, or -1 if out of memory.
- */
-static int turnUpright(RawImage *img, int orientation) {
+RawImage* imageOriented(const RawImage *img, int orientation) {
     int w = img->width, h = img->height, c = img->channels, swap = orientation >= 5;
     int outW = swap ? h : w, outH = swap ? w : h;
-    if (orientation == 1) return 0;
+    RawImage *turned = malloc(sizeof(RawImage));
     uint8_t *out = malloc((size_t)w * (size_t)h * (size_t)c);
-    if (!out) return -1;
+    if (!turned || !out) { free(turned); free(out); return NULL; }
     for (int y = 0; y < outH; y++)
         for (int x = 0; x < outW; x++) {
-            int u = swap ? y : x, v = swap ? x : y;   // where it is in the file
+            int u = swap ? y : x, v = swap ? x : y;   // where it is in the image given
             if (orientation == 2 || orientation == 3 || orientation == 7 || orientation == 8) u = w - 1 - u;
             if (orientation == 3 || orientation == 4 || orientation == 6 || orientation == 7) v = h - 1 - v;
             memcpy(out + ((size_t)y * outW + x) * c, img->data + ((size_t)v * w + u) * c, (size_t)c);
         }
-    stbi_image_free(img->data);
-    *img = (RawImage){ .width = outW, .height = outH, .channels = c, .data = out };
-    return 0;
+    *turned = (RawImage){ .width = outW, .height = outH, .channels = c, .data = out };
+    return turned;
 }
 
 /** Lays an image with transparent parts on white, or on black if what it shows is light. */
@@ -97,10 +90,12 @@ RawImage* imageLoad(const char *filename) {
 
     img->data = stbi_load(filename, &img->width, &img->height, &img->channels, 0);   // 0: as many channels as the file has
     if (!img->data) { fprintf(stderr, "Error loading image: %s\n", filename); free(img); return NULL; }
-    if (turnUpright(img, jpegOrientation(filename)) != 0) {
-        fprintf(stderr, "Error: not enough memory to turn %s upright\n", filename);
+    int orientation = jpegOrientation(filename);
+    if (orientation != 1) {
+        RawImage *upright = imageOriented(img, orientation);
         imageFree(img);
-        return NULL;
+        if (!upright) { fprintf(stderr, "Error: not enough memory to turn %s upright\n", filename); return NULL; }
+        img = upright;
     }
     removeTransparency(img);
     return img;

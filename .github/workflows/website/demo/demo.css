@@ -17,13 +17,14 @@ h1 { font-size: 28px; line-height: 1.15; font-weight: 600; letter-spacing: -.02e
 :focus-visible, #file:focus-visible + .main { outline: 2px solid var(--text); outline-offset: 2px }
 
 .desk { display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 30%); grid-template-rows: minmax(0, 1fr); gap: 12px; height: clamp(520px, calc(100vh - 168px), 900px) }
-.well { background: var(--well); border-radius: 8px; display: grid; grid-template-rows: minmax(0, 1fr) auto }
+.well { background: var(--well); border-radius: 8px; display: grid; grid-template-rows: minmax(0, 1fr) auto auto }
 .stage { overflow: auto; display: grid; padding: 20px } #sheet { position: relative; margin: auto; width: fit-content; max-width: 100% } #sheet canvas { display: block; max-width: 100%; height: auto }
 .tall #sheet { max-width: min(100%, 760px) }
 #marks canvas, .shot canvas.part { position: absolute; border-radius: 3px 9px 4px 8px; clip-path: inset(0 100% 0 0); animation: stroke .32s cubic-bezier(.3, 0, .3, 1) forwards; animation-delay: var(--wait, 0s); transition: opacity .12s; max-width: none }
 #marks .bent { border-radius: 0 }
 @keyframes stroke { to { clip-path: inset(0) } }
 #marks.pick canvas { opacity: .18 } #marks.pick canvas.on { opacity: 1 }
+.pages { display: flex; justify-content: center; align-items: center; gap: 14px; padding: 0 20px 14px; font-variant-numeric: tabular-nums } .pages[hidden] { display: none }
 .strip { display: flex; gap: 10px; padding: 0 20px 16px; overflow-x: auto }
 .strip button { display: flex; align-items: center; gap: 10px; padding: 5px 14px 5px 5px; min-height: 52px; flex: none; border-color: transparent } .strip img { width: 60px; height: 40px; object-fit: cover; object-position: 0 0; border-radius: 3px; display: block } .strip [aria-pressed=true] { border-color: var(--text) }
 .text { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; display: grid; grid-template-rows: auto minmax(0, 1fr) } .bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 12px 12px 18px } .bar h2 { font-size: 16px; letter-spacing: 0; font-weight: 500 }
@@ -43,10 +44,10 @@ figcaption { padding: 12px 2px 0; display: grid; gap: 2px } figcaption b { font-
 article { display: grid; grid-template-columns: 200px 1fr; gap: 14px 20px; align-content: start } article h3, article p { grid-column: 1 / -1 } article p { align-self: end } .seen { width: 100%; image-rendering: pixelated; border-radius: 4px; background: #fff; aspect-ratio: 1 }
 .guesses { display: grid; gap: 8px; align-content: start } .guesses li { display: grid; grid-template-columns: 34px 1fr; align-items: center; font-variant-numeric: tabular-nums; color: var(--muted) } .guesses b { font-size: 22px; line-height: 1.2; font-weight: 500 } .guesses li:first-child { color: var(--text) } .guesses li:first-child b { font-size: 46px; line-height: 1.1 } .guesses li:first-child { grid-template-columns: 52px 1fr }
 .letters .note { margin: 14px 0 64px; font-size: 14px; color: var(--muted) }
-body.drop::after { content: "Drop the image to read it"; position: fixed; inset: 0; display: grid; place-items: center; font-size: 28px; font-weight: 600; background: var(--marker); color: #0a0a0a; z-index: 2 }
+body.drop::after { content: "Drop it to read it"; position: fixed; inset: 0; display: grid; place-items: center; font-size: 28px; font-weight: 600; background: var(--marker); color: #0a0a0a; z-index: 2 }
 
 @media (max-width: 1000px) { .bench { grid-template-columns: 1fr 1fr } .pad { grid-column: 1 / -1; display: grid; grid-template-columns: 240px 1fr; gap: 20px } .row { flex-wrap: wrap; align-content: start; margin: 0 } }
 @media (max-width: 1000px) { article { grid-template-columns: 130px 1fr } }
-@media (max-width: 820px) { .lead { grid-template-columns: minmax(0, 1fr) } header, main { padding-inline: 16px } .head { display: block } .tools { margin-top: 12px; justify-content: space-between; flex-direction: row-reverse } .desk { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; height: auto } .stage { padding: 12px; max-height: 62vh } .strip { padding: 0 12px 12px } .text { min-height: 240px } #lines { max-height: 60vh } #lines button { min-height: 44px } #copy, #clear, #typed { min-height: 44px } .words { grid-template-columns: minmax(0, 1fr) } .add { padding: 10px 14px } .why, .letters { padding-top: 72px } .pair { grid-template-columns: minmax(0, 1fr); gap: 28px } }
+@media (max-width: 820px) { .lead { grid-template-columns: minmax(0, 1fr) } header, main { padding-inline: 16px } .head { display: block } .tools { margin-top: 12px; justify-content: space-between; flex-direction: row-reverse } .desk { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; height: auto } .stage { padding: 12px; max-height: 62vh } .strip { padding: 0 12px 12px } .text { min-height: 240px } #lines { max-height: 60vh } #lines button { min-height: 44px } #copy, #clear, #typed, .pages button { min-height: 44px } .words { grid-template-columns: minmax(0, 1fr) } .add { padding: 10px 14px } .why, .letters { padding-top: 72px } .pair { grid-template-columns: minmax(0, 1fr); gap: 28px } }
 @media (max-width: 640px) { h1 { font-size: 24px } .bench { grid-template-columns: minmax(0, 1fr) } .pad { display: block } .row { margin-top: 12px } article { grid-template-columns: 120px 1fr } }
 @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important } #marks canvas, .shot canvas.part { clip-path: none } }
