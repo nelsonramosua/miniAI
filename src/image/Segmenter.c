@@ -7,6 +7,7 @@
 #include "../../headers/image/Glyph.h"
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
 #include <stdio.h>
 #include <math.h>
 
@@ -202,12 +203,12 @@ int charSequenceAddNewline(CharSequence *seq) {
     return 0;
 }
 
-int charSequenceIsSpace(CharSequence *seq, int idx) {
+int charSequenceIsSpace(const CharSequence *seq, int idx) {
     if (!seq || idx < 0 || idx >= seq->count) return 0;
     return seq->types[idx] == SEG_TOKEN_SPACE;
 }
 
-int charSequenceIsNewline(CharSequence *seq, int idx) {
+int charSequenceIsNewline(const CharSequence *seq, int idx) {
     if (!seq || idx < 0 || idx >= seq->count) return 0;
     return seq->types[idx] == SEG_TOKEN_NEWLINE;
 }
@@ -455,227 +456,146 @@ static void mergeDiacritics(Component *comps, int *count) {
     *count = n;
 }
 
+/** A list of components that grows. */
+typedef struct {
+    Component *items;  ///< malloc'd
+    int count;         ///< How many there are
+    int capacity;      ///< How many fit
+} ComponentList;
+
+/** Adds a component to a list. @return 0, or -1 if out of memory. */
+static int listAdd(ComponentList *list, Component c) {
+    if (list->count >= list->capacity) {
+        Component *grown = realloc(list->items, (size_t)list->capacity * 2 * sizeof(Component));
+        if (!grown) return -1;
+        list->items = grown;
+        list->capacity *= 2;
+    }
+    list->items[list->count++] = c;
+    return 0;
+}
+
+/** Order of two ints, for qsort(). */
+static int compareInts(const void *a, const void *b) {
+    int x = *(const int*)a, y = *(const int*)b;
+    return (x > y) - (x < y);
+}
+
+/** Median width of the components that are shaped like one letter; 0 if there are none or memory runs out. */
+static int medianLetterWidth(const Component *comps, int n, int medianH) {
+    int *widths = malloc((size_t)n * sizeof(int)), count = 0;
+    if (!widths) return 0;
+    for (int i = 0; i < n; i++) {
+        int w = comps[i].x1 - comps[i].x0 + 1, h = comps[i].y1 - comps[i].y0 + 1;
+        if (h >= medianH / 2 && w <= h * 2) widths[count++] = w;
+    }
+    qsort(widths, (size_t)count, sizeof(int), compareInts);
+    int median = count ? widths[count / 2] : 0;
+    free(widths);
+    return median;
+}
+
+/**
+ * Finds the column with the least ink between two others.
+ * @param bin  Ink mask [? x imgW].
+ * @param imgW  Its width.
+ * @param c  Component; its rows are looked at.
+ * @param from,to  First and last column, inside the image.
+ * @param[in,out] least  Ink of the column; only one with less than this is taken.
+ * @return The column, or -1.
+ */
+static int emptiestColumn(const uint8_t *bin, int imgW, const Component *c, int from, int to, int *least) {
+    int best = -1;
+    for (int x = from; x <= to; x++) {
+        int ink = 0;
+        for (int y = c->y0; y <= c->y1; y++) ink += bin[y * imgW + x] != 0;
+        if (ink < *least) { *least = ink; best = x; }
+    }
+    return best;
+}
+
+/**
+ * Adds a component as two letters, if there is a clear gap near its middle, or else whole: it may be a W or M.
+ * @param[in,out] list  Where to add it.
+ * @param c  Component.
+ * @param bin,imgW  Ink mask and its width.
+ * @param mostInk  Most ink that a gap may have.
+ * @return 0, or -1 if out of memory.
+ */
+static int addAsTwo(ComponentList *list, Component c, const uint8_t *bin, int imgW, int mostInk) {
+    int w = c.x1 - c.x0 + 1, ink = c.y1 - c.y0 + 1;
+    int cut = emptiestColumn(bin, imgW, &c, c.x0 + w / 3, c.x0 + w * 2 / 3, &ink);
+    if (cut < 0 || ink > mostInk) return listAdd(list, c);
+    Component left = { .x0 = c.x0, .y0 = c.y0, .x1 = cut, .y1 = c.y1, .area = c.area / 2, .lineId = -1 }, right = left;
+    right.x0 = cut + 1;
+    right.x1 = c.x1;
+    return listAdd(list, left) != 0 || listAdd(list, right) != 0 ? -1 : 0;
+}
+
+/**
+ * Adds a component as three or more letters of about the same width, cut where there is least ink.
+ * @param[in,out] list  Where to add them.
+ * @param c  Component.
+ * @param parts  Number of letters.
+ * @param bin,imgW  Ink mask and its width.
+ * @return 0, or -1 if out of memory.
+ */
+static int addAsMany(ComponentList *list, Component c, int parts, const uint8_t *bin, int imgW) {
+    int partWidth = (c.x1 - c.x0 + 1) / parts, left = c.x0;
+    for (int p = 0; p < parts; p++) {
+        int right = c.x1;
+        if (p < parts - 1) {
+            int even = c.x0 + (p + 1) * partWidth - 1, least = INT_MAX;
+            right = emptiestColumn(bin, imgW, &c, maxInt(even - partWidth / 4, left + 2), minInt(even + partWidth / 4, c.x1 - 2), &least);
+            if (right < 0) right = even;
+        }
+        // The box of the ink between the cuts
+        Component part = { .x0 = right, .y0 = c.y1, .x1 = left, .y1 = c.y0, .area = 0, .lineId = -1 };
+        for (int y = c.y0; y <= c.y1; y++)
+            for (int x = left; x <= right; x++) {
+                if (!bin[y * imgW + x]) continue;
+                part.x0 = minInt(part.x0, x);
+                part.x1 = maxInt(part.x1, x);
+                part.y0 = minInt(part.y0, y);
+                part.y1 = maxInt(part.y1, y);
+                part.area++;
+            }
+        if (part.area > 0 && listAdd(list, part) != 0) return -1;
+        left = right + 1;
+    }
+    return 0;
+}
+
 /**
  * Splits components that are too wide (likely merged touching characters).
- * @param comps  Components, malloc'd. Freed if a new array is returned.
+ * @param comps  Components, malloc'd, inside the image. Freed if a new array is returned.
  * @param[in,out] count  How many there are.
  * @param bin  Ink mask.
- * @param imgW,imgH  Its size.
+ * @param imgW  Its width.
  * @return The new components, or `comps` unchanged if there is nothing to go by or memory runs out.
  */
-static Component* splitWideComponents(Component *comps, int *count, const uint8_t *bin, int imgW, int imgH) {
+static Component* splitWideComponents(Component *comps, int *count, const uint8_t *bin, int imgW) {
     int n = *count;
     if (n <= 0) return comps;
-
     int medianH = medianComponentHeight(comps, n);
     if (medianH < 5) medianH = 12;
+    int medianW = medianLetterWidth(comps, n, medianH);
+    if (medianW == 0) return comps;
+    int minWidth = maxInt(medianW * 3 / 2, medianH * 3 / 4);   // narrower ones are kept whole
 
-    // Estimate median width from components with normal aspect ratio
-    int *widths = (int*)malloc((size_t)n * sizeof(int));
-    if (!widths) return comps;
-    int wCount = 0;
-    for (int i = 0; i < n; i++) {
-        int w = comps[i].x1 - comps[i].x0 + 1;
-        int h = comps[i].y1 - comps[i].y0 + 1;
-        // Only consider components with reasonable aspect ratio
-        if (h >= medianH / 2 && w <= h * 2) {
-            widths[wCount++] = w;
-        }
+    ComponentList list = { .items = malloc((size_t)(n + 64) * sizeof(Component)), .capacity = n + 64 };
+    int failed = !list.items;
+    for (int i = 0; i < n && !failed; i++) {
+        int w = comps[i].x1 - comps[i].x0 + 1, h = comps[i].y1 - comps[i].y0 + 1;
+        int parts = (w + medianW / 2) / medianW;
+        if (parts < 2 || w < minWidth || h < medianH / 2) failed = listAdd(&list, comps[i]) != 0;
+        else if (parts == 2) failed = addAsTwo(&list, comps[i], bin, imgW, medianH / 16) != 0;
+        else failed = addAsMany(&list, comps[i], parts, bin, imgW) != 0;
     }
-    if (wCount == 0) {
-        free(widths);
-        return comps;
-    }
-    // Sort to find median
-    for (int i = 0; i < wCount - 1; i++) {
-        for (int j = i + 1; j < wCount; j++) {
-            if (widths[j] < widths[i]) {
-                int t = widths[i];
-                widths[i] = widths[j];
-                widths[j] = t;
-            }
-        }
-    }
-    int medianW = widths[wCount / 2];
-    free(widths);
-
-    // Only split components that are significantly wider than normal
-    // and have a clear ink valley between parts
-    int minWidthForSplit = maxInt(medianW * 3 / 2, medianH * 3 / 4);  // ~1.5× medianW
-
-    int cap = n + 64;  // Room for splits
-    Component *newComps = (Component*)malloc((size_t)cap * sizeof(Component));
-    if (!newComps) return comps;
-    int newCount = 0;
-
-    for (int i = 0; i < n; i++) {
-        int w = comps[i].x1 - comps[i].x0 + 1;
-        int h = comps[i].y1 - comps[i].y0 + 1;
-
-        // Determine number of expected parts based on width vs medianW
-        int numParts = (w + medianW / 2) / medianW;
-        if (numParts < 2 || w < minWidthForSplit || h < medianH / 2) {
-            // Keep as-is (single char or too short)
-            if (newCount >= cap) {
-                cap *= 2;
-                Component *tmp = (Component*)realloc(newComps, (size_t)cap * sizeof(Component));
-                if (!tmp) { free(newComps); return comps; }
-                newComps = tmp;
-            }
-            newComps[newCount++] = comps[i];
-            continue;
-        }
-
-        // Try to find valleys - only split if a clear valley exists
-        int x0 = comps[i].x0;
-        int y0 = comps[i].y0;
-        int y1 = comps[i].y1;
-        
-        // For 2 parts, search for a single valley near the middle
-        if (numParts == 2) {
-            int searchStart = x0 + w / 3;
-            int searchEnd = x0 + w * 2 / 3;
-            
-            int bestCut = -1;
-            int bestInk = h;  // Maximum possible ink in a column
-            int avgInk = 0;
-            
-            // Calculate average ink density first
-            for (int cx = searchStart; cx <= searchEnd; cx++) {
-                int ink = 0;
-                for (int cy = y0; cy <= y1; cy++) {
-                    if (cx >= 0 && cx < imgW && cy >= 0 && cy < imgH) {
-                        ink += bin[cy * imgW + cx] ? 1 : 0;
-                    }
-                }
-                avgInk += ink;
-                if (ink < bestInk) {
-                    bestInk = ink;
-                    bestCut = cx;
-                }
-            }
-            avgInk = (searchEnd > searchStart) ? avgInk / (searchEnd - searchStart + 1) : h;
-            
-            // Only split if the valley has near-zero ink (clear gap between chars)
-            // This prevents splitting wide letters like W, M
-            if (bestCut >= 0 && bestInk <= medianH / 16) {
-                // Split at bestCut
-                // Left part
-                if (newCount >= cap) {
-                    cap *= 2;
-                    Component *tmp = (Component*)realloc(newComps, (size_t)cap * sizeof(Component));
-                    if (!tmp) { free(newComps); return comps; }
-                    newComps = tmp;
-                }
-                newComps[newCount].x0 = x0;
-                newComps[newCount].y0 = y0;
-                newComps[newCount].x1 = bestCut;
-                newComps[newCount].y1 = y1;
-                newComps[newCount].area = comps[i].area / 2;
-                newComps[newCount].lineId = -1;
-                newCount++;
-                
-                // Right part
-                if (newCount >= cap) {
-                    cap *= 2;
-                    Component *tmp = (Component*)realloc(newComps, (size_t)cap * sizeof(Component));
-                    if (!tmp) { free(newComps); return comps; }
-                    newComps = tmp;
-                }
-                newComps[newCount].x0 = bestCut + 1;
-                newComps[newCount].y0 = y0;
-                newComps[newCount].x1 = comps[i].x1;
-                newComps[newCount].y1 = y1;
-                newComps[newCount].area = comps[i].area / 2;
-                newComps[newCount].lineId = -1;
-                newCount++;
-            } else {
-                // No clear valley - keep as single component (might be 'W', 'M', etc.)
-                if (newCount >= cap) {
-                    cap *= 2;
-                    Component *tmp = (Component*)realloc(newComps, (size_t)cap * sizeof(Component));
-                    if (!tmp) { free(newComps); return comps; }
-                    newComps = tmp;
-                }
-                newComps[newCount++] = comps[i];
-            }
-            continue;
-        }
-
-        // For 3+ parts, fall back to simpler splitting
-        int partWidth = w / numParts;
-        int px0 = comps[i].x0;
-        int py0 = comps[i].y0;
-        int py1 = comps[i].y1;
-
-        int leftBound = px0;
-        for (int p = 0; p < numParts; p++) {
-            int rightBound = (p == numParts - 1) ? comps[i].x1 : px0 + (p + 1) * partWidth - 1;
-
-            // Find best cut point in the boundary region (look for minimum ink)
-            if (p < numParts - 1) {
-                int searchStart = rightBound - partWidth / 4;
-                int searchEnd = rightBound + partWidth / 4;
-                searchStart = maxInt(searchStart, leftBound + 2);
-                searchEnd = minInt(searchEnd, comps[i].x1 - 2);
-
-                int bestCut = rightBound;
-                int bestInk = 999999;
-                for (int cx = searchStart; cx <= searchEnd; cx++) {
-                    int ink = 0;
-                    for (int cy = py0; cy <= py1; cy++) {
-                        if (cx >= 0 && cx < imgW && cy >= 0 && cy < imgH) {
-                            ink += bin[cy * imgW + cx] ? 1 : 0;
-                        }
-                    }
-                    if (ink < bestInk) {
-                        bestInk = ink;
-                        bestCut = cx;
-                    }
-                }
-                rightBound = bestCut;
-            }
-
-            // Calculate actual bounds by scanning for ink
-            int actualX0 = rightBound, actualX1 = leftBound;
-            int actualY0 = py1, actualY1 = py0;
-            int area = 0;
-            for (int cy = py0; cy <= py1; cy++) {
-                for (int cx = leftBound; cx <= rightBound; cx++) {
-                    if (cx >= 0 && cx < imgW && cy >= 0 && cy < imgH && bin[cy * imgW + cx]) {
-                        if (cx < actualX0) actualX0 = cx;
-                        if (cx > actualX1) actualX1 = cx;
-                        if (cy < actualY0) actualY0 = cy;
-                        if (cy > actualY1) actualY1 = cy;
-                        area++;
-                    }
-                }
-            }
-
-            if (area > 0 && actualX1 >= actualX0) {
-                if (newCount >= cap) {
-                    cap *= 2;
-                    Component *tmp = (Component*)realloc(newComps, (size_t)cap * sizeof(Component));
-                    if (!tmp) { free(newComps); return comps; }
-                    newComps = tmp;
-                }
-                newComps[newCount].x0 = actualX0;
-                newComps[newCount].y0 = actualY0;
-                newComps[newCount].x1 = actualX1;
-                newComps[newCount].y1 = actualY1;
-                newComps[newCount].area = area;
-                newComps[newCount].lineId = -1;
-                newCount++;
-            }
-
-            // Next part starts after cut
-            leftBound = rightBound + 1;
-        }
-    }
-
+    if (failed) { free(list.items); return comps; }
     free(comps);
-    *count = newCount;
-    return newComps;
+    *count = list.count;
+    return list.items;
 }
 
 /**
@@ -832,139 +752,116 @@ static uint8_t* enlarge(const uint8_t *gray, int width, int height, int factor) 
     return out;
 }
 
+/** An image whose text is dark on light, and where its ink is. */
+typedef struct {
+    uint8_t *gray, /**< [height x width] */ *bin;  ///< Ink mask of the same size
+    int width, /**< In pixels */ height;  ///< In pixels
+    uint8_t threshold;  ///< Darker than this is ink
+} InkImage;
+
+/**
+ * Finds the ink of an image, without specks.
+ * @return 0, or -1 if out of memory. Free `gray` and `bin` in either case.
+ */
+static int findInk(const RawImage *img, InkImage *ink) {
+    int total = img->width * img->height;
+    *ink = (InkImage){ .gray = convertToGrayscale(img), .width = img->width, .height = img->height };
+    if (!ink->gray) return -1;
+    // Everything below assumes dark text on a light background
+    if (!isDarkOnLight(ink->gray, ink->width, ink->height)) invertGray(ink->gray, total);
+    stretchPaper(ink->gray, total, calculateOtsuThreshold(ink->gray, total));
+    ink->threshold = calculateOtsuThreshold(ink->gray, total);
+    ink->bin = buildBinaryMask(ink->gray, ink->width, ink->height, ink->threshold);
+    if (!ink->bin) return -1;
+    despeckleBinary(ink->bin, ink->width, ink->height);
+    return 0;
+}
+
+/** Enlarges an image whose letters are so small that they touch or break at whole pixels. */
+static void enlargeSmallText(InkImage *ink, int textHeight) {
+    int factor = textHeight > 0 && textHeight < SMALL_TEXT ? minInt(4, (SMALL_TEXT + textHeight - 1) / textHeight) : 1;
+    if (factor <= 1 || (long)ink->width * ink->height * factor * factor >= 100000000L) return;
+    uint8_t *gray = enlarge(ink->gray, ink->width, ink->height, factor);
+    uint8_t *bin = gray ? buildBinaryMask(gray, ink->width * factor, ink->height * factor, ink->threshold) : NULL;
+    if (!bin) { free(gray); return; }
+    free(ink->gray);
+    free(ink->bin);
+    *ink = (InkImage){ gray, bin, ink->width * factor, ink->height * factor, ink->threshold };
+}
+
+/**
+ * Finds the shapes of an image, one per letter. Erases underlines, and enlarges small text.
+ * @return The shapes, to free(), or NULL if there are none or memory runs out.
+ */
+static Component* findLetters(InkImage *ink, int *count) {
+    Component *comps = findComponents(ink->bin, ink->width, ink->height, count);
+    if (comps && *count > 0) {
+        int textHeight = medianComponentHeight(comps, *count);
+        removeUnderlines(ink->bin, ink->gray, ink->width, ink->height, textHeight);
+        enlargeSmallText(ink, textHeight);
+        free(comps);
+        comps = findComponents(ink->bin, ink->width, ink->height, count);
+    }
+    if (!comps || *count == 0) { free(comps); return NULL; }
+    mergeDiacritics(comps, count);
+    return splitWideComponents(comps, count, ink->bin, ink->width);
+}
+
+/** An empty sequence, to free with freeCharSequence(), or NULL if out of memory. */
+static CharSequence* newSequence(int charSize) {
+    CharSequence *seq = calloc(1, sizeof(CharSequence));
+    if (!seq) return NULL;
+    seq->chars = malloc((size_t)INITIAL_CAPACITY * sizeof(float*));
+    seq->types = malloc((size_t)INITIAL_CAPACITY * sizeof(unsigned char));
+    seq->boxes = malloc((size_t)INITIAL_CAPACITY * sizeof(GlyphBox));
+    seq->capacity = INITIAL_CAPACITY;
+    seq->charSize = charSize;
+    if (seq->chars && seq->types && seq->boxes) return seq;
+    freeCharSequence(seq);
+    return NULL;
+}
+
+/** Adds the letters of a line as the network takes them, with the spaces between them. */
+static void addLine(CharSequence *seq, Line *line, Component *comps, const InkImage *ink, SegmenterConfig cfg) {
+    sortLineIndices(line->indices, line->count, comps);
+    int spaceThreshold = cfg.spaceThreshold > 0 ? cfg.spaceThreshold : computeSpaceThreshold(comps, line);
+    for (int i = 0; i < line->count; i++) {
+        const Component *c = &comps[line->indices[i]];
+        if (i > 0 && c->x0 - comps[line->indices[i - 1]].x1 - 1 > spaceThreshold) charSequenceAddSpace(seq);
+        GlyphBox box = { c->x0, c->y0, c->x1, c->y1 };
+        float *glyph = glyphNormalize(ink->gray, ink->width, box, ink->threshold, cfg.targetSize);
+        if (glyph && charSequenceAddChar(seq, glyph, seq->charSize, box) != 0) free(glyph);
+    }
+}
+
 CharSequence* segmentPhrase(RawImage *img, SegmenterConfig cfg) {
     if (!img || !img->data) {
         fprintf(stderr, "Error: Invalid image passed to segmentPhrase\n");
         return NULL;
     }
+    InkImage ink;
+    Component *comps = NULL;
+    Line *lines = NULL;
+    CharSequence *seq = NULL;
+    int count = 0, lineCount = 0;
+    if (findInk(img, &ink) != 0) goto cleanup;
+    comps = findLetters(&ink, &count);
+    if (!comps) { fprintf(stderr, "Warning: No components found in image\n"); goto cleanup; }
+    lines = assignLines(comps, count, &lineCount);
+    if (!lines || lineCount == 0) { fprintf(stderr, "Warning: No text lines found in image\n"); goto cleanup; }
 
-    int width = img->width, height = img->height;
-    uint8_t *gray = convertToGrayscale(img);
-    if (!gray) return NULL;
-
-    // Everything below assumes dark text on a light background
-    if (!isDarkOnLight(gray, width, height)) invertGray(gray, width * height);
-    int total = width * height;
-    stretchPaper(gray, total, calculateOtsuThreshold(gray, total));
-    uint8_t threshold = calculateOtsuThreshold(gray, total);
-    // Ink, without specks and underlines
-    uint8_t *bin = buildBinaryMask(gray, width, height, threshold);
-    if (!bin) {
-        free(gray);
-        return NULL;
+    seq = newSequence(cfg.targetSize * cfg.targetSize);
+    for (int i = 0; seq && i < lineCount; i++) {
+        addLine(seq, &lines[i], comps, &ink, cfg);
+        if (i < lineCount - 1) charSequenceAddNewline(seq);
     }
+    if (seq && seq->count == 0) { freeCharSequence(seq); seq = NULL; }
 
-    despeckleBinary(bin, width, height);
-
-    int compCount = 0;
-    Component *comps = findComponents(bin, width, height, &compCount);
-    if (comps && compCount > 0) {
-        int textHeight = medianComponentHeight(comps, compCount);
-        removeUnderlines(bin, gray, width, height, textHeight);
-
-        // Small letters touch or break at whole pixels: enlarge them and look again
-        int factor = textHeight > 0 && textHeight < SMALL_TEXT ? minInt(4, (SMALL_TEXT + textHeight - 1) / textHeight) : 1;
-        if (factor > 1 && (long)width * height * factor * factor < 100000000L) {
-            uint8_t *large = enlarge(gray, width, height, factor);
-            uint8_t *largeBin = large ? buildBinaryMask(large, width * factor, height * factor, threshold) : NULL;
-            if (largeBin) {
-                free(gray);
-                free(bin);
-                gray = large;
-                bin = largeBin;
-                width *= factor;
-                height *= factor;
-            } else free(large);
-        }
-        free(comps);
-        comps = findComponents(bin, width, height, &compCount);
-    }
-    if (!comps || compCount == 0) {
-        fprintf(stderr, "Warning: No components found in image\n");
-        free(comps);
-        free(bin);
-        free(gray);
-        return NULL;
-    }
-
-    // One shape per letter, then letters to lines
-    mergeDiacritics(comps, &compCount);
-    comps = splitWideComponents(comps, &compCount, bin, width, height);
-
-    int lineCount = 0;
-    Line *lines = assignLines(comps, compCount, &lineCount);
-    if (!lines || lineCount == 0) {
-        fprintf(stderr, "Warning: No text lines found in image\n");
-        free(lines);
-        free(comps);
-        free(bin);
-        free(gray);
-        return NULL;
-    }
-
-    CharSequence *seq = (CharSequence*)malloc(sizeof(CharSequence));
-    if (!seq) {
-        for (int i = 0; i < lineCount; i++) free(lines[i].indices);
-        free(lines);
-        free(comps);
-        free(bin);
-        free(gray);
-        return NULL;
-    }
-
-    seq->chars = (float**)malloc((size_t)INITIAL_CAPACITY * sizeof(float*));
-    seq->types = (unsigned char*)malloc((size_t)INITIAL_CAPACITY * sizeof(unsigned char));
-    seq->boxes = (GlyphBox*)malloc((size_t)INITIAL_CAPACITY * sizeof(GlyphBox));
-    if (!seq->chars || !seq->types || !seq->boxes) {
-        free(seq->chars);
-        free(seq->types);
-        free(seq->boxes);
-        free(seq);
-        for (int i = 0; i < lineCount; i++) free(lines[i].indices);
-        free(lines);
-        free(comps);
-        free(bin);
-        free(gray);
-        return NULL;
-    }
-
-    // Every letter as the network takes it, with the spaces and line breaks between them
-    seq->count = 0;
-    seq->capacity = INITIAL_CAPACITY;
-    seq->charSize = cfg.targetSize * cfg.targetSize;
-
-    for (int li = 0; li < lineCount; li++) {
-        sortLineIndices(lines[li].indices, lines[li].count, comps);
-
-        int spaceThreshold = cfg.spaceThreshold > 0 ? cfg.spaceThreshold : computeSpaceThreshold(comps, &lines[li]);
-
-        for (int i = 0; i < lines[li].count; i++) {
-            int idx = lines[li].indices[i];
-            if (i > 0) {
-                Component prev = comps[lines[li].indices[i - 1]];
-                Component cur = comps[idx];
-                int gap = cur.x0 - prev.x1 - 1;
-                if (gap > spaceThreshold) charSequenceAddSpace(seq);
-            }
-
-            GlyphBox box = { comps[idx].x0, comps[idx].y0, comps[idx].x1, comps[idx].y1 };
-            float *charData = glyphNormalize(gray, width, box, threshold, cfg.targetSize);
-            if (charData && charSequenceAddChar(seq, charData, cfg.targetSize * cfg.targetSize, box) != 0) free(charData);
-        }
-
-        if (li < lineCount - 1) charSequenceAddNewline(seq);
-    }
-
-    for (int i = 0; i < lineCount; i++) free(lines[i].indices);
+cleanup:
+    for (int i = 0; lines && i < lineCount; i++) free(lines[i].indices);
     free(lines);
     free(comps);
-    free(bin);
-    free(gray);
-
-    if (seq->count == 0) {
-        freeCharSequence(seq);
-        return NULL;
-    }
-
+    free(ink.bin);
+    free(ink.gray);
     return seq;
 }

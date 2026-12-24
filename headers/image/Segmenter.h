@@ -69,10 +69,10 @@ int charSequenceAddSpace(CharSequence *seq);
 int charSequenceAddNewline(CharSequence *seq);
 
 /** Checks if an entry is a space. 0 if idx is out of range. */
-int charSequenceIsSpace(CharSequence *seq, int idx);
+int charSequenceIsSpace(const CharSequence *seq, int idx);
 
 /** Checks if an entry is a newline. 0 if idx is out of range. */
-int charSequenceIsNewline(CharSequence *seq, int idx);
+int charSequenceIsNewline(const CharSequence *seq, int idx);
 
 /**
  * Adds a character to the sequence.
