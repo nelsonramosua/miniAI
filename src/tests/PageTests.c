@@ -5,6 +5,7 @@
 #include "../../headers/core/ModelInterface.h"
 #include "../../headers/image/ScreenText.h"
 #include "../../headers/image/Page.h"
+#include "../../headers/image/LineImage.h"
 #include "../../headers/core/models/LineReader.h"
 #include "../../headers/image/Glyph.h"
 #include <stdlib.h>
@@ -231,6 +232,19 @@ int testPhotographedPage(void) {
         pageFree(&page);
     }
 
+    // A pale blur between a rule and what stands over it
+    img = photographSheet(0.0f, 1);
+    for (int y = 306; y < 320; y++)
+        for (int x = 300; x < 308; x++)
+            for (int c = 0; c < 3; c++) img.data[3 * (y * img.width + x) + c] = (unsigned char)(img.data[3 * (y * img.width + x) + c] * 0.66f);
+    if (pageFromPhoto(&img, 0, &page) == 0) {
+        int darkest = 255;
+        for (int y = 300; y < 330; y++)
+            for (int x = 290; x < 320; x++) if (page.gray[y * page.width + x] < darkest) darkest = page.gray[y * page.width + x];
+        EXPECT(darkest > 120 && darkest < 185, "a rule is erased up to a blur that touches it, the blur stays");
+        pageFree(&page);
+    }
+
     // The tops of a row of letters like z and n line up as a rule does, but are no rule
     img = photographSheet(0.0f, 0);
     for (int letter = 0; letter < 16; letter++)
@@ -297,6 +311,18 @@ int testPhotographedPage(void) {
         EXPECT(count >= 1 && right - left > 290, "text in a shadow of another colour is kept");
         pageTextFree(texts, count);
         pageFree(&page);
+    }
+
+    // A line of letters 10 high that drops by 12 from end to end
+    enum { LONG = 300, HIGH = 24 };
+    unsigned char *tilted = malloc(LONG * HIGH);
+    if (tilted) {
+        memset(tilted, 255, LONG * HIGH);
+        for (int x = 0; x < LONG; x++) for (int y = 0; y < 10 && x % 10 < 5; y++) tilted[(y + 1 + x * 12 / LONG) * LONG + x] = 20;
+        int levelled = levelLine(tilted, LONG, HIGH) == 0, first = HIGH, last = -1;
+        for (int i = 0; i < LONG * HIGH; i++) if (tilted[i] < 128) { if (i / LONG < first) first = i / LONG; last = i / LONG; }
+        EXPECT(levelled && last - first < 12 && last - first >= 9, "a sloping line is levelled and its letters stay whole");
+        free(tilted);
     }
 
     char word[] = "a";

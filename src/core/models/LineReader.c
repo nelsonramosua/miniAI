@@ -199,6 +199,7 @@ typedef struct {
     int width, height;        ///< Its size
     const GlyphBox *boxes;    ///< The pieces on the page
     PageText *texts;          ///< Images of one piece each. Changed by reading
+    int sloping;              ///< 1 if the lines on the page may slope a little
 } Pieces;
 
 /**
@@ -241,7 +242,7 @@ static int readPiece(BaseModel *model, const Pieces *p, int i, Arena *scratch, C
     if (!part) return -1;
     for (int y = 0; y < rows; y++)
         memcpy(part + (size_t)y * cols, p->page + (size_t)(b.y0 + y) * p->width + b.x0, (size_t)cols);
-    int found = readCrop(model, part, cols, rows, scratch, c);
+    int found = p->sloping && levelLine(part, cols, rows) != 0 ? -1 : readCrop(model, part, cols, rows, scratch, c);
     free(part);
     return found;
 }
@@ -605,7 +606,7 @@ static TextLine* readSheet(BaseModel *model, const RawImage *img, int faded, Are
     TextPiece *flat = findTextPieces(page.gray, width, height, &pieces);
     GlyphBox *boxes = flat ? boxesOf(flat, pieces) : NULL;
     if (!boxes) all.failed = 1;
-    readPieces(model, &(Pieces){ .page = page.gray, .width = width, .height = height, .boxes = boxes }, pieces, scratch, &all);
+    readPieces(model, &(Pieces){ .page = page.gray, .width = width, .height = height, .boxes = boxes, .sloping = 1 }, pieces, scratch, &all);
     free(boxes);
     free(flat);
     for (int i = 0; i < all.count; i++) if (all.items[i].mean < PHOTO_FLAT_CONFIDENCE) all.items[i].mean = 0.0f;

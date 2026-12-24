@@ -858,7 +858,7 @@ miniAI includes a standalone unit test binary that verifies the correctness of a
 make unit-tests
 ```
 
-The suite has 400 checks:
+The suite has 402 checks:
 
 | Part | What is tested |
 |---|---|

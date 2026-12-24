@@ -17,6 +17,7 @@
 #define SPECK 6                ///< Smaller shapes, in pixels, are left out once there are very many
 #define SAME_SHEET 0.06f      ///< How much light and colour may change from one block of paper to the next
 #define SHADOW_TINT 0.28      ///< How far the colour of a shadow between the corners of the sheet may be from that of the sheet
+#define PRINTED 50            ///< A printed rule is at least this much darker than the limit for ink; stains are not
 #define FAINTEST 30           ///< Ink at least this much darker than paper is made darker still on faded sheets
 #define FULL_INK 130.0f       ///< Faint ink is made darker until it is this much darker than paper
 #define MOST_GAIN 3.0f        ///< But faint ink is not made darker by more than this factor
@@ -671,7 +672,8 @@ static int inkAt(const uint8_t *gray, int width, int height, int x, float y, int
 
 /**
  * Paints one column of a rule white. Where a letter touches or crosses the rule the ink is taller than the
- * rule alone, and stays: a trace of rule under a letter does little harm.
+ * rule alone, and stays: a trace of rule under a letter does little harm. Where a letter is only near, the ink
+ * between them is a pale blur, and the rule goes up to its palest point.
  * @param[in,out] gray  Page to erase from.
  * @param before  The page before any erasing.
  * @param width,height  Its size.
@@ -682,7 +684,20 @@ static int inkAt(const uint8_t *gray, int width, int height, int x, float y, int
  */
 static void eraseColumn(uint8_t *gray, const uint8_t *before, int width, int height, int x, float y, int thickness, int ruleInk) {
     int top, bottom;
-    if (inkAt(before, width, height, x, y, ruleInk, &top, &bottom) > thickness + 1) return;
+    if (inkAt(before, width, height, x, y, ruleInk, &top, &bottom) > thickness + 1) {
+        const uint8_t *column = before + x;
+        int darkest = top;
+        for (int k = maxI(top, (int)lroundf(y) - 1); k <= minI(bottom, (int)lroundf(y) + 1); k++)
+            if (column[(size_t)k * width] < column[(size_t)darkest * width] || darkest < (int)lroundf(y) - 1) darkest = k;
+        int dark = (column[(size_t)darkest * width] + ruleInk) / 2, first = darkest, last = darkest;
+        while (first > 0 && column[(size_t)(first - 1) * width] < dark) first--;
+        while (last + 1 < height && column[(size_t)(last + 1) * width] < dark) last++;
+        if (last - first + 1 > thickness + 1 || column[(size_t)darkest * width] > ruleInk - PRINTED) return;
+        while (first > 0 && column[(size_t)(first - 1) * width] > column[(size_t)first * width]) first--;
+        while (last + 1 < height && column[(size_t)(last + 1) * width] > column[(size_t)last * width]) last++;
+        for (int k = first; k <= last; k++) gray[(size_t)k * width + x] = 255;
+        return;
+    }
     for (int k = maxI(0, top - 2); k <= minI(height - 1, bottom + 2); k++) gray[(size_t)k * width + x] = 255;
 }
 

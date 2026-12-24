@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define LEVEL_ADVANTAGE 1.1f         ///< How much sharper the rows of a line must be to level it
+
 /**
  * Scales one axis with a triangle filter: interpolates when enlarging, averages when shrinking. Handles
  * `lines` rows (or columns): element i of line l is at l * lineStep + i * step, with inLine and inStep or
@@ -94,6 +96,34 @@ uint8_t* lineNormalize(uint8_t *gray, int imageWidth, int imageHeight, int *widt
     free(wide);
     free(line);
     return out;
+}
+
+int levelLine(uint8_t *gray, int cols, int rows) {
+    int most = rows * 2 / 3, step = rows / 32 + 1, skip = cols / 500 + 1, best = 0;
+    if (cols < 4 * rows) return 0;   // too short to tell
+    double *ink = malloc((size_t)(rows + 2 * most + 1) * sizeof(double)), sharpest = 0.0;
+    uint8_t *column = malloc((size_t)rows);
+    if (!ink || !column) { free(ink); free(column); return -1; }
+    for (int pass = 0; pass < 2; pass++)   // first as it is, then every other slope
+        for (int drop = pass ? -most : 0; drop <= (pass ? most : 0); drop += step) {
+            double sharp = 0.0;
+            for (int y = 0; y < rows + 2 * most + 1; y++) ink[y] = 0.0;
+            for (int x = 0; x < cols; x += skip) {
+                int down = most + (int)lroundf((float)drop * ((float)x / (float)cols - 0.5f));
+                for (int y = 0; y < rows; y++) ink[y + down] += 255 - gray[(size_t)y * cols + x];
+            }
+            for (int y = 0; y < rows + 2 * most + 1; y++) sharp += ink[y] * ink[y];
+            if (!pass) sharpest = sharp * LEVEL_ADVANTAGE;
+            else if (sharp > sharpest) { sharpest = sharp; best = drop; }
+        }
+    for (int x = 0; best && x < cols; x++) {
+        int down = (int)lroundf((float)best * ((float)x / (float)cols - 0.5f));
+        for (int y = 0; y < rows; y++) column[y] = gray[(size_t)y * cols + x];
+        for (int y = 0; y < rows; y++) gray[(size_t)y * cols + x] = y - down >= 0 && y - down < rows ? column[y - down] : 255;
+    }
+    free(ink);
+    free(column);
+    return 0;
 }
 
 // ---- Layout: columns, then lines ----
