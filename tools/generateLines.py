@@ -15,6 +15,7 @@ import argparse
 import glob
 import hashlib
 import io
+import math
 import multiprocessing
 import os
 import random
@@ -101,6 +102,7 @@ NEIGHBOUR_SHARE = 0.06    # with a slice of the line above or below
 STRUCK_SHARE = 0.02       # as old prices
 PICTURE_SHARE = 0.06      # over a picture
 WORN_SHARE = 0.1          # of the photographed ones, as printed by a worn thermal printer
+SHAKEN_SHARE = 0.3        # of the photographed ones, taken with a moving hand
 GRID_SHARE = 0.25         # of short photographed ones, in the cell of a table
 RARE_SHARE = 0.025        # of the words, chosen for a character that is seldom seen otherwise
 RARE = "ÜÔÂüôÕÀÊâ~£à"
@@ -488,6 +490,27 @@ def random_colours(rng):
             return ink, paper
 
 
+def shaken(image, size, rng):
+    """The line on a photograph taken with a moving hand. The hand moves unevenly, so letters look smeared or double."""
+    length, angle = size * rng.uniform(0.08, 0.36), rng.uniform(0, math.pi)
+    across, down, sag = math.cos(angle) * length, math.sin(angle) * length, rng.uniform(-0.25, 0.25)
+    steps = max(3, math.ceil(length) + 1)
+    ends = rng.uniform(0, 3)   # a hand is slowest where it turns: more light there
+    paper, out, total = image.getpixel((0, 0)), None, 0.0
+    room = math.ceil(length / 2)
+    wide = Image.new("L", (image.width + 2 * room, image.height + 2 * room), paper)
+    wide.paste(image, (room, room))
+    image = wide
+    for i in range(steps):
+        at = 2 * i / (steps - 1) - 1
+        dx, dy, weight = across * at / 2 - down * sag * at * at, down * at / 2 + across * sag * at * at, 1 + ends * at ** 4
+        weight *= rng.uniform(0.6, 1.4)
+        moved = image.transform(image.size, Image.AFFINE, (1, 0, dx, 0, 1, dy), Image.BILINEAR, fillcolor=paper)
+        total += weight
+        out = moved if out is None else Image.blend(out, moved, weight / total)
+    return out
+
+
 def photograph(image, size, rng):
     """The line as a phone camera would see it on paper: out of focus, moved, grainy and not quite level."""
     paper = image.getpixel((0, 0))
@@ -503,8 +526,11 @@ def photograph(image, size, rng):
         mesh = [((x0, 0, x1, wide.height), (x0, d0, x0, wide.height + d0, x1, wide.height + d1, x1, d1))
                 for x0, x1, d0, d1 in zip(edge, edge[1:], drop, drop[1:]) if x1 > x0]
         image = wide.transform(wide.size, Image.MESH, mesh, Image.BICUBIC, fillcolor=paper)
-    image = image.filter(ImageFilter.GaussianBlur(size * rng.uniform(0.015, 0.075)))
-    if rng.random() < 0.4:   # the hand moved
+    moved = rng.random()
+    image = image.filter(ImageFilter.GaussianBlur(size * rng.uniform(0.015, 0.12 if rng.random() < 0.15 else 0.075)))
+    if moved < SHAKEN_SHARE:
+        image = shaken(image, size, rng)
+    elif moved < SHAKEN_SHARE + 0.3:   # the hand moved a little
         weights = [0] * 25
         dx, dy = rng.choice(((1, 0), (0, 1), (1, 1), (1, -1)))
         for i in (-1, 0, 1) if size < 30 else (-2, -1, 0, 1, 2):
