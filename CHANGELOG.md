@@ -10,6 +10,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 - The line reader of the demo, the releases and the Docker image has begun to read handwriting: 12.6% wrong characters on lines it has not seen, 58.4% before.
+- `tools/generateLines.py` also draws lines as photographed with a moving hand: smeared, or double. The published model was trained before that.
 - Demo page: saves the image on show as a PDF document whose text can be searched.
 - `recognize --pdf <file>` writes a PDF document of the images whose text can be searched, selected and copied.
 - `tools/shrinkModel.py` stores the weights of a line reader in 8 bits, in a quarter of the room. The model of the demo, the releases and the Docker image is now 1 MB.
