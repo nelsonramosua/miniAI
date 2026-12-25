@@ -20,20 +20,26 @@ make train-lines    # about two hours on 16 cores; saves IO/models/line_reader.b
 
 ## How the Demo's Model Was Trained
 
-It was trained in four rounds, each starting from the model before (`train --lines IO/lines --resume`).
+It was trained in five rounds, each starting from the model before (`train --lines IO/lines --resume`).
 The first three had only drawn lines: 6 passes, 4 with a third of the lines looking photographed (averaged with the
 first, `tools/averageModels.py`), and 5 with code, formulas and icons as well. For the fourth, `tools/growModel.py` made
 the network larger, from 691,686 to 1,064,326 weights, and a quarter of the lines came from real photographs: receipts
-and words in street scenes, cut out by `tools/realLines.py`. That took 5 passes over 640,000 lines. All rounds together
-took over eight hours on 16 cores.
+and words in street scenes, cut out by `tools/realLines.py`. That took 5 passes over 640,000 lines.
+
+The fifth added handwriting, more receipts and short text in table cells: 8 passes over 755,561 lines, of which 275,561
+were real. It read handwriting far better but some receipts slightly worse, so the demo has 90% of its weights and 10% of
+those before (`tools/averageModels.py --share 0.9`). That share was chosen on images not used in the tables below. All
+rounds together took over sixteen hours on 16 cores.
 
 The real photographs are from [CORD](https://github.com/clovaai/cord) (Park et al., 2019) and
 [TextOCR](https://textvqa.org/textocr/) (Singh et al., 2021), both under
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). To train with them, download them as `tools/realLines.py`
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), from WildReceipt (Sun et al., 2021), and from
+[BRESSAY](https://zenodo.org/records/11637681) (Neto et al., 2024): handwritten Brazilian essays, for research and
+teaching that is not commercial. To train with them, download them as `tools/realLines.py`
 says, then:
 
 ```bash
-python3 tools/realLines.py --cord IO/real/cord --textocr IO/real/textocr   # see its help for two more collections
+python3 tools/realLines.py --cord IO/real/cord --textocr IO/real/textocr --wildreceipt IO/real/wildreceipt --bressay IO/real/bressay.zip
 python3 tools/generateLines.py --train 480000 --real IO/lines/real
 ```
 
@@ -48,12 +54,13 @@ Character error rate with the language model and the list of known words, in fon
 | | Validation | Test |
 |---|---|---|
 | Clean phrases | 0.0% | 0.0% |
-| Drawn web-style lines | 2.4% | 2.4% |
-| Lines cut out of real web pages, English | 0.3% | 0.9% |
-| Lines cut out of real web pages, Portuguese | 0.1% | 0.2% |
+| Drawn web-style lines | 2.4% | 4.6% |
+| Lines cut out of real web pages, English | 0.2% | 0.9% |
+| Lines cut out of real web pages, Portuguese | 0.0% | 0.1% |
 
 The validation sites guided the design, so the test column is the one to trust. Lines from real pages count
-punctuation and accents too.
+punctuation and accents too. Most of the wrong characters in the drawn test lines are of one line in a thin script
+font, which is not read at all.
 
 ## Whole Pages
 
@@ -61,6 +68,13 @@ punctuation and accents too.
 reads column by column. On windows of 24 test sites it finds 96% of the words, and 90% of what it prints is right.
 Much of the rest is text inside pictures, which the pages' own text, used as the reference, does not have. Icons are
 mostly told apart from text. Text on photographs is read if it is light or dark throughout.
+
+## Handwriting
+
+On 957 lines of Brazilian essays by hand (BRESSAY, its test part), already cut out of the page, 12.6% of the characters
+are wrong; before the fifth round it was 58.4%. That is without the language model and the word list. Whole pages of
+notes are much harder: lines, formulas and drawings mix, and the result is seldom usable yet. All of the handwriting it
+learned from is in Portuguese.
 
 ## Compared with Tesseract
 
@@ -71,12 +85,12 @@ read photographs as they came: on receipts, cleaning the image first and choosin
 | | miniAI | Tesseract |
 |---|---|---|
 | 24 web pages: words found | **96.1%** | 85.2% |
-| 24 web pages: printed words that are right | **89.8%** | 77.7% |
-| 10 screens of code: wrong characters | **2.9%** | 4.8% |
-| 112 photographed receipts: words found | **86.5%** | 56.6% |
-| 112 photographed receipts: printed words that are right | **88.5%** | 22.1% |
-| 30 pages of Portuguese books: words found | 93.9% | 93.7% |
-| 30 pages of Portuguese books: printed words that are right | **92.0%** | 88.8% |
+| 24 web pages: printed words that are right | **89.9%** | 77.7% |
+| 10 screens of code: wrong characters | **3.0%** | 4.8% |
+| 112 photographed receipts: words found | **86.3%** | 56.6% |
+| 112 photographed receipts: printed words that are right | **89.0%** | 22.1% |
+| 30 pages of Portuguese books: words found | 94.2% | 93.7% |
+| 30 pages of Portuguese books: printed words that are right | **91.9%** | 88.8% |
 
 miniAI chose by itself between screen and photograph. The receipts are other images than those it was trained on, but of
 the same collection (CORD, from Indonesia), so receipts from elsewhere may be read worse. The books are from ESTER-Pt
@@ -172,9 +186,9 @@ that is surer of more text. `--photo` skips the choice:
 
 It evens out the light, removes what surrounds the sheet, straightens it by its ruled lines, erases those lines, parts
 lines of text that touch and levels each by its letters (`src/image/Page.c`). The sheet should be clearly brighter than the table. On 112
-photographed receipts (CORD) not used for training or tuning it finds 87% of the words, and 89% of what it prints is
+photographed receipts (CORD) not used for training or tuning it finds 86% of the words, and 89% of what it prints is
 right. Small
-letters out of focus are often misread, and it does not read handwriting.
+letters out of focus are often misread. Handwriting is only a beginning, see [Handwriting](#handwriting).
 
 With `--json`, places are on the photograph as it came. As lines slope and bend there, each part also has `edges`: nine
 points `[x, top, x, bottom]` from left to right.

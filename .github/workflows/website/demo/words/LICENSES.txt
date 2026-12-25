@@ -1,12 +1,17 @@
 Word lists in this folder, and models/language.bin. They are not covered by the MIT licence of miniAI.
 
 models/ctc.bin: the line reader (line_reader.bin in releases)
-  Trained by miniAI on text it drew itself and on lines cut out of the photographs of two collections, both under
-  CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). It holds no pictures, only the weights of the network.
+  Trained by miniAI on text it drew itself and on lines cut out of the photographs of four collections. It holds no
+  pictures, only the weights of the network. The first two are under CC BY 4.0
+  (https://creativecommons.org/licenses/by/4.0/):
   CORD v2: Seunghyun Park and others, "CORD: A Consolidated Receipt Dataset for Post-OCR Parsing", 2019.
   https://github.com/clovaai/cord
   TextOCR: Amanpreet Singh and others, "TextOCR: Towards large-scale end-to-end reasoning for arbitrary-shaped
   scene text", 2021. https://textvqa.org/textocr/
+  WildReceipt: Hongbin Sun and others, "Spatial Dual-Modality Graph Reasoning for Key Information Extraction", 2021.
+  https://download.openmmlab.com/mmocr/data/wildreceipt.tar (distributed with MMOCR)
+  BRESSAY: Arthur F. S. Neto and others, "BRESSAY: Brazilian Essays Dataset for Handwritten Text
+  Recognition", 2024. https://zenodo.org/records/11637681 (for research and teaching that is not commercial)
 
 models/language.bin: how often letters follow each other in English, Portuguese and Python code
   Counted by tools/makeLanguage.py in part of the articles of Wikipedia (https://en.wikipedia.org and
