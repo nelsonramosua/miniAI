@@ -85,12 +85,12 @@ read photographs as they came: on receipts, cleaning the image first and choosin
 | | miniAI | Tesseract |
 |---|---|---|
 | 24 web pages: words found | **96.1%** | 85.2% |
-| 24 web pages: printed words that are right | **89.8%** | 77.7% |
+| 24 web pages: printed words that are right | **89.9%** | 77.7% |
 | 10 screens of code: wrong characters | **3.0%** | 4.8% |
-| 112 photographed receipts: words found | **86.5%** | 56.6% |
-| 112 photographed receipts: printed words that are right | **88.5%** | 22.1% |
-| 30 pages of Portuguese books: words found | 93.9% | 93.7% |
-| 30 pages of Portuguese books: printed words that are right | **92.0%** | 88.8% |
+| 112 photographed receipts: words found | **86.3%** | 56.6% |
+| 112 photographed receipts: printed words that are right | **89.0%** | 22.1% |
+| 30 pages of Portuguese books: words found | 94.2% | 93.7% |
+| 30 pages of Portuguese books: printed words that are right | **91.9%** | 88.8% |
 
 miniAI chose by itself between screen and photograph. The receipts are other images than those it was trained on, but of
 the same collection (CORD, from Indonesia), so receipts from elsewhere may be read worse. The books are from ESTER-Pt
@@ -186,7 +186,7 @@ that is surer of more text. `--photo` skips the choice:
 
 It evens out the light, removes what surrounds the sheet, straightens it by its ruled lines, erases those lines, parts
 lines of text that touch and levels each by its letters (`src/image/Page.c`). The sheet should be clearly brighter than the table. On 112
-photographed receipts (CORD) not used for training or tuning it finds 87% of the words, and 89% of what it prints is
+photographed receipts (CORD) not used for training or tuning it finds 86% of the words, and 89% of what it prints is
 right. Small
 letters out of focus are often misread. Handwriting is only a beginning, see [Handwriting](#handwriting).
 

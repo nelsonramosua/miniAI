@@ -38,12 +38,12 @@ came, which costs it much on receipts. How this was measured, and more figures, 
 | | miniAI | Tesseract |
 |---|---|---|
 | 24 web pages: words found | **96.1%** | 85.2% |
-| 24 web pages: printed words that are right | **89.8%** | 77.7% |
+| 24 web pages: printed words that are right | **89.9%** | 77.7% |
 | 10 screens of code: wrong characters | **3.0%** | 4.8% |
-| 112 photographed receipts: words found | **86.5%** | 56.6% |
-| 112 photographed receipts: printed words that are right | **88.5%** | 22.1% |
-| 30 pages of Portuguese books: words found | 93.9% | 93.7% |
-| 30 pages of Portuguese books: printed words that are right | **92.0%** | 88.8% |
+| 112 photographed receipts: words found | **86.3%** | 56.6% |
+| 112 photographed receipts: printed words that are right | **89.0%** | 22.1% |
+| 30 pages of Portuguese books: words found | 94.2% | 93.7% |
+| 30 pages of Portuguese books: printed words that are right | **91.9%** | 88.8% |
 
 It knows the letters of English and Portuguese only, and handwriting is only a beginning. Letters out of focus, very small text and
 unusual lettering are often misread. There is no GPU support.
