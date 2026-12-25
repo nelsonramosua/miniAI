@@ -39,13 +39,13 @@ came, which costs it much on receipts. How this was measured, and more figures, 
 |---|---|---|
 | 24 web pages: words found | **96.1%** | 85.2% |
 | 24 web pages: printed words that are right | **89.8%** | 77.7% |
-| 10 screens of code: wrong characters | **2.9%** | 4.8% |
+| 10 screens of code: wrong characters | **3.0%** | 4.8% |
 | 112 photographed receipts: words found | **86.5%** | 56.6% |
 | 112 photographed receipts: printed words that are right | **88.5%** | 22.1% |
 | 30 pages of Portuguese books: words found | 93.9% | 93.7% |
 | 30 pages of Portuguese books: printed words that are right | **92.0%** | 88.8% |
 
-It knows the letters of English and Portuguese only, and does not read handwriting. Letters out of focus, very small text and
+It knows the letters of English and Portuguese only, and handwriting is only a beginning. Letters out of focus, very small text and
 unusual lettering are often misread. There is no GPU support.
 
 <p align="center">
@@ -98,7 +98,7 @@ make lines train-lines                      # a line reader: about two hours on 
 ## Contributing
 
 Contributions are welcome: see [CONTRIBUTING.md](.github/CONTRIBUTING.md). `make unit-tests` runs the tests. Ideas:
-handwriting, more languages, very small text, batch or layer normalization, loaders for MNIST and EMNIST, and plots of
+better handwriting, more languages, very small text, batch or layer normalization, loaders for MNIST and EMNIST, and plots of
 loss and filters.
 
 ## License
