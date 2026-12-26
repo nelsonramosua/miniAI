@@ -1,52 +1,41 @@
-## What's New
+miniAI reads text in screenshots and photographs, in English and Portuguese, with neural networks written from scratch in
+pure C. **[Try it in the browser](https://nelsonramosua.github.io/miniAI/demo/)**; images stay on your computer.
 
-See [CHANGELOG.md](https://github.com/nelsonramosua/miniAI/blob/main/CHANGELOG.md) for the full list of changes in this release.
+## What It Does
 
-## Features
+- Reads whole screenshots, photographed pages, receipts and PDF documents. The packages come with a trained model.
+- Writes PDF documents whose text can be searched and copied (`--pdf`), or places and confidence as JSON (`--json`).
+- Has begun to read handwriting. Single lines often work; whole pages of notes seldom do.
+- Also trains small networks for single letters, to learn how they work.
 
-- Complete neural network implementation in pure C.
-- Digit recognition (5×5 static, 8×8 PNG).
-- Alphanumeric recognition (8×8 static, 16×16 PNG).
-- Phrase recognition with automatic segmentation.
-- Hyperparameter optimization via benchmarking.
-- Unified command-line interface.
+How well it reads, with measurements: [Line Reader](https://nelsonramosua.github.io/miniAI/line-reader.html).
+All changes: [CHANGELOG.md](https://github.com/nelsonramosua/miniAI/blob/main/CHANGELOG.md).
 
 ## Downloads
 
-Choose the binary for your platform:
-
 - **Linux (x64)**: `miniAI-linux-x64.zip`
-- **macOS (Apple silicon)**: `miniAI-macos-arm64.zip`
+- **macOS (Apple silicon)**: `miniAI-macos-arm64.zip`. Needs OpenMP: `brew install libomp`.
+- `miniai-dataset.tar.gz`: pictures of letters, only for training networks for single letters.
 
-Verify downloads with the included `.sha256` checksum files.
-
-## Installation
+The `.sha256` files hold the checksums.
 
 ```bash
-# Extract
 unzip miniAI-linux-x64.zip
 cd miniAI
-
-# Run
-./miniAI help
+./miniAI recognize --image screenshot.png
 ```
 
-## Quick Start
+macOS may refuse to open a downloaded program. If you trust it, allow it with `xattr -d com.apple.quarantine miniAI`.
+PDF documents need `pdftoppm`, from Poppler (`apt install poppler-utils` or `brew install poppler`).
+
+With Docker:
 
 ```bash
-# Train a model
-./miniAI train --dataset digits --static
-
-# Test the model
-./miniAI test --dataset digits --static
-
-# Run benchmark
-./miniAI benchmark --dataset digits --static --reps 3
+docker run --rm -v "$PWD:/data" nelsonramosua/miniai recognize --image /data/screenshot.png
 ```
 
-## Documentation
+## Good to Know
 
-- Included `README.md` — full project documentation.
-- Online docs: https://nelsonramosua.github.io/miniAI/.
-
-## Changelog
+- **Models from earlier versions do not open** and have to be trained again.
+- **The trained model is not for commercial use.** It learned handwriting from BRESSAY, which is for research and teaching
+  only. `IO/models/LICENSES.txt` in the packages names all its sources. The code has its own licence, in `LICENSE`.

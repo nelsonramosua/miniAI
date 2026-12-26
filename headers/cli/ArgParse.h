@@ -61,7 +61,8 @@ typedef struct {
 
 /**
  * Parses the command line and fills in defaults: PNG data for commands that read images, a CNN for alpha with
- * PNG data, and the usual paths.
+ * PNG data, and the usual paths. recognize uses the line reader in IO/models if there is one and no option asks
+ * for a model for single letters.
  * @return The arguments; `command` is CMD_INVALID on an error (most are explained on stderr) and CMD_HELP
  *     without arguments.
  */

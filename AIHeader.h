@@ -6,7 +6,7 @@
 #define AI_HEADER_H
 
 /** Version shown by `miniAI version`. */
-#define MINIAI_VERSION "0.1.0"
+#define MINIAI_VERSION "0.2.0"
 
 // --- Network Architecture Defaults ---
 #define DEFAULT_HIDDEN  512     ///< Default number of hidden neurons

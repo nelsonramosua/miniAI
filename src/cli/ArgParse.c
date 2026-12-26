@@ -34,7 +34,7 @@ void printUsage(const char *progName) {
     printf("  --dataset <type>    Dataset type: digits, alpha (default: alpha)\n");
     printf("  --data [path]       Use PNG dataset (optional path, defaults to standard dirs)\n");
     printf("  --static            Use static in-memory dataset\n");
-    printf("  --model <path>      Path to model file\n");
+    printf("  --model <path>      Path to model file (recognize: IO/models/line_reader.bin if there is one)\n");
     printf("  --image <path>      Path to image file (optional for test, required for recognize)\n");
     printf("                      recognize with a line reader takes several, folders and PDF documents too\n");
     printf("  --output <folder>   recognize, line reader: write the text of each image into a file there\n");
@@ -245,14 +245,15 @@ static int readPlainOption(const char *option, const char *value, CommandArgs *a
 /**
  * Reads an option whose value is one of a few names.
  * @param option,value,args  As in readPlainOption().
- * @param[out] modelTypeGiven  Set to 1 by --model-type.
+ * @param[out] modelTypeGiven,datasetGiven  Set to 1 by --model-type and --dataset.
  * @return As readPlainOption().
  */
-static int readChoice(const char *option, const char *value, CommandArgs *args, int *modelTypeGiven) {
+static int readChoice(const char *option, const char *value, CommandArgs *args, int *modelTypeGiven, int *datasetGiven) {
     if (!value) return 0;
     const char *choices;
     if (strcmp(option, "--dataset") == 0) {
         choices = "digits or alpha";
+        *datasetGiven = 1;
         if (strcmp(value, "digits") == 0) { args->dataset = DATASET_SPEC_DIGITS; return 2; }
         if (strcmp(value, "alpha") == 0) { args->dataset = DATASET_SPEC_ALPHA; return 2; }
     } else if (strcmp(option, "--model-type") == 0) {
@@ -295,8 +296,27 @@ static int readImages(int argc, char **argv, int i, CommandArgs *args) {
     return end - i;
 }
 
-/** Fills in what the options left open. */
-static void fillDefaults(CommandArgs *args, int modelTypeGiven) {
+/** Where a line reader is kept. */
+#define LINE_READER_FILE "IO/models/line_reader.bin"
+
+/** @return 1 if there is a file that can be read there. */
+static int fileExists(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (f) fclose(f);
+    return f != NULL;
+}
+
+/**
+ * Fills in what the options left open.
+ * @param[in,out] args  The options read so far.
+ * @param modelTypeGiven,datasetGiven  1 if --model-type or --dataset was among them.
+ */
+static void fillDefaults(CommandArgs *args, int modelTypeGiven, int datasetGiven) {
+    // Options that only make sense for single letters ask for a model for those
+    int letters = modelTypeGiven || datasetGiven || args->hog || args->gridSize || args->dataPath || args->useStatic != -1;
+    if (args->command == CMD_RECOGNIZE && !args->modelFile && !letters && fileExists(LINE_READER_FILE))
+        args->modelFile = LINE_READER_FILE;
+
     // Commands that read images take PNG data; train, test and benchmark the faster data in memory
     if (args->useStatic == -1)
         args->useStatic = !(args->command == CMD_RECOGNIZE || args->command == CMD_EVAL || args->dataPath || args->imageFile);
@@ -305,7 +325,7 @@ static void fillDefaults(CommandArgs *args, int modelTypeGiven) {
     // positions compared to a CNN
     if (args->hog && !(modelTypeGiven && args->modelType == MODEL_CNN)) args->modelType = MODEL_HOG;   // checkOptions() refuses a CNN
     else if (!modelTypeGiven && args->dataset == DATASET_SPEC_ALPHA && !args->useStatic) args->modelType = MODEL_CNN;
-    if (args->linesFolder && !args->modelFile) args->modelFile = "IO/models/line_reader.bin";
+    if (args->linesFolder && !args->modelFile) args->modelFile = LINE_READER_FILE;
 
     const char *data, *model;
     int grid;
@@ -344,11 +364,11 @@ CommandArgs parseArgs(int argc, char **argv) {
     if (args.command == CMD_INVALID) fprintf(stderr, "Error: Unknown command: %s\n", argv[1]);
     if (args.command == CMD_INVALID || args.command == CMD_HELP || args.command == CMD_VERSION) return args;
 
-    int modelTypeGiven = 0;
+    int modelTypeGiven = 0, datasetGiven = 0;
     for (int i = 2; i < argc;) {
         const char *option = argv[i], *value = i + 1 < argc ? argv[i + 1] : NULL;
         int read = readPlainOption(option, value, &args);
-        if (read == 0) read = readChoice(option, value, &args, &modelTypeGiven);
+        if (read == 0) read = readChoice(option, value, &args, &modelTypeGiven, &datasetGiven);
         if (read < 0) return invalid(args);
         if (read > 0) { i += read; continue; }
 
@@ -360,6 +380,7 @@ CommandArgs parseArgs(int argc, char **argv) {
             i += 1 + hasPath;
         } else if (strcmp(option, "digits") == 0 || strcmp(option, "alpha") == 0) {   // from older versions
             args.dataset = option[0] == 'd' ? DATASET_SPEC_DIGITS : DATASET_SPEC_ALPHA;
+            datasetGiven = 1;
             i++;
         } else if (strcmp(option, "--help") == 0 || strcmp(option, "-h") == 0) {
             args.command = CMD_HELP;
@@ -370,6 +391,6 @@ CommandArgs parseArgs(int argc, char **argv) {
             return invalid(args);
         }
     }
-    fillDefaults(&args, modelTypeGiven);
+    fillDefaults(&args, modelTypeGiven, datasetGiven);
     return checkOptions(&args) == 0 ? args : invalid(args);
 }

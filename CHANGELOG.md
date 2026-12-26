@@ -8,6 +8,10 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [0.2.0] — Whole lines, photographs and the first handwriting
+
 ### Added
 - The line reader of the demo, the releases and the Docker image has begun to read handwriting: 12.6% wrong characters on lines it has not seen, 58.4% before.
 - `tools/generateLines.py` also draws lines as photographed with a moving hand: smeared, or double. The published model was trained before that.
@@ -61,7 +65,9 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Marks the dataset generator drew over `0`, `1`, `I`, `i` and `l`. Real text does not have them.
 
 ### Changed
-- The line reader is larger and was trained on real photographs too: on 112 receipts not used before it finds 87% of the words, before 71%.
+- `recognize` without `--model` uses the line reader in `IO/models`, if there is one. The one in the releases and the Docker image works as they come. `--dataset`, `--model-type` and the other options for single letters still choose a model for those.
+- Releases are drafts until someone publishes them, after their packages and the Docker image have read an example. Publishing one also publishes the Docker image.
+- The line reader is larger and was trained on real photographs too: on 112 receipts not used before it finds 86% of the words, before 71%.
 - Unknown options and wrong values are errors, and errors no longer print the whole help.
 - The lines of a page are read on several threads.
 - The unit tests are in one file per area.
