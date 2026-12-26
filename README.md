@@ -27,7 +27,11 @@ MODEL=.github/workflows/website/demo/models/ctc.bin
 ./miniAI recognize --model $MODEL --image screenshot.png --json         # text, places and confidence
 ```
 
-Or with Docker: `docker run --rm nelsonramosua/miniai help`.
+The [releases](https://github.com/nelsonramosua/miniAI/releases) and the Docker image come with the model and need no `--model`:
+
+```bash
+docker run --rm -v "$PWD:/data" nelsonramosua/miniai recognize --image /data/screenshot.png
+```
 
 ## How Well It Reads
 

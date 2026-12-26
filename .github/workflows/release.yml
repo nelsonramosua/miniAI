@@ -1,9 +1,10 @@
 name: Release
 
+# 1. A tag, or a run by hand, builds and tries the packages and makes a draft of the release.
+# 2. Publishing the draft on GitHub publishes the Docker image.
+# Pull requests that change this file or the Dockerfile only build and try.
 permissions:
-  contents: write
-  packages: write
-  security-events: write
+  contents: read
 
 on:
   push:
@@ -14,7 +15,12 @@ on:
       version:
         description: 'Release version (e.g., v1.0.0)'
         required: true
-        default: 'v0.1.0'
+  release:
+    types: [published]
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'Dockerfile'
 
 env:
   BUILD_TYPE: Release
@@ -23,6 +29,7 @@ jobs:
   # Build release binaries for multiple platforms
   build-release:
     name: Build Release (${{ matrix.os }})
+    if: github.event_name != 'release'
     runs-on: ${{ matrix.os }}
     
     strategy:
@@ -43,11 +50,14 @@ jobs:
     
     - name: Get version
       id: version
+      env:
+        VERSION: ${{ github.event.inputs.version || github.ref_name }}
       run: |
-        if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
-          echo "version=${{ github.event.inputs.version }}" >> $GITHUB_OUTPUT
-        else
-          echo "version=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+        echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+        code=$(sed -n 's/.*MINIAI_VERSION "\(.*\)".*/\1/p' AIHeader.h)
+        if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$VERSION" != "v$code" ]; then
+          echo "::error::The release is $VERSION but AIHeader.h says $code"
+          exit 1
         fi
     
     - name: Setup build environment
@@ -115,6 +125,15 @@ jobs:
         cd ..
         mv release/${{ matrix.artifact }}.zip .
     
+    - name: Try the package
+      run: |
+        example="$PWD/.github/workflows/website/demo/examples/phrase.png"
+        unzip -q ${{ matrix.artifact }}.zip -d "$RUNNER_TEMP/try"
+        cd "$RUNNER_TEMP/try/miniAI"
+        ./miniAI recognize --image "$example" --output read
+        cat read/*
+        cat read/* | grep "quick brown"
+
     - name: Generate checksums
       run: |
         if [ "$RUNNER_OS" == "Linux" ]; then
@@ -135,6 +154,7 @@ jobs:
   # PNG datasets, rendered only from freely licensed fonts
   build-dataset:
     name: Build PNG datasets
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
 
     steps:
@@ -155,11 +175,29 @@ jobs:
         path: dist/
         retention-days: 90
 
-  # Create GitHub Release
-  create-release:
-    name: Create GitHub Release
+  try-docker:
+    name: Try the Docker Image
+    if: github.event_name != 'release'
     runs-on: ubuntu-latest
-    needs: [build-release, build-dataset]
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Build and read an example
+      run: |
+        docker build -t miniai-try .
+        docker run --rm -v "$PWD/.github/workflows/website/demo/examples:/data:ro" miniai-try recognize --image /data/phrase.png | tee read.txt
+        grep "quick brown" read.txt
+
+  # A draft: nobody sees it before someone publishes it
+  create-release:
+    name: Draft the GitHub Release
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    needs: [build-release, build-dataset, try-docker]
+    permissions:
+      contents: write
     
     steps:
     - name: Checkout code
@@ -169,42 +207,31 @@ jobs:
     
     - name: Get version
       id: version
-      run: |
-        if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
-          echo "version=${{ github.event.inputs.version }}" >> $GITHUB_OUTPUT
-        else
-          echo "version=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
-        fi
+      env:
+        VERSION: ${{ github.event.inputs.version || github.ref_name }}
+      run: echo "version=$VERSION" >> "$GITHUB_OUTPUT"
     
     - name: Download all artifacts
       uses: actions/download-artifact@v8
     
-    - name: Generate release notes
-      id: release_notes
+    - name: Write the release notes
+      env:
+        VERSION: ${{ steps.version.outputs.version }}
       run: |
-        # Title with version
-        echo "# miniAI ${{ steps.version.outputs.version }}" > release_notes.md
-        echo "" >> release_notes.md
-
-        # Static body from template file
-        cat .github/workflows/docs/release-notes-template.md >> release_notes.md
-
-        # Dynamic changelog appended at the end
-        if git describe --tags --abbrev=0 HEAD^ 2>/dev/null; then
-          PREV_TAG=$(git describe --tags --abbrev=0 HEAD^)
-          echo "### Changes since ${PREV_TAG}" >> release_notes.md
-          echo '```' >> release_notes.md
-          git log --oneline ${PREV_TAG}..HEAD >> release_notes.md
-          echo '```' >> release_notes.md
+        cp .github/workflows/docs/release-notes-template.md release_notes.md
+        previous=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)
+        if [ -n "$previous" ]; then
+          printf '\nEvery commit: [%s...%s](https://github.com/%s/compare/%s...%s)\n' \
+            "$previous" "$VERSION" "$GITHUB_REPOSITORY" "$previous" "$VERSION" >> release_notes.md
         fi
-    
+
     - name: Create Release
       uses: softprops/action-gh-release@v3
       with:
         tag_name: ${{ steps.version.outputs.version }}
         name: miniAI ${{ steps.version.outputs.version }}
         body_path: release_notes.md
-        draft: false
+        draft: true
         prerelease: false
         files: |
           miniAI-linux-x64/miniAI-linux-x64.zip
@@ -218,25 +245,27 @@ jobs:
     
     - name: Release summary
       run: |
-        echo "# Release Created!" >> $GITHUB_STEP_SUMMARY
+        echo "# Draft of the Release Made" >> $GITHUB_STEP_SUMMARY
         echo "" >> $GITHUB_STEP_SUMMARY
         echo "**Version**: ${{ steps.version.outputs.version }}" >> $GITHUB_STEP_SUMMARY
         echo "" >> $GITHUB_STEP_SUMMARY
         echo "## Artifacts" >> $GITHUB_STEP_SUMMARY
         echo "- Linux x64 binary" >> $GITHUB_STEP_SUMMARY
-        echo "- macOS x64 binary" >> $GITHUB_STEP_SUMMARY
+        echo "- macOS arm64 binary" >> $GITHUB_STEP_SUMMARY
         echo "- SHA256 checksums" >> $GITHUB_STEP_SUMMARY
         echo "" >> $GITHUB_STEP_SUMMARY
         echo "## Next Steps" >> $GITHUB_STEP_SUMMARY
-        echo "1. Test the release binaries" >> $GITHUB_STEP_SUMMARY
-        echo "2. Update documentation if needed" >> $GITHUB_STEP_SUMMARY
-        echo "3. Announce the release" >> $GITHUB_STEP_SUMMARY
+        echo "1. Read the draft and try the binaries" >> $GITHUB_STEP_SUMMARY
+        echo "2. Publish it on GitHub: that publishes the Docker image too" >> $GITHUB_STEP_SUMMARY
 
   # Docker: build and push to Docker Hub + GHCR
   docker-publish:
     name: Publish Docker Image
+    if: github.event_name == 'release'
     runs-on: ubuntu-latest
-    needs: build-release
+    permissions:
+      contents: read
+      packages: write
 
     steps:
     - name: Checkout code
@@ -244,12 +273,9 @@ jobs:
 
     - name: Get version
       id: version
-      run: |
-        if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
-          echo "version=${{ github.event.inputs.version }}" >> $GITHUB_OUTPUT
-        else
-          echo "version=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
-        fi
+      env:
+        VERSION: ${{ github.event.inputs.version || github.ref_name }}
+      run: echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@v4
@@ -278,8 +304,8 @@ jobs:
           ${{ secrets.DOCKERHUB_USERNAME }}/miniai
           ghcr.io/${{ github.repository }}
         tags: |
-          type=semver,pattern={{version}}
-          type=semver,pattern={{major}}.{{minor}}
+          type=semver,pattern={{version}},value=${{ steps.version.outputs.version }}
+          type=semver,pattern={{major}}.{{minor}},value=${{ steps.version.outputs.version }}
           type=raw,value=latest
 
     # Build and push to both registries in one step
@@ -296,6 +322,7 @@ jobs:
     - name: Docker publish summary
       run: |
         VERSION="${{ steps.version.outputs.version }}"
+        VERSION="${VERSION#v}"   # the images have no v
         DOCKERHUB_USER="${{ secrets.DOCKERHUB_USERNAME }}"
         
         echo "# Docker Image Published!" >> $GITHUB_STEP_SUMMARY
@@ -314,6 +341,6 @@ jobs:
         echo "" >> $GITHUB_STEP_SUMMARY
         echo "## Run miniAI with Docker" >> $GITHUB_STEP_SUMMARY
         echo "\`\`\`bash" >> $GITHUB_STEP_SUMMARY
-        echo "docker run --rm ${DOCKERHUB_USER}/miniai help" >> $GITHUB_STEP_SUMMARY
+        echo "docker run --rm -v \"\$PWD:/data\" ${DOCKERHUB_USER}/miniai recognize --image /data/screenshot.png" >> $GITHUB_STEP_SUMMARY
         echo "docker run --rm ${DOCKERHUB_USER}/miniai train --dataset digits --static" >> $GITHUB_STEP_SUMMARY
         echo "\`\`\`" >> $GITHUB_STEP_SUMMARY

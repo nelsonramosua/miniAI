@@ -147,13 +147,16 @@ The best configuration is automatically saved to `IO/configs/` and used by later
 Read the text in an image: a phrase, a screenshot or a photographed page.
 
 ```bash
-./miniAI recognize [--dataset <type>] [--model <path>] --image <path>
-./miniAI recognize --model IO/models/line_reader.bin --image <path> [--photo] [--json] [--pdf <file>]
+./miniAI recognize --dataset <type> [--model <path>] --image <path>
+./miniAI recognize [--model <line reader>] --image <path> [--photo] [--json] [--pdf <file>]
 ```
 
 With a **line reader**, whole lines are read at once: English and Portuguese, with punctuation and accents, on
 screenshots and photographs. With a model for **single letters**, the phrase is cut into letters first, which only works
 for clean text.
+
+Without `--model`, it uses `IO/models/line_reader.bin` if there is one, unless `--dataset`, `--model-type` or another
+option for single letters is given.
 
 | Flag | Description |
 |------|-------------|
@@ -170,10 +173,10 @@ letters and words that look alike.
 
 ```bash
 # Screenshot
-./miniAI recognize --model IO/models/line_reader.bin --image screenshot.png
+./miniAI recognize --image screenshot.png
 
 # Phrase, with the model for single letters
-./miniAI recognize --image IO/images/testPhrases/hello_world_train.png
+./miniAI recognize --dataset alpha --image IO/images/testPhrases/hello_world_train.png
 
 # Digits only
 ./miniAI recognize --dataset digits --image numbers.png
@@ -259,6 +262,9 @@ These are loaded automatically before training. You can edit them manually.
 ```bash
 # Pull
 docker pull nelsonramosua/miniai:latest
+
+# Read an image in this folder
+docker run --rm -v "$PWD:/data" nelsonramosua/miniai recognize --image /data/screenshot.png
 
 # Train (mount IO/ to persist models)
 docker run --rm -v $(pwd)/IO:/app/IO nelsonramosua/miniai train --dataset digits --static

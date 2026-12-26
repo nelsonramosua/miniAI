@@ -111,6 +111,10 @@ jobs:
         ./miniAI recognize --model $demo/models/ctc.bin --image $demo/examples --output read
         grep -q "The quick brown fox" read/phrase.png.txt
         ./miniAI recognize --photo --model $demo/models/ctc.bin --image $demo/examples/phrase.png | grep "quick brown"
+        # A line reader in IO/models is used by itself
+        cp $demo/models/ctc.bin IO/models/line_reader.bin
+        ./miniAI recognize --image $demo/examples/phrase.png | grep "quick brown"
+        rm IO/models/line_reader.bin
     
     - name: Check model was created
       run: |

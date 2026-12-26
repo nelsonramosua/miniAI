@@ -188,8 +188,8 @@ Top 5 predictions:
 ## Phrases
 
 ```bash
-# Recognize alphanumeric phrase (default)
-./miniAI recognize --image phrase.png
+# Recognize alphanumeric phrase
+./miniAI recognize --dataset alpha --image phrase.png
 
 # Recognize digits only
 ./miniAI recognize --dataset digits --image numbers.png

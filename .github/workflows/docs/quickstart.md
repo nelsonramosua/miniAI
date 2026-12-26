@@ -13,13 +13,16 @@ permalink: /quickstart.html
 Download the latest pre-built binary for your platform:
 
 - [Linux x64](https://github.com/nelsonramosua/miniAI/releases/latest)
-- [macOS x64](https://github.com/nelsonramosua/miniAI/releases/latest)
+- [macOS on Apple silicon](https://github.com/nelsonramosua/miniAI/releases/latest)
 
 ```bash
-unzip miniAI-linux-x64.zip
+unzip miniAI-linux-x64.zip        # on macOS: miniAI-macos-arm64.zip
 cd miniAI
-./miniAI help
+./miniAI recognize --image screenshot.png
 ```
+
+It comes with a trained model. On macOS it needs OpenMP: `brew install libomp`. PDF documents need `pdftoppm`, from
+Poppler (`apt install poppler-utils` or `brew install poppler`).
 
 ### Option 2: Build from Source
 
@@ -41,14 +44,20 @@ brew install libomp
 
 ```bash
 docker pull nelsonramosua/miniai:latest
-docker run --rm nelsonramosua/miniai help
+docker run --rm -v "$PWD:/data" nelsonramosua/miniai recognize --image /data/screenshot.png
 ```
 
 ---
 
 ## Read a Screenshot
 
-The browser demo's model is in the repository, so there is nothing to train:
+The release and the Docker image use their model by themselves:
+
+```bash
+./miniAI recognize --image screenshot.png
+```
+
+Built from source, name the browser demo's model, which is in the repository:
 
 ```bash
 ./miniAI recognize --model .github/workflows/website/demo/models/ctc.bin --image screenshot.png
@@ -122,7 +131,7 @@ The images are not in git: create them once with `make fonts` and `make dataset`
 ./miniAI eval --data
 
 # Recognize a phrase in an image
-./miniAI recognize --image IO/images/testPhrases/hello_world_train.png
+./miniAI recognize --dataset alpha --image IO/images/testPhrases/hello_world_train.png
 ```
 
 ### Train your own line reader
