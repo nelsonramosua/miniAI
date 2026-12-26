@@ -83,6 +83,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `trainModel` progress output now includes total passes (`Pass 500/3000`).
 
 ### Fixed
+- The Linux package starts on older systems too: its program has all its libraries inside.
 - Photographed sheets: yellowish shadows at the sides were taken for table and cut off, with the text in them.
 - Lines that still slope on a straightened sheet are levelled before they are read.
 - Table lines are erased up to the blur of the numbers beside them, instead of leaving dashes.

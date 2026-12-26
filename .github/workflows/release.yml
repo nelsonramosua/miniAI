@@ -83,7 +83,8 @@ jobs:
       run: |
         make clean
         if [ "${{ matrix.os }}" = "ubuntu-latest" ]; then
-          make CC=${{ matrix.cc }} CFLAGS="-Wall -Wextra -O3 -DNDEBUG -fopenmp" LIBS="-lm -lgomp"
+          # With its libraries inside: it would otherwise only start on systems as new as this one
+          make CC=${{ matrix.cc }} CFLAGS="-Wall -Wextra -O3 -DNDEBUG -fopenmp" LIBS="-static -lm -lgomp"
         else
           make CC=${{ matrix.cc }} CFLAGS="-Wall -Wextra -O3 -DNDEBUG -Xpreprocessor -fopenmp $CPPFLAGS" LIBS="-lm -lomp $LDFLAGS"
         fi
@@ -133,6 +134,10 @@ jobs:
         ./miniAI recognize --image "$example" --output read
         cat read/*
         cat read/* | grep "quick brown"
+        if [ "$RUNNER_OS" == "Linux" ]; then   # an older system
+          docker run --rm -v "$PWD:/miniAI:ro" -v "$(dirname "$example"):/data:ro" -w /miniAI debian:11-slim \
+            ./miniAI recognize --image /data/phrase.png | grep "quick brown"
+        fi
 
     - name: Generate checksums
       run: |
